@@ -1,0 +1,1182 @@
+name: iOS Build, TestFlight & App Store
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Upload cloud-signed build to TestFlight"
+        required: false
+        default: true
+        type: boolean
+      submit_appstore:
+        description: "Attach metadata/screenshots and submit App ID 6852989095 to App Store Review"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release
+  cancel-in-progress: false
+
+jobs:
+  # Job 1 runs repository build code with ZERO App Store Connect signing secrets
+  build-ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      has_ios: ${{ steps.detect.outputs.has_ios }}
+      short_version: ${{ steps.ver.outputs.short_version }}
+    env:
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - name: Assert allowed ref
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ] && [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+              echo "ERROR: Disallowed push ref: $GITHUB_REF" >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "ERROR: workflow_dispatch is allowed only on refs/heads/main (got $GITHUB_REF)" >&2
+              exit 1
+            fi
+          else
+            echo "ERROR: Disallowed event: $GITHUB_EVENT_NAME" >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect Capacitor iOS project
+        id: detect
+        run: |
+          if [ -f package.json ] && { [ -f capacitor.config.ts ] || [ -f capacitor.config.json ] || [ -f capacitor.config.js ]; }; then
+            echo "has_ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios=false" >> "$GITHUB_OUTPUT"
+            echo "No Capacitor project yet; skipping iOS archive."
+          fi
+
+      - name: Select latest Xcode 26+
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ]; then
+            echo "ERROR: No Xcode 26+ installation found" >&2
+            exit 1
+          fi
+          echo "Using Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Setup Node 24
+        if: steps.detect.outputs.has_ios == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Build web and sync Capacitor iOS
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npm run build
+          if [ ! -d ios/App ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Determine short version
+        id: ver
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          VER=$(python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          ver = None
+          if os.path.isfile("appstore/metadata.json"):
+              with open("appstore/metadata.json", "r", encoding="utf-8") as f:
+                  meta = json.load(f)
+              if isinstance(meta, dict) and isinstance(meta.get("version"), str) and meta["version"].strip():
+                  ver = meta["version"].strip()
+          if not ver and os.path.isfile("package.json"):
+              with open("package.json", "r", encoding="utf-8") as f:
+                  pkg = json.load(f)
+              if isinstance(pkg, dict) and isinstance(pkg.get("version"), str) and pkg["version"].strip():
+                  ver = pkg["version"].strip()
+          ver = ver or "1.0.0"
+          if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", ver):
+              raise SystemExit(f"ERROR: Invalid short version {ver!r}")
+          print(ver)
+          PY
+          )
+          echo "Short version: $VER"
+          echo "short_version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Validate and install opaque RGB 1024x1024 App Icon
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          import struct
+
+          icon_path = "appstore/app_icon.png"
+          if not os.path.isfile(icon_path):
+              raise SystemExit("ERROR: Missing appstore/app_icon.png (1024x1024 opaque RGB PNG)")
+          with open(icon_path, "rb") as f:
+              data = f.read()
+          if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+              raise SystemExit("ERROR: appstore/app_icon.png is not a valid PNG")
+          ihdr_len, ihdr_type = struct.unpack(">I4s", data[8:16])
+          if ihdr_type != b"IHDR" or ihdr_len != 13:
+              raise SystemExit("ERROR: appstore/app_icon.png has invalid IHDR chunk")
+          width, height, _, color_type = struct.unpack(">IIBB", data[16:26])
+          if (width, height) != (1024, 1024):
+              raise SystemExit(f"ERROR: Expected 1024x1024 app_icon.png, got {width}x{height}")
+          if color_type != 2:
+              raise SystemExit(f"ERROR: Expected opaque RGB (color_type=2), got {color_type}")
+          pos = 8
+          while pos + 12 <= len(data):
+              clen, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+              pos += 8 + clen + 4
+              if ctype == b"tRNS":
+                  raise SystemExit("ERROR: appstore/app_icon.png must not contain a tRNS transparency chunk")
+              if ctype == b"IEND":
+                  break
+
+          iconset = "ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          os.makedirs(iconset, exist_ok=True)
+          for entry in os.listdir(iconset):
+              if entry.lower().endswith(".png"):
+                  os.remove(os.path.join(iconset, entry))
+          shutil.copy2(icon_path, os.path.join(iconset, "AppIcon-512@2x.png"))
+          contents = {
+              "images": [
+                  {
+                      "filename": "AppIcon-512@2x.png",
+                      "idiom": "universal",
+                      "platform": "ios",
+                      "size": "1024x1024",
+                  }
+              ],
+              "info": {"author": "xcode", "version": 1},
+          }
+          with open(os.path.join(iconset, "Contents.json"), "w", encoding="utf-8") as f:
+              json.dump(contents, f, indent=2)
+          print("AppIcon validated and installed.")
+          PY
+
+      - name: Patch Info.plist, set Universal device family and validate PrivacyInfo.xcprivacy
+        if: steps.detect.outputs.has_ios == 'true'
+        env:
+          SHORT_VERSION: ${{ steps.ver.outputs.short_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          if [ ! -f "$PLIST" ]; then
+            echo "ERROR: Missing $PLIST" >&2
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Viking Games" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Viking Games" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT_VERSION" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $SHORT_VERSION" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD_NUMBER" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIRequiresFullScreen" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIRequiresFullScreen bool true" "$PLIST"
+
+          python3 - <<'PY'
+          import os
+          import plistlib
+          import re
+          import subprocess
+
+          pbx = "ios/App/App.xcodeproj/project.pbxproj"
+          if not os.path.isfile(pbx):
+              raise SystemExit(f"ERROR: Missing {pbx}")
+          with open(pbx, "r", encoding="utf-8") as f:
+              txt = f.read()
+          if re.search(r"TARGETED_DEVICE_FAMILY\s*=", txt):
+              txt = re.sub(
+                  r'TARGETED_DEVICE_FAMILY\s*=\s*"?[^";]+"?;',
+                  'TARGETED_DEVICE_FAMILY = "1,2";',
+                  txt,
+              )
+          else:
+              txt = re.sub(
+                  r"(buildSettings\s*=\s*\{)",
+                  r'\1\n\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";',
+                  txt,
+              )
+          with open(pbx, "w", encoding="utf-8") as f:
+              f.write(txt)
+
+          privacy_paths = []
+          for root, _, files in os.walk("ios/App/App"):
+              for fname in files:
+                  if fname == "PrivacyInfo.xcprivacy":
+                      privacy_paths.append(os.path.join(root, fname))
+          for ppath in sorted(privacy_paths):
+              subprocess.check_call(["plutil", "-lint", ppath])
+              with open(ppath, "rb") as f:
+                  doc = plistlib.load(f)
+              if not isinstance(doc, dict):
+                  raise SystemExit(f"ERROR: {ppath} root must be a plist dict")
+              for key in ("NSPrivacyTracking", "NSPrivacyCollectedDataTypes", "NSPrivacyAccessedAPITypes"):
+                  if key not in doc:
+                      raise SystemExit(f"ERROR: {ppath} missing required key {key}")
+              print(f"Validated {ppath}")
+          PY
+
+      - name: Archive unsigned iOS Release build
+        if: steps.detect.outputs.has_ios == 'true'
+        env:
+          SHORT_VERSION: ${{ steps.ver.outputs.short_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          if [ -d ios/App/App.xcworkspace ]; then
+            TARGET_ARGS=(-workspace ios/App/App.xcworkspace)
+          else
+            TARGET_ARGS=(-project ios/App/App.xcodeproj)
+          fi
+          xcodebuild archive \
+            "${TARGET_ARGS[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/VikingGames.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.snotalabs.vikinggames" \
+            MARKETING_VERSION="$SHORT_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            TARGETED_DEVICE_FAMILY="1,2" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Stage pure-data release bundle for isolated upload job
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-bundle"
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/release-bundle/VikingGames.xcarchive.tar" VikingGames.xcarchive
+          if [ -f appstore/metadata.json ]; then
+            cp appstore/metadata.json "$RUNNER_TEMP/release-bundle/metadata.json"
+          fi
+          if [ -d appstore/screenshots ]; then
+            cp -R appstore/screenshots "$RUNNER_TEMP/release-bundle/screenshots"
+          fi
+
+      - name: Upload release bundle artifact
+        if: steps.detect.outputs.has_ios == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viking-games-ios-bundle
+          path: ${{ runner.temp }}/release-bundle
+          retention-days: 3
+          include-hidden-files: false
+
+  # Job 2 NEVER checks out or executes repository code; hardcoded strictly to APP_ID 6852989095
+  upload-and-submit:
+    needs: build-ios
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions: {}
+    if: |
+      needs.build-ios.outputs.has_ios == 'true' && (
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.upload_testflight == true || inputs.submit_appstore == true))
+      )
+    env:
+      APP_ID: "6852989095"
+      BUNDLE_ID: "com.snotalabs.vikinggames"
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY_V3 }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPSTORE_SUBMIT_ENABLED: ${{ vars.APPSTORE_SUBMIT_ENABLED }}
+    steps:
+      - name: Assert allowed ref and required credentials
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ] && [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+              echo "ERROR: Disallowed push ref: $GITHUB_REF" >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "ERROR: workflow_dispatch is allowed only on refs/heads/main (got $GITHUB_REF)" >&2
+              exit 1
+            fi
+          else
+            echo "ERROR: Disallowed event: $GITHUB_EVENT_NAME" >&2
+            exit 1
+          fi
+
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "ERROR: Missing required ASC_*_V3 secrets or vars.APPLE_TEAM_ID" >&2
+            exit 1
+          fi
+          if ! [[ "$ASC_KEY_ID" =~ ^[A-Za-z0-9]+$ ]]; then
+            echo "ERROR: Invalid ASC_KEY_ID format" >&2
+            exit 1
+          fi
+          if ! [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "ERROR: Invalid APPLE_TEAM_ID format" >&2
+            exit 1
+          fi
+
+      - name: Download release bundle artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: viking-games-ios-bundle
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Safely unpack VikingGames.xcarchive
+        run: |
+          python3 - <<'PY'
+          import os
+          import posixpath
+          import shutil
+          import tarfile
+
+          bundle_dir = os.path.realpath(os.path.join(os.environ["RUNNER_TEMP"], "release-bundle"))
+          tar_path = os.path.join(bundle_dir, "VikingGames.xcarchive.tar")
+          archive_root = os.path.join(bundle_dir, "VikingGames.xcarchive")
+          if not os.path.isfile(tar_path):
+              raise SystemExit("ERROR: Missing VikingGames.xcarchive.tar in release bundle")
+          if os.path.exists(archive_root):
+              shutil.rmtree(archive_root)
+
+          with tarfile.open(tar_path, "r") as tf:
+              members = tf.getmembers()
+              for m in members:
+                  norm = posixpath.normpath(m.name)
+                  if m.name.startswith("/") or norm.startswith("..") or "/../" in f"/{norm}/":
+                      raise SystemExit(f"ERROR: Unsafe tar path: {m.name!r}")
+                  if norm != "VikingGames.xcarchive" and not norm.startswith("VikingGames.xcarchive/"):
+                      raise SystemExit(f"ERROR: Tar entry outside VikingGames.xcarchive: {m.name!r}")
+                  if m.isdev() or m.isfifo() or m.islnk():
+                      raise SystemExit(f"ERROR: Disallowed tar entry type: {m.name!r}")
+                  if m.issym():
+                      if m.linkname.startswith("/"):
+                          raise SystemExit(f"ERROR: Absolute symlink in archive: {m.name!r} -> {m.linkname!r}")
+                      resolved = posixpath.normpath(posixpath.join(posixpath.dirname(norm), m.linkname))
+                      if resolved != "VikingGames.xcarchive" and not resolved.startswith("VikingGames.xcarchive/"):
+                          raise SystemExit(f"ERROR: Escaping symlink in archive: {m.name!r} -> {m.linkname!r}")
+
+              # Pass 1: directories and regular files only
+              for m in members:
+                  norm = posixpath.normpath(m.name)
+                  dest = os.path.join(bundle_dir, norm)
+                  if m.isdir():
+                      os.makedirs(dest, mode=0o755, exist_ok=True)
+                  elif m.isfile():
+                      parent = os.path.dirname(dest)
+                      os.makedirs(parent, mode=0o755, exist_ok=True)
+                      real_parent = os.path.realpath(parent)
+                      if real_parent != archive_root and not real_parent.startswith(archive_root + os.sep):
+                          raise SystemExit(f"ERROR: Escaping parent directory for {m.name!r}")
+                      src = tf.extractfile(m)
+                      if src is None:
+                          raise SystemExit(f"ERROR: Failed reading tar file member {m.name!r}")
+                      with src, open(dest, "wb") as out:
+                          shutil.copyfileobj(src, out)
+                      os.chmod(dest, 0o755 if (m.mode & 0o111) else 0o644)
+
+              # Pass 2: internal relative symlinks, verified after resolution
+              for m in members:
+                  if not m.issym():
+                      continue
+                  norm = posixpath.normpath(m.name)
+                  dest = os.path.join(bundle_dir, norm)
+                  parent = os.path.dirname(dest)
+                  os.makedirs(parent, mode=0o755, exist_ok=True)
+                  real_parent = os.path.realpath(parent)
+                  if real_parent != archive_root and not real_parent.startswith(archive_root + os.sep):
+                      raise SystemExit(f"ERROR: Escaping symlink parent for {m.name!r}")
+                  os.symlink(m.linkname, dest)
+                  real_target = os.path.realpath(dest)
+                  if real_target != archive_root and not real_target.startswith(archive_root + os.sep):
+                      os.unlink(dest)
+                      raise SystemExit(f"ERROR: Resolved symlink escapes archive: {m.name!r} -> {m.linkname!r}")
+          print("Safely unpacked VikingGames.xcarchive.")
+          PY
+
+      - name: Select latest Xcode 26+
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ]; then
+            echo "ERROR: No Xcode 26+ installation found" >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Verify archive bundle ID and read version metadata from .xcarchive
+        id: archive
+        run: |
+          INFO_PLIST="$RUNNER_TEMP/release-bundle/VikingGames.xcarchive/Info.plist"
+          if [ ! -f "$INFO_PLIST" ]; then
+            echo "ERROR: Missing archive Info.plist" >&2
+            exit 1
+          fi
+          APP_BID=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleIdentifier" "$INFO_PLIST")
+          BUILD_NUM=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleVersion" "$INFO_PLIST")
+          SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "$INFO_PLIST")
+          echo "Archive bundle ID: $APP_BID"
+          echo "Archive CFBundleVersion: $BUILD_NUM"
+          echo "Archive CFBundleShortVersionString: $SHORT_VER"
+          if [ "$APP_BID" != "$BUNDLE_ID" ]; then
+            echo "ERROR: Bundle ID mismatch ($APP_BID != $BUNDLE_ID)" >&2
+            exit 1
+          fi
+          if ! [[ "$BUILD_NUM" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "ERROR: Invalid CFBundleVersion in archive: $BUILD_NUM" >&2
+            exit 1
+          fi
+          if ! [[ "$SHORT_VER" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "ERROR: Invalid CFBundleShortVersionString in archive: $SHORT_VER" >&2
+            exit 1
+          fi
+          echo "build_num=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "short_version=$SHORT_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Setup App Store Connect API Key (.p8)
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+
+      - name: Idempotent TestFlight upload
+        if: |
+          github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true)
+        env:
+          BUILD_NUM: ${{ steps.archive.outputs.build_num }}
+          SHORT_VER: ${{ steps.archive.outputs.short_version }}
+        run: |
+          set -o pipefail
+          ALREADY_EXISTS=$(python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          APP_ID = "6852989095"
+          KEY_ID = os.environ["ASC_KEY_ID"]
+          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
+          KEY_PATH = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8")
+          BUILD_NUM = os.environ["BUILD_NUM"]
+          SHORT_VER = os.environ["SHORT_VER"]
+
+          def make_token():
+              def b64u(b):
+                  return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+              hdr = b64u(json.dumps({"alg": "ES256", "kid": KEY_ID, "typ": "JWT"}, separators=(",", ":")).encode())
+              pld = b64u(json.dumps({
+                  "iss": ISSUER_ID,
+                  "iat": int(time.time()),
+                  "exp": int(time.time()) + 900,
+                  "aud": "appstoreconnect-v1",
+              }, separators=(",", ":")).encode())
+              der = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", KEY_PATH],
+                  input=f"{hdr}.{pld}".encode(),
+              )
+              if der[0] != 0x30:
+                  raise RuntimeError("Invalid DER ECDSA signature")
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER r integer")
+              rlen = der[idx + 1]
+              r = der[idx + 2:idx + 2 + rlen].lstrip(b"\x00")
+              idx += 2 + rlen
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER s integer")
+              slen = der[idx + 1]
+              s = der[idx + 2:idx + 2 + slen].lstrip(b"\x00")
+              sig = r.rjust(32, b"\x00") + s.rjust(32, b"\x00")
+              return f"{hdr}.{pld}.{b64u(sig)}"
+
+          query = urllib.parse.urlencode({
+              "filter[app]": APP_ID,
+              "filter[version]": BUILD_NUM,
+              "filter[preReleaseVersion.version]": SHORT_VER,
+              "limit": "5",
+          })
+          url = f"https://api.appstoreconnect.apple.com/v1/builds?{query}"
+          for attempt in range(3):
+              req = urllib.request.Request(url, method="GET", headers={"Authorization": "Bearer " + make_token()})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      payload = json.loads(resp.read().decode() or "{}")
+                      break
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode(errors="replace")
+                  if e.code in (429, 500, 502, 503, 504) and attempt < 2:
+                      time.sleep(3 * (attempt + 1))
+                      continue
+                  raise SystemExit(f"ERROR: Failed querying ASC builds: HTTP {e.code} {body}")
+
+          builds = payload.get("data", [])
+          for b in builds:
+              state = b.get("attributes", {}).get("processingState", "")
+              if state in ("PROCESSING", "VALID"):
+                  print(f"exists:{state}")
+                  raise SystemExit(0)
+              if state in ("FAILED", "INVALID"):
+                  raise SystemExit(
+                      f"ERROR: Build {SHORT_VER} ({BUILD_NUM}) already exists in ASC with state={state}"
+                  )
+          print("missing")
+          PY
+          )
+
+          if [[ "$ALREADY_EXISTS" == exists:* ]]; then
+            echo "Build ${SHORT_VER} (${BUILD_NUM}) already exists in App Store Connect (${ALREADY_EXISTS#exists:}); skipping TestFlight upload."
+            exit 0
+          fi
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/release-bundle/VikingGames.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Sync metadata/screenshots and submit App ID 6852989095 to App Store Review
+        if: |
+          vars.APPSTORE_SUBMIT_ENABLED == 'true' && (
+            (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.submit_appstore == true)
+          )
+        env:
+          BUILD_NUM: ${{ steps.archive.outputs.build_num }}
+          SHORT_VER: ${{ steps.archive.outputs.short_version }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import datetime
+          import glob
+          import hashlib
+          import json
+          import os
+          import struct
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          APP_ID = "6852989095"  # Hardcoded strictly to Viking Games
+          COPYRIGHT_TEXT = "2026 Snota Labs AS"
+          COOLDOWN_DAYS = 7
+          COOLDOWN_SECONDS = COOLDOWN_DAYS * 86400
+
+          if os.environ.get("APPSTORE_SUBMIT_ENABLED") != "true":
+              print("Skipping App Store submit: APPSTORE_SUBMIT_ENABLED is not 'true'.")
+              raise SystemExit(0)
+
+          KEY_ID = os.environ["ASC_KEY_ID"]
+          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
+          KEY_PATH = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8")
+          BUILD_NUM = os.environ["BUILD_NUM"]
+          ARCHIVE_SHORT_VER = os.environ["SHORT_VER"]
+          BUNDLE_DIR = os.path.join(os.environ["RUNNER_TEMP"], "release-bundle")
+
+          meta = {}
+          meta_path = os.path.join(BUNDLE_DIR, "metadata.json")
+          if os.path.isfile(meta_path):
+              with open(meta_path, "r", encoding="utf-8") as f:
+                  meta = json.load(f)
+          meta_ver = str(meta.get("version") or "").strip()
+          if meta_ver and meta_ver != ARCHIVE_SHORT_VER:
+              raise SystemExit(
+                  f"ERROR: metadata.json version ({meta_ver}) does not match archive CFBundleShortVersionString ({ARCHIVE_SHORT_VER})"
+              )
+          TARGET_VER = ARCHIVE_SHORT_VER
+
+          def make_token():
+              def b64u(b):
+                  return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+              hdr = b64u(json.dumps({"alg": "ES256", "kid": KEY_ID, "typ": "JWT"}, separators=(",", ":")).encode())
+              pld = b64u(json.dumps({
+                  "iss": ISSUER_ID,
+                  "iat": int(time.time()),
+                  "exp": int(time.time()) + 900,
+                  "aud": "appstoreconnect-v1",
+              }, separators=(",", ":")).encode())
+              der = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", KEY_PATH],
+                  input=f"{hdr}.{pld}".encode(),
+              )
+              if der[0] != 0x30:
+                  raise RuntimeError("Invalid DER ECDSA signature")
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER r integer")
+              rlen = der[idx + 1]
+              r = der[idx + 2:idx + 2 + rlen].lstrip(b"\x00")
+              idx += 2 + rlen
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER s integer")
+              slen = der[idx + 1]
+              s = der[idx + 2:idx + 2 + slen].lstrip(b"\x00")
+              sig = r.rjust(32, b"\x00") + s.rjust(32, b"\x00")
+              return f"{hdr}.{pld}.{b64u(sig)}"
+
+          def api(method, path, body=None, retries=3):
+              url = path if path.startswith("http") else "https://api.appstoreconnect.apple.com" + path
+              data = json.dumps(body).encode() if body is not None else None
+              for attempt in range(retries):
+                  req = urllib.request.Request(
+                      url,
+                      method=method,
+                      headers={"Authorization": "Bearer " + make_token()},
+                  )
+                  if data is not None:
+                      req.add_header("Content-Type", "application/json")
+                  try:
+                      with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+                          raw = resp.read().decode(errors="replace")
+                          return resp.status, (json.loads(raw) if raw else {})
+                  except urllib.error.HTTPError as e:
+                      raw = e.read().decode(errors="replace")
+                      if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                          time.sleep(3 * (attempt + 1))
+                          continue
+                      try:
+                          parsed = json.loads(raw) if raw else {}
+                      except Exception:
+                          parsed = {"raw": raw}
+                      return e.code, parsed
+              raise RuntimeError(f"Unreachable retry exhaustion for {method} {path}")
+
+          def parse_iso_utc(ts):
+              if not isinstance(ts, str) or not ts.strip():
+                  return None
+              s = ts.strip()
+              if s.endswith("Z"):
+                  s = s[:-1] + "+00:00"
+              try:
+                  dt = datetime.datetime.fromisoformat(s)
+              except ValueError:
+                  return None
+              if dt.tzinfo is None:
+                  dt = dt.replace(tzinfo=datetime.timezone.utc)
+              return dt.astimezone(datetime.timezone.utc)
+
+          def read_and_validate_png(path, req_w, req_h):
+              with open(path, "rb") as f:
+                  raw = f.read()
+              if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+                  raise ValueError(f"{path}: not a valid PNG")
+              ihdr_len, ihdr_type = struct.unpack(">I4s", raw[8:16])
+              if ihdr_type != b"IHDR" or ihdr_len != 13:
+                  raise ValueError(f"{path}: invalid IHDR chunk")
+              w, h, _, ctype = struct.unpack(">IIBB", raw[16:26])
+              if (w, h) not in ((req_w, req_h), (req_h, req_w)):
+                  raise ValueError(f"{path}: got {w}x{h}, expected {req_w}x{req_h} or {req_h}x{req_w}")
+              if ctype != 2:
+                  raise ValueError(f"{path}: expected opaque RGB (color_type=2), got {ctype}")
+              pos = 8
+              while pos + 12 <= len(raw):
+                  clen, chunk_type = struct.unpack(">I4s", raw[pos:pos + 8])
+                  pos += 8 + clen + 4
+                  if chunk_type == b"tRNS":
+                      raise ValueError(f"{path}: contains tRNS transparency chunk")
+                  if chunk_type == b"IEND":
+                      break
+              return raw
+
+          # 1. Fetch existing iOS App Store versions
+          st, vers = api("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS&limit=50")
+          if st != 200:
+              raise SystemExit(f"ERROR: Failed fetching appStoreVersions: HTTP {st} {vers}")
+          versions = vers.get("data", [])
+
+          in_flight_states = {
+              "WAITING_FOR_REVIEW",
+              "IN_REVIEW",
+              "PENDING_APPLE_RELEASE",
+              "WAITING_FOR_EXPORT_COMPLIANCE",
+              "PENDING_DEVELOPER_RELEASE",
+          }
+          for v in versions:
+              attrs = v.get("attributes", {})
+              state = attrs.get("appStoreState") or attrs.get("appVersionState") or ""
+              if state in in_flight_states:
+                  print(
+                      f"Skipping App Store submit: version {attrs.get('versionString')} is already {state}."
+                  )
+                  raise SystemExit(0)
+
+          # 2. Enforce permanent 7-day minimum cooldown counted ONLY from last READY_FOR_SALE version
+          ready_versions = [
+              v for v in versions
+              if v.get("attributes", {}).get("appStoreState") == "READY_FOR_SALE"
+              or v.get("attributes", {}).get("appVersionState") == "READY_FOR_DISTRIBUTION"
+          ]
+          has_ready_for_sale = bool(ready_versions)
+          if has_ready_for_sale:
+              ready_ids = {v["id"] for v in ready_versions}
+              candidate_dts = []
+              now_utc = datetime.datetime.now(datetime.timezone.utc)
+              for v in ready_versions:
+                  attrs = v.get("attributes", {})
+                  for field in ("createdDate", "earliestReleaseDate"):
+                      dt = parse_iso_utc(attrs.get(field))
+                      if dt is not None and dt <= now_utc:
+                          candidate_dts.append(dt)
+
+              st_rs, rs_complete = api(
+                  "GET",
+                  f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&filter[state]=COMPLETE&include=appStoreVersionForReview&limit=20",
+              )
+              if st_rs == 200:
+                  for sub in rs_complete.get("data", []):
+                      ver_rel = (
+                          sub.get("relationships", {})
+                          .get("appStoreVersionForReview", {})
+                          .get("data")
+                      )
+                      if isinstance(ver_rel, dict) and ver_rel.get("id") in ready_ids:
+                          dt = parse_iso_utc(sub.get("attributes", {}).get("submittedDate"))
+                          if dt is not None and dt <= now_utc:
+                              candidate_dts.append(dt)
+
+              if not candidate_dts:
+                  raise SystemExit(
+                      "ERROR: READY_FOR_SALE version exists but no valid release timestamp could be determined; refusing to bypass 7-day cooldown."
+                  )
+              last_release_dt = max(candidate_dts)
+              age_seconds = (now_utc - last_release_dt).total_seconds()
+              if age_seconds < COOLDOWN_SECONDS:
+                  remaining_hours = (COOLDOWN_SECONDS - age_seconds) / 3600.0
+                  print(
+                      f"Skipping App Store submit: last READY_FOR_SALE timestamp is {last_release_dt.isoformat()} "
+                      f"({age_seconds / 86400.0:.2f}d ago, < {COOLDOWN_DAYS}d cooldown; {remaining_hours:.1f}h remaining)."
+                  )
+                  raise SystemExit(0)
+
+          # 3. Validate ALL new screenshots locally BEFORE mutating any App Store Connect state
+          screenshot_specs = [
+              ("iphone", "APP_IPHONE_67", 1290, 2796),
+              ("ipad", "APP_IPAD_PRO_3GEN_129", 2064, 2752),
+          ]
+          validated_screenshots = {}
+          ss_errors = []
+          for folder, display_type, req_w, req_h in screenshot_specs:
+              folder_dir = os.path.join(BUNDLE_DIR, "screenshots", folder)
+              if not os.path.isdir(folder_dir):
+                  validated_screenshots[display_type] = []
+                  continue
+              files = sorted(glob.glob(os.path.join(folder_dir, "*.png")))[:10]
+              validated = []
+              for fp in files:
+                  try:
+                      raw = read_and_validate_png(fp, req_w, req_h)
+                      validated.append((os.path.basename(fp), raw))
+                  except ValueError as exc:
+                      ss_errors.append(str(exc))
+              validated_screenshots[display_type] = validated
+          if ss_errors:
+              raise SystemExit("ERROR: Local screenshot validation failed before touching ASC:\n" + "\n".join(ss_errors))
+
+          # 4. Find or create editable App Store version and set copyright
+          editable_states = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
+          edit_ver = next(
+              (
+                  v for v in versions
+                  if (v.get("attributes", {}).get("appStoreState") or v.get("attributes", {}).get("appVersionState")) in editable_states
+              ),
+              None,
+          )
+          if edit_ver:
+              ver_id = edit_ver["id"]
+              patch_attrs = {"copyright": COPYRIGHT_TEXT}
+              if edit_ver.get("attributes", {}).get("versionString") != TARGET_VER:
+                  patch_attrs["versionString"] = TARGET_VER
+              st, upd = api(
+                  "PATCH",
+                  f"/v1/appStoreVersions/{ver_id}",
+                  {"data": {"type": "appStoreVersions", "id": ver_id, "attributes": patch_attrs}},
+              )
+              if st not in (200, 201):
+                  raise SystemExit(f"ERROR: Failed updating appStoreVersion {ver_id}: HTTP {st} {upd}")
+          else:
+              st, created = api(
+                  "POST",
+                  "/v1/appStoreVersions",
+                  {
+                      "data": {
+                          "type": "appStoreVersions",
+                          "attributes": {
+                              "platform": "IOS",
+                              "versionString": TARGET_VER,
+                              "releaseType": "AFTER_APPROVAL",
+                              "copyright": COPYRIGHT_TEXT,
+                          },
+                          "relationships": {
+                              "app": {"data": {"type": "apps", "id": APP_ID}},
+                          },
+                      }
+                  },
+              )
+              if st not in (200, 201):
+                  raise SystemExit(f"ERROR: Failed creating appStoreVersion {TARGET_VER}: HTTP {st} {created}")
+              ver_id = created["data"]["id"]
+
+          # 5. Wait for build to become VALID and attach to version
+          build_query = urllib.parse.urlencode({
+              "filter[app]": APP_ID,
+              "filter[version]": BUILD_NUM,
+              "filter[preReleaseVersion.version]": ARCHIVE_SHORT_VER,
+              "limit": "5",
+          })
+          build_id = None
+          for attempt in range(45):
+              st, bs = api("GET", f"/v1/builds?{build_query}")
+              if st != 200:
+                  raise SystemExit(f"ERROR: Failed polling builds: HTTP {st} {bs}")
+              for b in bs.get("data", []):
+                  pstate = b.get("attributes", {}).get("processingState", "")
+                  if pstate == "VALID":
+                      build_id = b["id"]
+                      break
+                  if pstate in ("FAILED", "INVALID"):
+                      raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) entered state={pstate}")
+              if build_id:
+                  break
+              print(f"Waiting for build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) to become VALID ({attempt + 1}/45)...")
+              time.sleep(20)
+          if not build_id:
+              raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) did not become VALID in time")
+
+          st, r = api(
+              "PATCH",
+              f"/v1/appStoreVersions/{ver_id}/relationships/build",
+              {"data": {"type": "builds", "id": build_id}},
+          )
+          if st not in (200, 204):
+              raise SystemExit(f"ERROR: Failed attaching build {build_id} to version {ver_id}: HTTP {st} {r}")
+          print(f"Attached build {build_id} ({ARCHIVE_SHORT_VER} / {BUILD_NUM}) to version {ver_id}.")
+
+          # 6. Update version localizations (omit whatsNew unless a READY_FOR_SALE version already exists)
+          st, vlocs = api("GET", f"/v1/appStoreVersions/{ver_id}/appStoreVersionLocalizations?limit=50")
+          if st != 200:
+              raise SystemExit(f"ERROR: Failed listing localizations: HTTP {st} {vlocs}")
+          loc_map = {loc["attributes"]["locale"]: loc["id"] for loc in vlocs.get("data", [])}
+          text_fields = ["description", "keywords", "promotionalText"]
+          if has_ready_for_sale:
+              text_fields.append("whatsNew")
+
+          for locale in ("en-US", "no", "de-DE"):
+              m = meta.get(locale)
+              if not isinstance(m, dict):
+                  continue
+              attrs = {
+                  "supportUrl": "https://snotalabs.com/viking-games/support/",
+                  "marketingUrl": "https://snotalabs.com/viking-games/",
+              }
+              for field in text_fields:
+                  val = m.get(field)
+                  if isinstance(val, str) and val.strip():
+                      attrs[field] = val.strip()
+              if locale in loc_map:
+                  st, res = api(
+                      "PATCH",
+                      f"/v1/appStoreVersionLocalizations/{loc_map[locale]}",
+                      {"data": {"type": "appStoreVersionLocalizations", "id": loc_map[locale], "attributes": attrs}},
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: Failed updating localization {locale}: HTTP {st} {res}")
+              else:
+                  st, cr = api(
+                      "POST",
+                      "/v1/appStoreVersionLocalizations",
+                      {
+                          "data": {
+                              "type": "appStoreVersionLocalizations",
+                              "attributes": {"locale": locale, **attrs},
+                              "relationships": {
+                                  "appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver_id}},
+                              },
+                          }
+                      },
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: Failed creating localization {locale}: HTTP {st} {cr}")
+                  loc_map[locale] = cr["data"]["id"]
+
+          # 7. Upload validated screenshots and poll until every screenshot reaches COMPLETE
+          def upload_screenshot_set(loc_id, display_type, items):
+              if not items:
+                  return
+              st, sets = api("GET", f"/v1/appStoreVersionLocalizations/{loc_id}/appScreenshotSets?limit=50")
+              if st != 200:
+                  raise SystemExit(f"ERROR: Failed listing screenshot sets: HTTP {st} {sets}")
+              sset = next(
+                  (s for s in sets.get("data", []) if s["attributes"]["screenshotDisplayType"] == display_type),
+                  None,
+              )
+              if sset:
+                  set_id = sset["id"]
+                  st, old = api("GET", f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
+                  if st != 200:
+                      raise SystemExit(f"ERROR: Failed listing old screenshots for {display_type}: HTTP {st} {old}")
+                  for old_ss in old.get("data", []):
+                      dst, dres = api("DELETE", f"/v1/appScreenshots/{old_ss['id']}")
+                      if dst not in (200, 204):
+                          raise SystemExit(f"ERROR: Failed deleting old screenshot {old_ss['id']}: HTTP {dst} {dres}")
+              else:
+                  st, cr = api(
+                      "POST",
+                      "/v1/appScreenshotSets",
+                      {
+                          "data": {
+                              "type": "appScreenshotSets",
+                              "attributes": {"screenshotDisplayType": display_type},
+                              "relationships": {
+                                  "appStoreVersionLocalization": {
+                                      "data": {"type": "appStoreVersionLocalizations", "id": loc_id}
+                                  }
+                              },
+                          }
+                      },
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: Failed creating screenshot set {display_type}: HTTP {st} {cr}")
+                  set_id = cr["data"]["id"]
+
+              uploaded_ids = []
+              for fname, raw in items:
+                  st, res = api(
+                      "POST",
+                      "/v1/appScreenshots",
+                      {
+                          "data": {
+                              "type": "appScreenshots",
+                              "attributes": {"fileSize": len(raw), "fileName": fname},
+                              "relationships": {
+                                  "appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": set_id}}
+                              },
+                          }
+                      },
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: Failed reserving screenshot {fname}: HTTP {st} {res}")
+                  sid = res["data"]["id"]
+                  for op in res["data"]["attributes"].get("uploadOperations", []):
+                      chunk = raw[op["offset"]:op["offset"] + op["length"]]
+                      ureq = urllib.request.Request(op["url"], data=chunk, method=op["method"])
+                      for hobj in op["requestHeaders"]:
+                          ureq.add_header(hobj["name"], hobj["value"])
+                      with urllib.request.urlopen(ureq, timeout=60) as uresp:
+                          if not (200 <= uresp.status < 300):
+                              raise SystemExit(f"ERROR: Upload chunk failed for {fname}: HTTP {uresp.status}")
+                          uresp.read()
+                  md5 = hashlib.md5(raw).hexdigest()
+                  st, commit = api(
+                      "PATCH",
+                      f"/v1/appScreenshots/{sid}",
+                      {
+                          "data": {
+                              "type": "appScreenshots",
+                              "id": sid,
+                              "attributes": {"uploaded": True, "sourceFileChecksum": md5},
+                          }
+                      },
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: Failed committing screenshot {fname}: HTTP {st} {commit}")
+                  uploaded_ids.append((sid, fname))
+                  print(f"Uploaded screenshot {fname} ({display_type}, id={sid})")
+
+              pending = dict(uploaded_ids)
+              for poll in range(36):
+                  for sid in list(pending.keys()):
+                      st, info = api("GET", f"/v1/appScreenshots/{sid}")
+                      if st != 200:
+                          raise SystemExit(f"ERROR: Failed polling screenshot {sid}: HTTP {st} {info}")
+                      delivery = info.get("data", {}).get("attributes", {}).get("assetDeliveryState", {})
+                      dstate = delivery.get("state", "")
+                      if dstate == "COMPLETE":
+                          print(f"Screenshot COMPLETE: {pending[sid]} ({sid})")
+                          del pending[sid]
+                      elif dstate == "FAILED":
+                          raise SystemExit(
+                              f"ERROR: Screenshot {pending[sid]} ({sid}) failed delivery: {delivery.get('errors')}"
+                          )
+                  if not pending:
+                      break
+                  print(f"Waiting for {len(pending)} {display_type} screenshot(s) to reach COMPLETE ({poll + 1}/36)...")
+                  time.sleep(5)
+              if pending:
+                  raise SystemExit(f"ERROR: Screenshots did not reach COMPLETE in time: {pending}")
+
+          en_loc = loc_map.get("en-US") or next(iter(loc_map.values()), None)
+          if en_loc:
+              upload_screenshot_set(en_loc, "APP_IPHONE_67", validated_screenshots.get("APP_IPHONE_67", []))
+              upload_screenshot_set(en_loc, "APP_IPAD_PRO_3GEN_129", validated_screenshots.get("APP_IPAD_PRO_3GEN_129", []))
+
+          # 8. Cancel or reuse stale open reviewSubmissions (READY_FOR_REVIEW / UNRESOLVED_ISSUES) before submitting
+          st, subs_resp = api("GET", f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&limit=20")
+          if st != 200:
+              raise SystemExit(f"ERROR: Failed listing reviewSubmissions: HTTP {st} {subs_resp}")
+          existing_subs = subs_resp.get("data", [])
+
+          for sub in existing_subs:
+              sstate = sub.get("attributes", {}).get("state", "")
+              if sstate in ("WAITING_FOR_REVIEW", "IN_REVIEW", "COMPLETING"):
+                  print(f"Skipping App Store submit: reviewSubmission {sub['id']} is already {sstate}.")
+                  raise SystemExit(0)
+
+          reusable_sub_id = None
+          for sub in existing_subs:
+              sstate = sub.get("attributes", {}).get("state", "")
+              if sstate not in ("READY_FOR_REVIEW", "UNRESOLVED_ISSUES"):
+                  continue
+              sid = sub["id"]
+              print(f"Found stale open reviewSubmission {sid} (state={sstate}); attempting cancel...")
+              cst, cres = api(
+                  "PATCH",
+                  f"/v1/reviewSubmissions/{sid}",
+                  {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"canceled": True}}},
+              )
+              if cst in (200, 201):
+                  for _ in range(12):
+                      pst, pinfo = api("GET", f"/v1/reviewSubmissions/{sid}")
+                      if pst == 200 and pinfo.get("data", {}).get("attributes", {}).get("state") != "CANCELING":
+                          break
+                      time.sleep(5)
+                  print(f"Canceled stale reviewSubmission {sid}.")
+              elif reusable_sub_id is None:
+                  print(f"Could not cancel {sid} (HTTP {cst}); will reuse it.")
+                  reusable_sub_id = sid
+              else:
+                  raise SystemExit(f"ERROR: Could not cancel extra stale reviewSubmission {sid}: HTTP {cst} {cres}")
+
+          if reusable_sub_id is not None:
+              sub_id = reusable_sub_id
+              st, items_resp = api("GET", f"/v1/reviewSubmissions/{sub_id}/items?include=appStoreVersion&limit=50")
+              if st != 200:
+                  raise SystemExit(f"ERROR: Failed listing items for reviewSubmission {sub_id}: HTTP {st} {items_resp}")
+              has_ver_item = False
+              for it in items_resp.get("data", []):
+                  ver_rel = it.get("relationships", {}).get("appStoreVersion", {}).get("data")
+                  if isinstance(ver_rel, dict) and ver_rel.get("id") == ver_id:
+                      has_ver_item = True
+                      if it.get("attributes", {}).get("state") == "REJECTED":
+                          rst, rres = api(
+                              "PATCH",
+                              f"/v1/reviewSubmissionItems/{it['id']}",
+                              {"data": {"type": "reviewSubmissionItems", "id": it["id"], "attributes": {"resolved": True}}},
+                          )
+                          if rst not in (200, 201):
+                              raise SystemExit(f"ERROR: Failed resolving item {it['id']}: HTTP {rst} {rres}")
+              if not has_ver_item:
+                  st, item = api(
+                      "POST",
+                      "/v1/reviewSubmissionItems",
+                      {
+                          "data": {
+                              "type": "reviewSubmissionItems",
+                              "relationships": {
+                                  "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub_id}},
+                                  "appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver_id}},
+                              },
+                          }
+                      },
+                  )
+                  if st not in (200, 201):
+                      raise SystemExit(f"ERROR: reviewSubmissionItems create failed: HTTP {st} {item}")
+          else:
+              st, sub = api(
+                  "POST",
+                  "/v1/reviewSubmissions",
+                  {
+                      "data": {
+                          "type": "reviewSubmissions",
+                          "attributes": {"platform": "IOS"},
+                          "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}},
+                      }
+                  },
+              )
+              if st not in (200, 201):
+                  raise SystemExit(f"ERROR: reviewSubmissions create failed: HTTP {st} {sub}")
+              sub_id = sub["data"]["id"]
+              st, item = api(
+                  "POST",
+                  "/v1/reviewSubmissionItems",
+                  {
+                      "data": {
+                          "type": "reviewSubmissionItems",
+                          "relationships": {
+                              "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub_id}},
+                              "appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver_id}},
+                          },
+                      }
+                  },
+              )
+              if st not in (200, 201):
+                  raise SystemExit(f"ERROR: reviewSubmissionItems create failed: HTTP {st} {item}")
+
+          st, fin = api(
+              "PATCH",
+              f"/v1/reviewSubmissions/{sub_id}",
+              {"data": {"type": "reviewSubmissions", "id": sub_id, "attributes": {"submitted": True}}},
+          )
+          if st not in (200, 201):
+              raise SystemExit(f"ERROR: reviewSubmissions submit failed: HTTP {st} {fin}")
+          print(
+              f"SUBMITTED App ID {APP_ID} version {TARGET_VER} (build {BUILD_NUM}) for App Store Review! submission={sub_id}"
+          )
+          PY
+
+      - name: Clean up temporary App Store Connect private key
+        if: always()
+        run: rm -f ~/.appstoreconnect/private_keys/AuthKey_*.p8

@@ -1,0 +1,193 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source /repo --redact
+
+      - name: Setup Node 24
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Lint
+        if: hashFiles('package.json') != ''
+        run: npm run lint --if-present
+
+      - name: Test
+        if: hashFiles('package.json') != ''
+        run: npm test --if-present
+
+      - name: Build
+        if: hashFiles('package.json') != ''
+        run: npm run build --if-present
+
+      - name: Validate App Store assets
+        if: hashFiles('appstore/**') != ''
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import struct
+          import sys
+
+          errors = []
+
+          def validate_opaque_rgb_png(path, allowed_dims, label):
+              if not os.path.isfile(path):
+                  errors.append(f"Missing {label}: {path}")
+                  return
+              with open(path, "rb") as f:
+                  data = f.read()
+              if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+                  errors.append(f"{label} ({path}): not a valid PNG")
+                  return
+              ihdr_len, ihdr_type = struct.unpack(">I4s", data[8:16])
+              if ihdr_type != b"IHDR" or ihdr_len != 13:
+                  errors.append(f"{label} ({path}): invalid IHDR chunk")
+                  return
+              width, height, bit_depth, color_type = struct.unpack(">IIBB", data[16:26])
+              if (width, height) not in allowed_dims:
+                  expected = ", ".join(f"{w}x{h}" for w, h in sorted(allowed_dims))
+                  errors.append(f"{label} ({path}): got {width}x{height}, expected one of {expected}")
+              if color_type != 2:
+                  errors.append(f"{label} ({path}): expected opaque RGB (color_type=2), got color_type={color_type}")
+              if bit_depth not in (8, 16):
+                  errors.append(f"{label} ({path}): unexpected bit_depth={bit_depth}")
+              pos = 8
+              has_trns = False
+              while pos + 12 <= len(data):
+                  clen, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+                  pos += 8 + clen + 4
+                  if ctype == b"tRNS":
+                      has_trns = True
+                      break
+                  if ctype == b"IEND":
+                      break
+              if has_trns:
+                  errors.append(f"{label} ({path}): PNG contains tRNS transparency chunk")
+
+          # 1. App icon (always required when appstore/ exists)
+          validate_opaque_rgb_png("appstore/app_icon.png", {(1024, 1024)}, "app_icon.png")
+
+          # 2. Metadata JSON schema (validated when present)
+          meta_path = "appstore/metadata.json"
+          if os.path.exists(meta_path):
+              try:
+                  with open(meta_path, "r", encoding="utf-8") as f:
+                      meta = json.load(f)
+              except Exception as exc:
+                  errors.append(f"{meta_path}: invalid JSON ({exc})")
+                  meta = None
+
+              if meta is not None:
+                  if not isinstance(meta, dict):
+                      errors.append(f"{meta_path}: top-level value must be a JSON object")
+                  else:
+                      allowed_top = {"version", "en-US", "no", "de-DE"}
+                      extra_top = set(meta.keys()) - allowed_top
+                      if extra_top:
+                          errors.append(f"{meta_path}: unexpected top-level keys {sorted(extra_top)}")
+                      ver = meta.get("version")
+                      if not isinstance(ver, str) or not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", ver):
+                          errors.append(f"{meta_path}: 'version' must match X.Y or X.Y.Z, got {ver!r}")
+                      if "en-US" not in meta:
+                          errors.append(f"{meta_path}: missing required 'en-US' locale object")
+                      allowed_loc_keys = {"description", "keywords", "promotionalText", "whatsNew"}
+                      limits = {
+                          "description": (True, 4000),
+                          "keywords": (True, 100),
+                          "promotionalText": (False, 170),
+                          "whatsNew": (False, 4000),
+                      }
+                      for locale in ("en-US", "no", "de-DE"):
+                          if locale not in meta:
+                              continue
+                          loc = meta[locale]
+                          if not isinstance(loc, dict):
+                              errors.append(f"{meta_path}: locale '{locale}' must be an object")
+                              continue
+                          extra_loc = set(loc.keys()) - allowed_loc_keys
+                          if extra_loc:
+                              errors.append(f"{meta_path}: locale '{locale}' has unexpected keys {sorted(extra_loc)}")
+                          for field, (required, max_len) in limits.items():
+                              if field not in loc:
+                                  if required:
+                                      errors.append(f"{meta_path}: locale '{locale}' missing required '{field}'")
+                                  continue
+                              val = loc[field]
+                              if not isinstance(val, str):
+                                  errors.append(f"{meta_path}: locale '{locale}'.{field} must be a string")
+                              elif required and not val.strip():
+                                  errors.append(f"{meta_path}: locale '{locale}'.{field} must be non-empty")
+                              elif len(val) > max_len:
+                                  errors.append(
+                                      f"{meta_path}: locale '{locale}'.{field} length {len(val)} exceeds {max_len}"
+                                  )
+
+          # 3. Screenshots (validated when appstore/screenshots exists)
+          ss_root = "appstore/screenshots"
+          if os.path.isdir(ss_root):
+              entries = set(os.listdir(ss_root))
+              extra_entries = entries - {"iphone", "ipad"}
+              if extra_entries:
+                  errors.append(f"{ss_root}: unexpected entries {sorted(extra_entries)}")
+              specs = {
+                  "iphone": {(1290, 2796), (2796, 1290)},
+                  "ipad": {(2064, 2752), (2752, 2064)},
+              }
+              for folder, dims in specs.items():
+                  folder_path = os.path.join(ss_root, folder)
+                  if not os.path.isdir(folder_path):
+                      errors.append(f"Missing screenshot folder: {folder_path}")
+                      continue
+                  all_files = sorted(os.listdir(folder_path))
+                  non_png = [name for name in all_files if not name.lower().endswith(".png")]
+                  if non_png:
+                      errors.append(f"{folder_path}: non-PNG files found: {non_png}")
+                  pngs = [name for name in all_files if name.lower().endswith(".png")]
+                  if not pngs:
+                      errors.append(f"{folder_path}: expected at least 1 PNG screenshot")
+                  elif len(pngs) > 10:
+                      errors.append(f"{folder_path}: found {len(pngs)} PNGs, App Store maximum is 10")
+                  for name in pngs:
+                      validate_opaque_rgb_png(os.path.join(folder_path, name), dims, f"{folder}/{name}")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              raise SystemExit(1)
+
+          print("App Store assets validated successfully.")
+          PY
