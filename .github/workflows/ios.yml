@@ -1,0 +1,423 @@
+name: iOS Build, TestFlight & App Store
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Upload cloud-signed build to TestFlight"
+        required: false
+        default: true
+        type: boolean
+      submit_appstore:
+        description: "Attach metadata/screenshots and submit App ID 6852989095 to App Store Review"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  # Job 1 runs repo code with ZERO App Store Connect secrets
+  build-ios:
+    runs-on: macos-26
+    outputs:
+      has_ios: ${{ steps.detect.outputs.has_ios }}
+      short_version: ${{ steps.ver.outputs.short_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect Capacitor iOS project
+        id: detect
+        run: |
+          if [ -f package.json ] && { [ -f capacitor.config.ts ] || [ -f capacitor.config.json ] || [ -f capacitor.config.js ]; }; then
+            echo "has_ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios=false" >> "$GITHUB_OUTPUT"
+            echo "No Capacitor project yet; skipping iOS archive."
+          fi
+
+      - name: Select latest Xcode 26+
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          echo "Using Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Setup Node 24
+        if: steps.detect.outputs.has_ios == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build web and sync Capacitor iOS
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+          if [ ! -d ios/App ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Determine short version
+        id: ver
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          VER=$(python3 -c 'import json; d=json.load(open("package.json")); print(d.get("version","1.0.0"))')
+          echo "short_version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Verify opaque RGB 1024x1024 App Icon and install into asset catalog
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          python3 - <<'PY'
+          import os, shutil, struct
+          icon_path = "appstore/app_icon.png"
+          if not os.path.exists(icon_path):
+              raise SystemExit("ERROR: Missing appstore/app_icon.png (1024x1024 opaque RGB PNG)")
+          with open(icon_path, "rb") as f:
+              assert f.read(8) == b"\x89PNG\r\n\x1a\n", "Not a PNG"
+              _, ctype = struct.unpack(">I4s", f.read(8))
+              assert ctype == b"IHDR"
+              w, h, bd, ctype_byte = struct.unpack(">IIBB", f.read(10))
+              assert w == 1024 and h == 1024, f"Expected 1024x1024, got {w}x{h}"
+              assert ctype_byte == 2, f"Expected opaque RGB (color_type=2), got {ctype_byte}"
+          iconset = "ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          os.makedirs(iconset, exist_ok=True)
+          shutil.copy2(icon_path, os.path.join(iconset, "AppIcon-512@2x.png"))
+          contents = {
+              "images": [{"filename": "AppIcon-512@2x.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+              "info": {"author": "xcode", "version": 1},
+          }
+          import json
+          with open(os.path.join(iconset, "Contents.json"), "w") as f:
+              json.dump(contents, f, indent=2)
+          print("AppIcon validated and installed.")
+          PY
+
+      - name: Patch Info.plist for App Store Connect (hardcoded Viking Games bundle ID)
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Viking Games" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Viking Games" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.ver.outputs.short_version }}" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${{ steps.ver.outputs.short_version }}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+
+      - name: Archive unsigned iOS Release build
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          set -o pipefail
+          if [ -d ios/App/App.xcworkspace ]; then
+            TARGET_ARGS="-workspace ios/App/App.xcworkspace"
+          else
+            TARGET_ARGS="-project ios/App/App.xcodeproj"
+          fi
+          xcodebuild archive \
+            $TARGET_ARGS \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/VikingGames.xcarchive" \
+            DEVELOPMENT_TEAM="9YCNCC3SD2" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.snotalabs.vikinggames" \
+            MARKETING_VERSION="${{ steps.ver.outputs.short_version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Stage pure-data release bundle for isolated upload job
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-bundle"
+          cp -R "$RUNNER_TEMP/VikingGames.xcarchive" "$RUNNER_TEMP/release-bundle/"
+          if [ -f appstore/metadata.json ]; then
+            cp appstore/metadata.json "$RUNNER_TEMP/release-bundle/metadata.json"
+          fi
+          if [ -d appstore/screenshots ]; then
+            cp -R appstore/screenshots "$RUNNER_TEMP/release-bundle/screenshots"
+          fi
+
+      - name: Upload release bundle artifact
+        if: steps.detect.outputs.has_ios == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: viking-games-ios-bundle
+          path: ${{ runner.temp }}/release-bundle
+          retention-days: 3
+
+  # Job 2 NEVER checks out or executes repository code; hardcoded strictly to APP_ID 6852989095
+  upload-and-submit:
+    needs: build-ios
+    runs-on: macos-26
+    if: |
+      needs.build-ios.outputs.has_ios == 'true' && (
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+        (github.event_name == 'workflow_dispatch' && (inputs.upload_testflight == true || inputs.submit_appstore == true))
+      )
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APP_ID: "6852989095"
+      BUNDLE_ID: "com.snotalabs.vikinggames"
+      BUILD_NUMBER: ${{ github.run_number }}
+      SHORT_VERSION: ${{ needs.build-ios.outputs.short_version }}
+    steps:
+      - name: Download release bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: viking-games-ios-bundle
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Select latest Xcode 26+
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP"
+
+      - name: Verify archive bundle ID matches com.snotalabs.vikinggames
+        run: |
+          APP_BID=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleIdentifier" "$RUNNER_TEMP/release-bundle/VikingGames.xcarchive/Info.plist")
+          echo "Archive bundle ID: $APP_BID"
+          [ "$APP_BID" = "com.snotalabs.vikinggames" ] || { echo "Bundle ID mismatch!"; exit 1; }
+
+      - name: Setup App Store Connect API Key (.p8)
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+
+      - name: Cloud-sign and upload to TestFlight
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/release-bundle/VikingGames.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Sync metadata/screenshots and submit App ID 6852989095 to App Store Review
+        if: |
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.submit_appstore == true)
+        run: |
+          python3 - <<'PY'
+          import base64, glob, hashlib, json, os, struct, subprocess, time, urllib.error, urllib.request
+
+          APP_ID = "6852989095"  # Hardcoded strictly to Viking Games
+          KEY_ID = os.environ["ASC_KEY_ID"]
+          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
+          KEY_PATH = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8")
+          BUILD_NUM = str(os.environ["BUILD_NUMBER"])
+          BUNDLE_DIR = os.path.join(os.environ["RUNNER_TEMP"], "release-bundle")
+
+          meta = {}
+          meta_path = os.path.join(BUNDLE_DIR, "metadata.json")
+          if os.path.exists(meta_path):
+              with open(meta_path, encoding="utf-8") as f:
+                  meta = json.load(f)
+          TARGET_VER = str(meta.get("version") or os.environ.get("SHORT_VERSION") or "1.0.0")
+
+          def make_token():
+              def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+              hdr = b64u(json.dumps({"alg":"ES256","kid":KEY_ID,"typ":"JWT"}, separators=(",",":")).encode())
+              pld = b64u(json.dumps({"iss":ISSUER_ID,"iat":int(time.time()),"exp":int(time.time())+900,"aud":"appstoreconnect-v1"}, separators=(",",":")).encode())
+              der = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", KEY_PATH], input=(hdr + "." + pld).encode())
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7f)
+              rlen = der[idx+1]; r = der[idx+2:idx+2+rlen]; idx += 2 + rlen
+              slen = der[idx+1]; s = der[idx+2:idx+2+slen]
+              sig = r.lstrip(b"\x00").rjust(32, b"\x00") + s.lstrip(b"\x00").rjust(32, b"\x00")
+              return hdr + "." + pld + "." + b64u(sig)
+
+          def api(method, path, body=None):
+              url = path if path.startswith("http") else "https://api.appstoreconnect.apple.com" + path
+              req = urllib.request.Request(url, method=method, headers={"Authorization": "Bearer " + make_token()})
+              data = json.dumps(body).encode() if body is not None else None
+              if data: req.add_header("Content-Type", "application/json")
+              try:
+                  with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+                      raw = resp.read().decode()
+                      return resp.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read().decode() or "{}")
+
+          # 1. Check in-flight review
+          st, vers = api("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS&limit=10")
+          versions = vers.get("data", [])
+          for v in versions:
+              state = v["attributes"].get("appStoreState", "")
+              if state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_APPLE_RELEASE"):
+                  print(f"Skipping App Store submit: version {v['attributes']['versionString']} is already {state}.")
+                  raise SystemExit(0)
+
+          edit_ver = next((v for v in versions if v["attributes"].get("appStoreState") in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")), None)
+          if edit_ver:
+              ver_id = edit_ver["id"]
+              if edit_ver["attributes"].get("versionString") != TARGET_VER:
+                  api("PATCH", f"/v1/appStoreVersions/{ver_id}", {"data": {"type": "appStoreVersions", "id": ver_id, "attributes": {"versionString": TARGET_VER}}})
+          else:
+              st, created = api("POST", "/v1/appStoreVersions", {
+                  "data": {
+                      "type": "appStoreVersions",
+                      "attributes": {"platform": "IOS", "versionString": TARGET_VER, "releaseType": "AFTER_APPROVAL"},
+                      "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}}
+                  }
+              })
+              assert st in (200, 201), f"Failed creating version: {st} {created}"
+              ver_id = created["data"]["id"]
+
+          # 2. Wait for uploaded build to finish processing
+          build_id = None
+          for attempt in range(36):
+              st, bs = api("GET", f"/v1/builds?filter[app]={APP_ID}&filter[version]={BUILD_NUM}&limit=5")
+              for b in bs.get("data", []):
+                  if b["attributes"].get("processingState") == "VALID":
+                      build_id = b["id"]
+                      break
+              if build_id:
+                  break
+              print(f"Waiting for build {BUILD_NUM} to become VALID ({attempt+1}/36)...")
+              time.sleep(20)
+          assert build_id, f"Build {BUILD_NUM} did not become VALID in time"
+
+          st, r = api("PATCH", f"/v1/appStoreVersions/{ver_id}/relationships/build", {"data": {"type": "builds", "id": build_id}})
+          print("Attached build:", st)
+
+          # 3. Update version localizations & upload screenshots
+          st, vlocs = api("GET", f"/v1/appStoreVersions/{ver_id}/appStoreVersionLocalizations")
+          loc_map = {l["attributes"]["locale"]: l["id"] for l in vlocs.get("data", [])}
+          for locale in ("en-US", "no", "de-DE"):
+              if locale not in meta or not isinstance(meta[locale], dict):
+                  continue
+              m = meta[locale]
+              attrs = {
+                  "supportUrl": "https://snotalabs.com/viking-games/support/",
+                  "marketingUrl": "https://snotalabs.com/viking-games/",
+              }
+              for k in ("description", "keywords", "promotionalText", "whatsNew"):
+                  if isinstance(m.get(k), str) and m[k].strip():
+                      attrs[k] = m[k].strip()
+              if locale in loc_map:
+                  api("PATCH", f"/v1/appStoreVersionLocalizations/{loc_map[locale]}", {"data": {"type": "appStoreVersionLocalizations", "id": loc_map[locale], "attributes": attrs}})
+              else:
+                  st, cr = api("POST", "/v1/appStoreVersionLocalizations", {
+                      "data": {
+                          "type": "appStoreVersionLocalizations",
+                          "attributes": {"locale": locale, **attrs},
+                          "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver_id}}}
+                      }
+                  })
+                  if st in (200, 201):
+                      loc_map[locale] = cr["data"]["id"]
+
+          def upload_screens(loc_id, folder, display_type, req_w, req_h):
+              files = sorted(glob.glob(os.path.join(BUNDLE_DIR, "screenshots", folder, "*.png")))[:6]
+              if not files:
+                  return
+              st, sets = api("GET", f"/v1/appStoreVersionLocalizations/{loc_id}/appScreenshotSets")
+              sset = next((s for s in sets.get("data", []) if s["attributes"]["screenshotDisplayType"] == display_type), None)
+              if sset:
+                  set_id = sset["id"]
+                  st, old = api("GET", f"/v1/appScreenshotSets/{set_id}/appScreenshots")
+                  for s in old.get("data", []):
+                      api("DELETE", f"/v1/appScreenshots/{s['id']}")
+              else:
+                  st, cr = api("POST", "/v1/appScreenshotSets", {
+                      "data": {
+                          "type": "appScreenshotSets",
+                          "attributes": {"screenshotDisplayType": display_type},
+                          "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc_id}}}
+                      }
+                  })
+                  if st not in (200, 201):
+                      print(f"Warn: could not create set {display_type}: {st}")
+                      return
+                  set_id = cr["data"]["id"]
+              for fp in files:
+                  with open(fp, "rb") as f:
+                      raw = f.read()
+                  if not raw.startswith(b"\x89PNG\r\n\x1a\n"): continue
+                  w, h, _, ctype = struct.unpack(">IIBB", raw[16:26])
+                  if (w, h) not in ((req_w, req_h), (req_h, req_w)) or ctype != 2:
+                      print(f"Skipping {fp}: got {w}x{h} color_type={ctype}")
+                      continue
+                  st, res = api("POST", "/v1/appScreenshots", {
+                      "data": {
+                          "type": "appScreenshots",
+                          "attributes": {"fileSize": len(raw), "fileName": os.path.basename(fp)},
+                          "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": set_id}}}
+                      }
+                  })
+                  if st not in (200, 201): continue
+                  sid = res["data"]["id"]
+                  for op in res["data"]["attributes"].get("uploadOperations", []):
+                      chunk = raw[op["offset"]:op["offset"]+op["length"]]
+                      ureq = urllib.request.Request(op["url"], data=chunk, method=op["method"])
+                      for hobj in op["requestHeaders"]:
+                          ureq.add_header(hobj["name"], hobj["value"])
+                      urllib.request.urlopen(ureq, timeout=60).read()
+                  md5 = hashlib.md5(raw).hexdigest()
+                  api("PATCH", f"/v1/appScreenshots/{sid}", {"data": {"type": "appScreenshots", "id": sid, "attributes": {"uploaded": True, "sourceFileChecksum": md5}}})
+                  print(f"Uploaded screenshot {os.path.basename(fp)} ({display_type})")
+
+          en_loc = loc_map.get("en-US") or next(iter(loc_map.values()), None)
+          if en_loc:
+              upload_screens(en_loc, "iphone", "APP_IPHONE_67", 1290, 2796)
+              upload_screens(en_loc, "ipad", "APP_IPAD_PRO_3GEN_129", 2064, 2752)
+
+          # 4. Submit for App Store Review
+          st, sub = api("POST", "/v1/reviewSubmissions", {
+              "data": {
+                  "type": "reviewSubmissions",
+                  "attributes": {"platform": "IOS"},
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}}
+              }
+          })
+          assert st in (200, 201), f"reviewSubmissions create failed: {st} {sub}"
+          sub_id = sub["data"]["id"]
+          st, item = api("POST", "/v1/reviewSubmissionItems", {
+              "data": {
+                  "type": "reviewSubmissionItems",
+                  "relationships": {
+                      "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub_id}},
+                      "appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver_id}}
+                  }
+              }
+          })
+          assert st in (200, 201), f"reviewSubmissionItems failed: {st} {item}"
+          st, fin = api("PATCH", f"/v1/reviewSubmissions/{sub_id}", {
+              "data": {"type": "reviewSubmissions", "id": sub_id, "attributes": {"submitted": True}}
+          })
+          assert st in (200, 201), f"submit failed: {st} {fin}"
+          print(f"SUBMITTED App ID {APP_ID} version {TARGET_VER} (build {BUILD_NUM}) for App Store Review! submission={sub_id}")
+          PY
+
+      - name: Clean up temporary App Store Connect private key
+        if: always()
+        run: rm -f ~/.appstoreconnect/private_keys/AuthKey_*.p8
