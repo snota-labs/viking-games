@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-release
+  group: ios-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -67,39 +67,15 @@ jobs:
             echo "No Capacitor project yet; skipping iOS archive."
           fi
 
-      - name: Select latest Xcode 26+
+      - name: Validate APPLE_TEAM_ID early
         if: steps.detect.outputs.has_ios == 'true'
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: No Xcode 26+ installation found" >&2
+          if ! [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "ERROR: vars.APPLE_TEAM_ID must be a 10-character Apple Team ID (got '$APPLE_TEAM_ID')" >&2
             exit 1
           fi
-          echo "Using Xcode: $XCODE_APP"
-          sudo xcode-select -s "$XCODE_APP"
-          xcodebuild -version
 
-      - name: Setup Node 24
-        if: steps.detect.outputs.has_ios == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-
-      - name: Build web and sync Capacitor iOS
-        if: steps.detect.outputs.has_ios == 'true'
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-          npm run build
-          if [ ! -d ios/App ]; then
-            npx cap add ios
-          fi
-          npx cap sync ios
-
-      - name: Determine short version
+      - name: Determine short version and verify tag alignment
         id: ver
         if: steps.detect.outputs.has_ios == 'true'
         run: |
@@ -122,11 +98,50 @@ jobs:
           ver = ver or "1.0.0"
           if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", ver):
               raise SystemExit(f"ERROR: Invalid short version {ver!r}")
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref[len("refs/tags/v"):]
+              if tag_ver != ver:
+                  raise SystemExit(
+                      f"ERROR: Git tag version ({tag_ver}) does not match app short version ({ver})"
+                  )
           print(ver)
           PY
           )
           echo "Short version: $VER"
           echo "short_version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Select latest Xcode 26+
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ]; then
+            echo "ERROR: No Xcode 26+ installation found" >&2
+            exit 1
+          fi
+          echo "Using Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Setup Node 24
+        if: steps.detect.outputs.has_ios == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Build web and sync Capacitor iOS
+        if: steps.detect.outputs.has_ios == 'true'
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "ERROR: package.json exists without package-lock.json; commit package-lock.json for npm ci." >&2
+            exit 1
+          fi
+          npm ci
+          npm run build
+          if [ ! -d ios/App ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
 
       - name: Validate and install opaque RGB 1024x1024 App Icon
         if: steps.detect.outputs.has_ios == 'true'
@@ -138,8 +153,8 @@ jobs:
           import struct
 
           icon_path = "appstore/app_icon.png"
-          if not os.path.isfile(icon_path):
-              raise SystemExit("ERROR: Missing appstore/app_icon.png (1024x1024 opaque RGB PNG)")
+          if os.path.islink(icon_path) or not os.path.isfile(icon_path):
+              raise SystemExit("ERROR: Missing regular file appstore/app_icon.png (1024x1024 opaque RGB PNG)")
           with open(icon_path, "rb") as f:
               data = f.read()
           if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -189,24 +204,27 @@ jobs:
           SHORT_VERSION: ${{ steps.ver.outputs.short_version }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          PLIST="ios/App/App/Info.plist"
-          if [ ! -f "$PLIST" ]; then
-            echo "ERROR: Missing $PLIST" >&2
-            exit 1
-          fi
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Viking Games" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Viking Games" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT_VERSION" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $SHORT_VERSION" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD_NUMBER" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Delete :UIRequiresFullScreen" "$PLIST" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :UIRequiresFullScreen bool true" "$PLIST"
-
           python3 - <<'PY'
           import os
           import plistlib
           import re
           import subprocess
+
+          plist_path = "ios/App/App/Info.plist"
+          if not os.path.isfile(plist_path):
+              raise SystemExit(f"ERROR: Missing {plist_path}")
+          with open(plist_path, "rb") as f:
+              plist = plistlib.load(f)
+          if not isinstance(plist, dict):
+              raise SystemExit(f"ERROR: {plist_path} root must be a plist dict")
+          plist["CFBundleDisplayName"] = "Viking Games"
+          plist["CFBundleShortVersionString"] = os.environ["SHORT_VERSION"]
+          plist["CFBundleVersion"] = str(os.environ["BUILD_NUMBER"])
+          plist["ITSAppUsesNonExemptEncryption"] = False
+          plist["UIRequiresFullScreen"] = True
+          with open(plist_path, "wb") as f:
+              plistlib.dump(plist, f, fmt=plistlib.FMT_XML, sort_keys=False)
+          subprocess.check_call(["plutil", "-lint", plist_path])
 
           pbx = "ios/App/App.xcodeproj/project.pbxproj"
           if not os.path.isfile(pbx):
@@ -257,6 +275,8 @@ jobs:
           else
             TARGET_ARGS=(-project ios/App/App.xcodeproj)
           fi
+          # Do not override PRODUCT_BUNDLE_IDENTIFIER globally on CLI (would clobber plugin/SPM bundles);
+          # Capacitor config sets the App target bundle ID and Job 2 verifies both archive and inner .app plists.
           xcodebuild archive \
             "${TARGET_ARGS[@]}" \
             -scheme App \
@@ -264,7 +284,6 @@ jobs:
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/VikingGames.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="com.snotalabs.vikinggames" \
             MARKETING_VERSION="$SHORT_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             TARGETED_DEVICE_FAMILY="1,2" \
@@ -275,10 +294,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/release-bundle"
           tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/release-bundle/VikingGames.xcarchive.tar" VikingGames.xcarchive
-          if [ -f appstore/metadata.json ]; then
+          if [ -f appstore/metadata.json ] && [ ! -L appstore/metadata.json ]; then
             cp appstore/metadata.json "$RUNNER_TEMP/release-bundle/metadata.json"
           fi
-          if [ -d appstore/screenshots ]; then
+          if [ -d appstore/screenshots ] && [ ! -L appstore/screenshots ]; then
             cp -R appstore/screenshots "$RUNNER_TEMP/release-bundle/screenshots"
           fi
 
@@ -305,13 +324,10 @@ jobs:
     env:
       APP_ID: "6852989095"
       BUNDLE_ID: "com.snotalabs.vikinggames"
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
-      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY_V3 }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       APPSTORE_SUBMIT_ENABLED: ${{ vars.APPSTORE_SUBMIT_ENABLED }}
     steps:
-      - name: Assert allowed ref and required credentials
+      - name: Assert allowed ref and team ID
         run: |
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             if [ "$GITHUB_REF" != "refs/heads/main" ] && [[ "$GITHUB_REF" != refs/tags/v* ]]; then
@@ -328,16 +344,8 @@ jobs:
             exit 1
           fi
 
-          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ] || [ -z "$APPLE_TEAM_ID" ]; then
-            echo "ERROR: Missing required ASC_*_V3 secrets or vars.APPLE_TEAM_ID" >&2
-            exit 1
-          fi
-          if ! [[ "$ASC_KEY_ID" =~ ^[A-Za-z0-9]+$ ]]; then
-            echo "ERROR: Invalid ASC_KEY_ID format" >&2
-            exit 1
-          fi
           if ! [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
-            echo "ERROR: Invalid APPLE_TEAM_ID format" >&2
+            echo "ERROR: Missing or invalid vars.APPLE_TEAM_ID" >&2
             exit 1
           fi
 
@@ -346,6 +354,148 @@ jobs:
         with:
           name: viking-games-ios-bundle
           path: ${{ runner.temp }}/release-bundle
+
+      - name: Write Job 2 ASC helper module
+        run: |
+          cat > "$RUNNER_TEMP/asc.py" <<'PY'
+          import base64
+          import datetime
+          import json
+          import os
+          import struct
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+
+          APP_ID = "6852989095"  # Hardcoded strictly to Viking Games
+          BASE_URL = "https://api.appstoreconnect.apple.com"
+
+          def make_token():
+              key_id = os.environ["ASC_KEY_ID"]
+              issuer_id = os.environ["ASC_ISSUER_ID"]
+              key_path = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{key_id}.p8")
+              def b64u(b):
+                  return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+              hdr = b64u(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"}, separators=(",", ":")).encode())
+              pld = b64u(json.dumps({
+                  "iss": issuer_id,
+                  "iat": int(time.time()),
+                  "exp": int(time.time()) + 900,
+                  "aud": "appstoreconnect-v1",
+              }, separators=(",", ":")).encode())
+              der = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", key_path],
+                  input=f"{hdr}.{pld}".encode(),
+              )
+              if der[0] != 0x30:
+                  raise RuntimeError("Invalid DER ECDSA signature")
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER r integer")
+              rlen = der[idx + 1]
+              r = der[idx + 2:idx + 2 + rlen].lstrip(b"\x00")
+              idx += 2 + rlen
+              if der[idx] != 0x02:
+                  raise RuntimeError("Invalid DER s integer")
+              slen = der[idx + 1]
+              s = der[idx + 2:idx + 2 + slen].lstrip(b"\x00")
+              sig = r.rjust(32, b"\x00") + s.rjust(32, b"\x00")
+              return f"{hdr}.{pld}.{b64u(sig)}"
+
+          def api(method, path, body=None, retries=3):
+              url = path if path.startswith("http") else BASE_URL + path
+              data = json.dumps(body).encode() if body is not None else None
+              for attempt in range(retries):
+                  req = urllib.request.Request(
+                      url,
+                      method=method,
+                      headers={"Authorization": "Bearer " + make_token()},
+                  )
+                  if data is not None:
+                      req.add_header("Content-Type", "application/json")
+                  try:
+                      with urllib.request.urlopen(req, data=data, timeout=30) as resp:
+                          raw = resp.read().decode(errors="replace")
+                          return resp.status, (json.loads(raw) if raw else {})
+                  except urllib.error.HTTPError as e:
+                      raw = e.read().decode(errors="replace")
+                      if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                          time.sleep(3 * (attempt + 1))
+                          continue
+                      try:
+                          parsed = json.loads(raw) if raw else {}
+                      except Exception:
+                          parsed = {"raw": raw}
+                      return e.code, parsed
+              raise RuntimeError(f"Exhausted retries for {method} {path}")
+
+          def api_paginate(path, max_pages=10):
+              items = []
+              next_url = path
+              for _ in range(max_pages):
+                  st, payload = api("GET", next_url)
+                  if st != 200:
+                      return st, payload
+                  items.extend(payload.get("data", []))
+                  next_url = payload.get("links", {}).get("next")
+                  if not next_url:
+                      break
+              return 200, {"data": items}
+
+          def parse_iso_utc(ts):
+              if not isinstance(ts, str) or not ts.strip():
+                  return None
+              s = ts.strip()
+              if s.endswith("Z"):
+                  s = s[:-1] + "+00:00"
+              try:
+                  dt = datetime.datetime.fromisoformat(s)
+              except ValueError:
+                  return None
+              if dt.tzinfo is None:
+                  dt = dt.replace(tzinfo=datetime.timezone.utc)
+              return dt.astimezone(datetime.timezone.utc)
+
+          def assert_contained_path(path, root_dir, expect_dir=False):
+              root_real = os.path.realpath(root_dir)
+              if os.path.islink(path):
+                  raise ValueError(f"Disallowed symlink: {path}")
+              if expect_dir:
+                  if not os.path.isdir(path):
+                      raise ValueError(f"Expected directory: {path}")
+              else:
+                  if not os.path.isfile(path):
+                      raise ValueError(f"Expected regular file: {path}")
+              real_path = os.path.realpath(path)
+              if real_path != root_real and not real_path.startswith(root_real + os.sep):
+                  raise ValueError(f"Path escapes {root_real}: {path}")
+              return real_path
+
+          def read_and_validate_png(path, root_dir, req_w, req_h):
+              assert_contained_path(path, root_dir, expect_dir=False)
+              with open(path, "rb") as f:
+                  raw = f.read()
+              if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+                  raise ValueError(f"{path}: not a valid PNG")
+              ihdr_len, ihdr_type = struct.unpack(">I4s", raw[8:16])
+              if ihdr_type != b"IHDR" or ihdr_len != 13:
+                  raise ValueError(f"{path}: invalid IHDR chunk")
+              w, h, _, ctype = struct.unpack(">IIBB", raw[16:26])
+              if (w, h) not in ((req_w, req_h), (req_h, req_w)):
+                  raise ValueError(f"{path}: got {w}x{h}, expected {req_w}x{req_h} or {req_h}x{req_w}")
+              if ctype != 2:
+                  raise ValueError(f"{path}: expected opaque RGB (color_type=2), got {ctype}")
+              pos = 8
+              while pos + 12 <= len(raw):
+                  clen, chunk_type = struct.unpack(">I4s", raw[pos:pos + 8])
+                  pos += 8 + clen + 4
+                  if chunk_type == b"tRNS":
+                      raise ValueError(f"{path}: contains tRNS transparency chunk")
+                  if chunk_type == b"IEND":
+                      break
+              return raw
+          PY
 
       - name: Safely unpack VikingGames.xcarchive
         run: |
@@ -358,8 +508,8 @@ jobs:
           bundle_dir = os.path.realpath(os.path.join(os.environ["RUNNER_TEMP"], "release-bundle"))
           tar_path = os.path.join(bundle_dir, "VikingGames.xcarchive.tar")
           archive_root = os.path.join(bundle_dir, "VikingGames.xcarchive")
-          if not os.path.isfile(tar_path):
-              raise SystemExit("ERROR: Missing VikingGames.xcarchive.tar in release bundle")
+          if os.path.islink(tar_path) or not os.path.isfile(tar_path):
+              raise SystemExit("ERROR: Missing regular file VikingGames.xcarchive.tar in release bundle")
           if os.path.exists(archive_root):
               shutil.rmtree(archive_root)
 
@@ -428,12 +578,13 @@ jobs:
           sudo xcode-select -s "$XCODE_APP"
           xcodebuild -version
 
-      - name: Verify archive bundle ID and read version metadata from .xcarchive
+      - name: Verify archive and inner .app bundle ID and read version metadata
         id: archive
         run: |
-          INFO_PLIST="$RUNNER_TEMP/release-bundle/VikingGames.xcarchive/Info.plist"
-          if [ ! -f "$INFO_PLIST" ]; then
-            echo "ERROR: Missing archive Info.plist" >&2
+          ARCHIVE_DIR="$RUNNER_TEMP/release-bundle/VikingGames.xcarchive"
+          INFO_PLIST="$ARCHIVE_DIR/Info.plist"
+          if [ -L "$INFO_PLIST" ] || [ ! -f "$INFO_PLIST" ]; then
+            echo "ERROR: Missing regular archive Info.plist" >&2
             exit 1
           fi
           APP_BID=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleIdentifier" "$INFO_PLIST")
@@ -443,7 +594,7 @@ jobs:
           echo "Archive CFBundleVersion: $BUILD_NUM"
           echo "Archive CFBundleShortVersionString: $SHORT_VER"
           if [ "$APP_BID" != "$BUNDLE_ID" ]; then
-            echo "ERROR: Bundle ID mismatch ($APP_BID != $BUNDLE_ID)" >&2
+            echo "ERROR: Archive Info.plist bundle ID mismatch ($APP_BID != $BUNDLE_ID)" >&2
             exit 1
           fi
           if ! [[ "$BUILD_NUM" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
@@ -454,11 +605,52 @@ jobs:
             echo "ERROR: Invalid CFBundleShortVersionString in archive: $SHORT_VER" >&2
             exit 1
           fi
+
+          # Also verify the inner Products/Applications/*.app bundle itself (prevents cross-app TestFlight hijack)
+          APPS_DIR="$ARCHIVE_DIR/Products/Applications"
+          shopt -s nullglob
+          APP_BUNDLES=("$APPS_DIR"/*.app)
+          shopt -u nullglob
+          if [ "${#APP_BUNDLES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly 1 .app bundle in $APPS_DIR, found ${#APP_BUNDLES[@]}" >&2
+            exit 1
+          fi
+          INNER_APP="${APP_BUNDLES[0]}"
+          INNER_PLIST="$INNER_APP/Info.plist"
+          if [ -L "$INNER_APP" ] || [ ! -d "$INNER_APP" ] || [ -L "$INNER_PLIST" ] || [ ! -f "$INNER_PLIST" ]; then
+            echo "ERROR: Invalid inner .app bundle or Info.plist: $INNER_APP" >&2
+            exit 1
+          fi
+          INNER_BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$INNER_PLIST")
+          INNER_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$INNER_PLIST")
+          INNER_SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INNER_PLIST")
+          echo "Inner .app bundle ID: $INNER_BID (version=$INNER_SHORT build=$INNER_BUILD)"
+          if [ "$INNER_BID" != "$BUNDLE_ID" ]; then
+            echo "ERROR: Inner .app CFBundleIdentifier mismatch ($INNER_BID != $BUNDLE_ID)" >&2
+            exit 1
+          fi
+          if [ "$INNER_BUILD" != "$BUILD_NUM" ] || [ "$INNER_SHORT" != "$SHORT_VER" ]; then
+            echo "ERROR: Inner .app version mismatch ($INNER_SHORT/$INNER_BUILD != $SHORT_VER/$BUILD_NUM)" >&2
+            exit 1
+          fi
+
           echo "build_num=$BUILD_NUM" >> "$GITHUB_OUTPUT"
           echo "short_version=$SHORT_VER" >> "$GITHUB_OUTPUT"
 
       - name: Setup App Store Connect API Key (.p8)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY_V3 }}
         run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ]; then
+            echo "ERROR: Missing required ASC_*_V3 secrets" >&2
+            exit 1
+          fi
+          if ! [[ "$ASC_KEY_ID" =~ ^[A-Za-z0-9]+$ ]]; then
+            echo "ERROR: Invalid ASC_KEY_ID_V3 format" >&2
+            exit 1
+          fi
           mkdir -p ~/.appstoreconnect/private_keys
           printf '%s\n' "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
           chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
@@ -468,85 +660,36 @@ jobs:
           github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true)
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
           BUILD_NUM: ${{ steps.archive.outputs.build_num }}
           SHORT_VER: ${{ steps.archive.outputs.short_version }}
         run: |
           set -o pipefail
-          ALREADY_EXISTS=$(python3 - <<'PY'
-          import base64
-          import json
+          ALREADY_EXISTS=$(PYTHONPATH="$RUNNER_TEMP" python3 - <<'PY'
           import os
-          import subprocess
-          import time
-          import urllib.error
           import urllib.parse
-          import urllib.request
+          import asc
 
-          APP_ID = "6852989095"
-          KEY_ID = os.environ["ASC_KEY_ID"]
-          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
-          KEY_PATH = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8")
-          BUILD_NUM = os.environ["BUILD_NUM"]
-          SHORT_VER = os.environ["SHORT_VER"]
-
-          def make_token():
-              def b64u(b):
-                  return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-              hdr = b64u(json.dumps({"alg": "ES256", "kid": KEY_ID, "typ": "JWT"}, separators=(",", ":")).encode())
-              pld = b64u(json.dumps({
-                  "iss": ISSUER_ID,
-                  "iat": int(time.time()),
-                  "exp": int(time.time()) + 900,
-                  "aud": "appstoreconnect-v1",
-              }, separators=(",", ":")).encode())
-              der = subprocess.check_output(
-                  ["openssl", "dgst", "-sha256", "-sign", KEY_PATH],
-                  input=f"{hdr}.{pld}".encode(),
-              )
-              if der[0] != 0x30:
-                  raise RuntimeError("Invalid DER ECDSA signature")
-              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
-              if der[idx] != 0x02:
-                  raise RuntimeError("Invalid DER r integer")
-              rlen = der[idx + 1]
-              r = der[idx + 2:idx + 2 + rlen].lstrip(b"\x00")
-              idx += 2 + rlen
-              if der[idx] != 0x02:
-                  raise RuntimeError("Invalid DER s integer")
-              slen = der[idx + 1]
-              s = der[idx + 2:idx + 2 + slen].lstrip(b"\x00")
-              sig = r.rjust(32, b"\x00") + s.rjust(32, b"\x00")
-              return f"{hdr}.{pld}.{b64u(sig)}"
-
+          build_num = os.environ["BUILD_NUM"]
+          short_ver = os.environ["SHORT_VER"]
           query = urllib.parse.urlencode({
-              "filter[app]": APP_ID,
-              "filter[version]": BUILD_NUM,
-              "filter[preReleaseVersion.version]": SHORT_VER,
+              "filter[app]": asc.APP_ID,
+              "filter[version]": build_num,
+              "filter[preReleaseVersion.version]": short_ver,
               "limit": "5",
           })
-          url = f"https://api.appstoreconnect.apple.com/v1/builds?{query}"
-          for attempt in range(3):
-              req = urllib.request.Request(url, method="GET", headers={"Authorization": "Bearer " + make_token()})
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      payload = json.loads(resp.read().decode() or "{}")
-                      break
-              except urllib.error.HTTPError as e:
-                  body = e.read().decode(errors="replace")
-                  if e.code in (429, 500, 502, 503, 504) and attempt < 2:
-                      time.sleep(3 * (attempt + 1))
-                      continue
-                  raise SystemExit(f"ERROR: Failed querying ASC builds: HTTP {e.code} {body}")
-
-          builds = payload.get("data", [])
-          for b in builds:
+          st, payload = asc.api("GET", f"/v1/builds?{query}")
+          if st != 200:
+              raise SystemExit(f"ERROR: Failed querying ASC builds: HTTP {st} {payload}")
+          for b in payload.get("data", []):
               state = b.get("attributes", {}).get("processingState", "")
               if state in ("PROCESSING", "VALID"):
                   print(f"exists:{state}")
                   raise SystemExit(0)
               if state in ("FAILED", "INVALID"):
                   raise SystemExit(
-                      f"ERROR: Build {SHORT_VER} ({BUILD_NUM}) already exists in ASC with state={state}"
+                      f"ERROR: Build {short_ver} ({build_num}) already exists in ASC with state={state}"
                   )
           print("missing")
           PY
@@ -594,44 +737,61 @@ jobs:
             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.submit_appstore == true)
           )
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
           BUILD_NUM: ${{ steps.archive.outputs.build_num }}
           SHORT_VER: ${{ steps.archive.outputs.short_version }}
+          DID_UPLOAD_TESTFLIGHT: ${{ github.event_name == 'push' || inputs.upload_testflight == true }}
         run: |
-          python3 - <<'PY'
-          import base64
+          PYTHONPATH="$RUNNER_TEMP" python3 - <<'PY'
           import datetime
           import glob
           import hashlib
           import json
           import os
-          import struct
-          import subprocess
           import time
-          import urllib.error
           import urllib.parse
           import urllib.request
+          import asc
 
-          APP_ID = "6852989095"  # Hardcoded strictly to Viking Games
+          APP_ID = asc.APP_ID
           COPYRIGHT_TEXT = "2026 Snota Labs AS"
           COOLDOWN_DAYS = 7
           COOLDOWN_SECONDS = COOLDOWN_DAYS * 86400
+          SUPPORTED_LOCALES = ("en-US", "no", "de-DE")
+          SCREENSHOT_SPECS = [
+              ("iphone", "APP_IPHONE_67", 1290, 2796),
+              ("ipad", "APP_IPAD_PRO_3GEN_129", 2064, 2752),
+          ]
 
           if os.environ.get("APPSTORE_SUBMIT_ENABLED") != "true":
               print("Skipping App Store submit: APPSTORE_SUBMIT_ENABLED is not 'true'.")
               raise SystemExit(0)
 
-          KEY_ID = os.environ["ASC_KEY_ID"]
-          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
-          KEY_PATH = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8")
           BUILD_NUM = os.environ["BUILD_NUM"]
           ARCHIVE_SHORT_VER = os.environ["SHORT_VER"]
-          BUNDLE_DIR = os.path.join(os.environ["RUNNER_TEMP"], "release-bundle")
+          DID_UPLOAD_TESTFLIGHT = os.environ.get("DID_UPLOAD_TESTFLIGHT") == "true"
+          BUNDLE_DIR = os.path.realpath(os.path.join(os.environ["RUNNER_TEMP"], "release-bundle"))
 
-          meta = {}
+          # 1. Fail-fast local validation of metadata.json and screenshots BEFORE touching ASC
           meta_path = os.path.join(BUNDLE_DIR, "metadata.json")
-          if os.path.isfile(meta_path):
-              with open(meta_path, "r", encoding="utf-8") as f:
-                  meta = json.load(f)
+          try:
+              asc.assert_contained_path(meta_path, BUNDLE_DIR, expect_dir=False)
+          except ValueError as exc:
+              raise SystemExit(f"ERROR: Missing or invalid metadata.json in release bundle: {exc}")
+          with open(meta_path, "r", encoding="utf-8") as f:
+              meta = json.load(f)
+          if not isinstance(meta, dict):
+              raise SystemExit("ERROR: metadata.json must be a JSON object")
+          en_meta = meta.get("en-US")
+          if (
+              not isinstance(en_meta, dict)
+              or not isinstance(en_meta.get("description"), str)
+              or not en_meta["description"].strip()
+              or not isinstance(en_meta.get("keywords"), str)
+              or not en_meta["keywords"].strip()
+          ):
+              raise SystemExit("ERROR: metadata.json must contain non-empty en-US description and keywords")
           meta_ver = str(meta.get("version") or "").strip()
           if meta_ver and meta_ver != ARCHIVE_SHORT_VER:
               raise SystemExit(
@@ -639,101 +799,64 @@ jobs:
               )
           TARGET_VER = ARCHIVE_SHORT_VER
 
-          def make_token():
-              def b64u(b):
-                  return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-              hdr = b64u(json.dumps({"alg": "ES256", "kid": KEY_ID, "typ": "JWT"}, separators=(",", ":")).encode())
-              pld = b64u(json.dumps({
-                  "iss": ISSUER_ID,
-                  "iat": int(time.time()),
-                  "exp": int(time.time()) + 900,
-                  "aud": "appstoreconnect-v1",
-              }, separators=(",", ":")).encode())
-              der = subprocess.check_output(
-                  ["openssl", "dgst", "-sha256", "-sign", KEY_PATH],
-                  input=f"{hdr}.{pld}".encode(),
-              )
-              if der[0] != 0x30:
-                  raise RuntimeError("Invalid DER ECDSA signature")
-              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7F)
-              if der[idx] != 0x02:
-                  raise RuntimeError("Invalid DER r integer")
-              rlen = der[idx + 1]
-              r = der[idx + 2:idx + 2 + rlen].lstrip(b"\x00")
-              idx += 2 + rlen
-              if der[idx] != 0x02:
-                  raise RuntimeError("Invalid DER s integer")
-              slen = der[idx + 1]
-              s = der[idx + 2:idx + 2 + slen].lstrip(b"\x00")
-              sig = r.rjust(32, b"\x00") + s.rjust(32, b"\x00")
-              return f"{hdr}.{pld}.{b64u(sig)}"
+          ss_root = os.path.join(BUNDLE_DIR, "screenshots")
+          try:
+              asc.assert_contained_path(ss_root, BUNDLE_DIR, expect_dir=True)
+          except ValueError as exc:
+              raise SystemExit(f"ERROR: Missing or invalid screenshots/ directory in release bundle: {exc}")
 
-          def api(method, path, body=None, retries=3):
-              url = path if path.startswith("http") else "https://api.appstoreconnect.apple.com" + path
-              data = json.dumps(body).encode() if body is not None else None
-              for attempt in range(retries):
-                  req = urllib.request.Request(
-                      url,
-                      method=method,
-                      headers={"Authorization": "Bearer " + make_token()},
-                  )
-                  if data is not None:
-                      req.add_header("Content-Type", "application/json")
+          def load_screenshot_dir(base_dir):
+              out = {}
+              errs = []
+              for folder, display_type, req_w, req_h in SCREENSHOT_SPECS:
+                  folder_dir = os.path.join(base_dir, folder)
+                  if not os.path.exists(folder_dir):
+                      out[display_type] = []
+                      continue
                   try:
-                      with urllib.request.urlopen(req, data=data, timeout=30) as resp:
-                          raw = resp.read().decode(errors="replace")
-                          return resp.status, (json.loads(raw) if raw else {})
-                  except urllib.error.HTTPError as e:
-                      raw = e.read().decode(errors="replace")
-                      if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                          time.sleep(3 * (attempt + 1))
-                          continue
+                      asc.assert_contained_path(folder_dir, BUNDLE_DIR, expect_dir=True)
+                  except ValueError as exc:
+                      errs.append(str(exc))
+                      continue
+                  files = sorted(glob.glob(os.path.join(folder_dir, "*.png")))[:10]
+                  validated = []
+                  for fp in files:
                       try:
-                          parsed = json.loads(raw) if raw else {}
-                      except Exception:
-                          parsed = {"raw": raw}
-                      return e.code, parsed
-              raise RuntimeError(f"Unreachable retry exhaustion for {method} {path}")
+                          raw = asc.read_and_validate_png(fp, BUNDLE_DIR, req_w, req_h)
+                          validated.append((os.path.basename(fp), raw))
+                      except ValueError as exc:
+                          errs.append(str(exc))
+                  out[display_type] = validated
+              return out, errs
 
-          def parse_iso_utc(ts):
-              if not isinstance(ts, str) or not ts.strip():
-                  return None
-              s = ts.strip()
-              if s.endswith("Z"):
-                  s = s[:-1] + "+00:00"
-              try:
-                  dt = datetime.datetime.fromisoformat(s)
-              except ValueError:
-                  return None
-              if dt.tzinfo is None:
-                  dt = dt.replace(tzinfo=datetime.timezone.utc)
-              return dt.astimezone(datetime.timezone.utc)
+          shared_screenshots, ss_errors = load_screenshot_dir(ss_root)
+          synced_locales = [loc for loc in SUPPORTED_LOCALES if isinstance(meta.get(loc), dict)]
+          locale_screenshots = {}
+          for locale in synced_locales:
+              loc_ss_dir = os.path.join(ss_root, locale)
+              loc_overrides = {}
+              if os.path.exists(loc_ss_dir):
+                  try:
+                      asc.assert_contained_path(loc_ss_dir, BUNDLE_DIR, expect_dir=True)
+                      loc_overrides, loc_errs = load_screenshot_dir(loc_ss_dir)
+                      ss_errors.extend(loc_errs)
+                  except ValueError as exc:
+                      ss_errors.append(str(exc))
+              per_loc = {}
+              for _, display_type, _, _ in SCREENSHOT_SPECS:
+                  chosen = loc_overrides.get(display_type) or shared_screenshots.get(display_type) or []
+                  if not chosen:
+                      ss_errors.append(f"Missing required {display_type} screenshots for locale {locale}")
+                  per_loc[display_type] = chosen
+              locale_screenshots[locale] = per_loc
 
-          def read_and_validate_png(path, req_w, req_h):
-              with open(path, "rb") as f:
-                  raw = f.read()
-              if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
-                  raise ValueError(f"{path}: not a valid PNG")
-              ihdr_len, ihdr_type = struct.unpack(">I4s", raw[8:16])
-              if ihdr_type != b"IHDR" or ihdr_len != 13:
-                  raise ValueError(f"{path}: invalid IHDR chunk")
-              w, h, _, ctype = struct.unpack(">IIBB", raw[16:26])
-              if (w, h) not in ((req_w, req_h), (req_h, req_w)):
-                  raise ValueError(f"{path}: got {w}x{h}, expected {req_w}x{req_h} or {req_h}x{req_w}")
-              if ctype != 2:
-                  raise ValueError(f"{path}: expected opaque RGB (color_type=2), got {ctype}")
-              pos = 8
-              while pos + 12 <= len(raw):
-                  clen, chunk_type = struct.unpack(">I4s", raw[pos:pos + 8])
-                  pos += 8 + clen + 4
-                  if chunk_type == b"tRNS":
-                      raise ValueError(f"{path}: contains tRNS transparency chunk")
-                  if chunk_type == b"IEND":
-                      break
-              return raw
+          if ss_errors:
+              raise SystemExit(
+                  "ERROR: Local screenshot validation failed before touching ASC:\n" + "\n".join(ss_errors)
+              )
 
-          # 1. Fetch existing iOS App Store versions
-          st, vers = api("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS&limit=50")
+          # 2. Fetch existing iOS App Store versions (paginated)
+          st, vers = asc.api_paginate(f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS&limit=200")
           if st != 200:
               raise SystemExit(f"ERROR: Failed fetching appStoreVersions: HTTP {st} {vers}")
           versions = vers.get("data", [])
@@ -754,7 +877,9 @@ jobs:
                   )
                   raise SystemExit(0)
 
-          # 2. Enforce permanent 7-day minimum cooldown counted ONLY from last READY_FOR_SALE version
+          # 3. Enforce permanent 7-day minimum cooldown counted ONLY from last READY_FOR_SALE version.
+          # Note: ASC exposes createdDate, earliestReleaseDate and COMPLETE reviewSubmissions.submittedDate
+          # (not approval timestamp), so effective gap is 7 days measured from the live version's submit/release timestamp.
           ready_versions = [
               v for v in versions
               if v.get("attributes", {}).get("appStoreState") == "READY_FOR_SALE"
@@ -768,13 +893,12 @@ jobs:
               for v in ready_versions:
                   attrs = v.get("attributes", {})
                   for field in ("createdDate", "earliestReleaseDate"):
-                      dt = parse_iso_utc(attrs.get(field))
+                      dt = asc.parse_iso_utc(attrs.get(field))
                       if dt is not None and dt <= now_utc:
                           candidate_dts.append(dt)
 
-              st_rs, rs_complete = api(
-                  "GET",
-                  f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&filter[state]=COMPLETE&include=appStoreVersionForReview&limit=20",
+              st_rs, rs_complete = asc.api_paginate(
+                  f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&filter[state]=COMPLETE&include=appStoreVersionForReview&limit=200",
               )
               if st_rs == 200:
                   for sub in rs_complete.get("data", []):
@@ -784,7 +908,7 @@ jobs:
                           .get("data")
                       )
                       if isinstance(ver_rel, dict) and ver_rel.get("id") in ready_ids:
-                          dt = parse_iso_utc(sub.get("attributes", {}).get("submittedDate"))
+                          dt = asc.parse_iso_utc(sub.get("attributes", {}).get("submittedDate"))
                           if dt is not None and dt <= now_utc:
                               candidate_dts.append(dt)
 
@@ -802,31 +926,38 @@ jobs:
                   )
                   raise SystemExit(0)
 
-          # 3. Validate ALL new screenshots locally BEFORE mutating any App Store Connect state
-          screenshot_specs = [
-              ("iphone", "APP_IPHONE_67", 1290, 2796),
-              ("ipad", "APP_IPAD_PRO_3GEN_129", 2064, 2752),
-          ]
-          validated_screenshots = {}
-          ss_errors = []
-          for folder, display_type, req_w, req_h in screenshot_specs:
-              folder_dir = os.path.join(BUNDLE_DIR, "screenshots", folder)
-              if not os.path.isdir(folder_dir):
-                  validated_screenshots[display_type] = []
-                  continue
-              files = sorted(glob.glob(os.path.join(folder_dir, "*.png")))[:10]
-              validated = []
-              for fp in files:
-                  try:
-                      raw = read_and_validate_png(fp, req_w, req_h)
-                      validated.append((os.path.basename(fp), raw))
-                  except ValueError as exc:
-                      ss_errors.append(str(exc))
-              validated_screenshots[display_type] = validated
-          if ss_errors:
-              raise SystemExit("ERROR: Local screenshot validation failed before touching ASC:\n" + "\n".join(ss_errors))
+          # 4. Wait for build to become VALID (fail fast if upload_testflight=false and build is absent)
+          build_query = urllib.parse.urlencode({
+              "filter[app]": APP_ID,
+              "filter[version]": BUILD_NUM,
+              "filter[preReleaseVersion.version]": ARCHIVE_SHORT_VER,
+              "limit": "5",
+          })
+          build_id = None
+          for attempt in range(45):
+              st, bs = asc.api("GET", f"/v1/builds?{build_query}")
+              if st != 200:
+                  raise SystemExit(f"ERROR: Failed polling builds: HTTP {st} {bs}")
+              found_builds = bs.get("data", [])
+              if not found_builds and not DID_UPLOAD_TESTFLIGHT:
+                  raise SystemExit(
+                      f"ERROR: upload_testflight=false and build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) does not exist in App Store Connect."
+                  )
+              for b in found_builds:
+                  pstate = b.get("attributes", {}).get("processingState", "")
+                  if pstate == "VALID":
+                      build_id = b["id"]
+                      break
+                  if pstate in ("FAILED", "INVALID"):
+                      raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) entered state={pstate}")
+              if build_id:
+                  break
+              print(f"Waiting for build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) to become VALID ({attempt + 1}/45)...")
+              time.sleep(20)
+          if not build_id:
+              raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) did not become VALID in time")
 
-          # 4. Find or create editable App Store version and set copyright
+          # 5. Find or create editable App Store version, set copyright and attach build
           editable_states = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}
           edit_ver = next(
               (
@@ -840,7 +971,7 @@ jobs:
               patch_attrs = {"copyright": COPYRIGHT_TEXT}
               if edit_ver.get("attributes", {}).get("versionString") != TARGET_VER:
                   patch_attrs["versionString"] = TARGET_VER
-              st, upd = api(
+              st, upd = asc.api(
                   "PATCH",
                   f"/v1/appStoreVersions/{ver_id}",
                   {"data": {"type": "appStoreVersions", "id": ver_id, "attributes": patch_attrs}},
@@ -848,7 +979,7 @@ jobs:
               if st not in (200, 201):
                   raise SystemExit(f"ERROR: Failed updating appStoreVersion {ver_id}: HTTP {st} {upd}")
           else:
-              st, created = api(
+              st, created = asc.api(
                   "POST",
                   "/v1/appStoreVersions",
                   {
@@ -870,33 +1001,7 @@ jobs:
                   raise SystemExit(f"ERROR: Failed creating appStoreVersion {TARGET_VER}: HTTP {st} {created}")
               ver_id = created["data"]["id"]
 
-          # 5. Wait for build to become VALID and attach to version
-          build_query = urllib.parse.urlencode({
-              "filter[app]": APP_ID,
-              "filter[version]": BUILD_NUM,
-              "filter[preReleaseVersion.version]": ARCHIVE_SHORT_VER,
-              "limit": "5",
-          })
-          build_id = None
-          for attempt in range(45):
-              st, bs = api("GET", f"/v1/builds?{build_query}")
-              if st != 200:
-                  raise SystemExit(f"ERROR: Failed polling builds: HTTP {st} {bs}")
-              for b in bs.get("data", []):
-                  pstate = b.get("attributes", {}).get("processingState", "")
-                  if pstate == "VALID":
-                      build_id = b["id"]
-                      break
-                  if pstate in ("FAILED", "INVALID"):
-                      raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) entered state={pstate}")
-              if build_id:
-                  break
-              print(f"Waiting for build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) to become VALID ({attempt + 1}/45)...")
-              time.sleep(20)
-          if not build_id:
-              raise SystemExit(f"ERROR: Build {ARCHIVE_SHORT_VER} ({BUILD_NUM}) did not become VALID in time")
-
-          st, r = api(
+          st, r = asc.api(
               "PATCH",
               f"/v1/appStoreVersions/{ver_id}/relationships/build",
               {"data": {"type": "builds", "id": build_id}},
@@ -906,7 +1011,7 @@ jobs:
           print(f"Attached build {build_id} ({ARCHIVE_SHORT_VER} / {BUILD_NUM}) to version {ver_id}.")
 
           # 6. Update version localizations (omit whatsNew unless a READY_FOR_SALE version already exists)
-          st, vlocs = api("GET", f"/v1/appStoreVersions/{ver_id}/appStoreVersionLocalizations?limit=50")
+          st, vlocs = asc.api("GET", f"/v1/appStoreVersions/{ver_id}/appStoreVersionLocalizations?limit=50")
           if st != 200:
               raise SystemExit(f"ERROR: Failed listing localizations: HTTP {st} {vlocs}")
           loc_map = {loc["attributes"]["locale"]: loc["id"] for loc in vlocs.get("data", [])}
@@ -914,10 +1019,8 @@ jobs:
           if has_ready_for_sale:
               text_fields.append("whatsNew")
 
-          for locale in ("en-US", "no", "de-DE"):
-              m = meta.get(locale)
-              if not isinstance(m, dict):
-                  continue
+          for locale in synced_locales:
+              m = meta[locale]
               attrs = {
                   "supportUrl": "https://snotalabs.com/viking-games/support/",
                   "marketingUrl": "https://snotalabs.com/viking-games/",
@@ -927,7 +1030,7 @@ jobs:
                   if isinstance(val, str) and val.strip():
                       attrs[field] = val.strip()
               if locale in loc_map:
-                  st, res = api(
+                  st, res = asc.api(
                       "PATCH",
                       f"/v1/appStoreVersionLocalizations/{loc_map[locale]}",
                       {"data": {"type": "appStoreVersionLocalizations", "id": loc_map[locale], "attributes": attrs}},
@@ -935,7 +1038,7 @@ jobs:
                   if st not in (200, 201):
                       raise SystemExit(f"ERROR: Failed updating localization {locale}: HTTP {st} {res}")
               else:
-                  st, cr = api(
+                  st, cr = asc.api(
                       "POST",
                       "/v1/appStoreVersionLocalizations",
                       {
@@ -952,28 +1055,26 @@ jobs:
                       raise SystemExit(f"ERROR: Failed creating localization {locale}: HTTP {st} {cr}")
                   loc_map[locale] = cr["data"]["id"]
 
-          # 7. Upload validated screenshots and poll until every screenshot reaches COMPLETE
-          def upload_screenshot_set(loc_id, display_type, items):
-              if not items:
-                  return
-              st, sets = api("GET", f"/v1/appStoreVersionLocalizations/{loc_id}/appScreenshotSets?limit=50")
+          # 7. Upload validated screenshots to EVERY synced locale and poll until all reach COMPLETE
+          def upload_screenshot_set(locale, loc_id, display_type, items):
+              st, sets = asc.api("GET", f"/v1/appStoreVersionLocalizations/{loc_id}/appScreenshotSets?limit=50")
               if st != 200:
-                  raise SystemExit(f"ERROR: Failed listing screenshot sets: HTTP {st} {sets}")
+                  raise SystemExit(f"ERROR: Failed listing screenshot sets ({locale}): HTTP {st} {sets}")
               sset = next(
                   (s for s in sets.get("data", []) if s["attributes"]["screenshotDisplayType"] == display_type),
                   None,
               )
               if sset:
                   set_id = sset["id"]
-                  st, old = api("GET", f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
+                  st, old = asc.api("GET", f"/v1/appScreenshotSets/{set_id}/appScreenshots?limit=50")
                   if st != 200:
-                      raise SystemExit(f"ERROR: Failed listing old screenshots for {display_type}: HTTP {st} {old}")
+                      raise SystemExit(f"ERROR: Failed listing old screenshots ({locale} {display_type}): HTTP {st} {old}")
                   for old_ss in old.get("data", []):
-                      dst, dres = api("DELETE", f"/v1/appScreenshots/{old_ss['id']}")
+                      dst, dres = asc.api("DELETE", f"/v1/appScreenshots/{old_ss['id']}")
                       if dst not in (200, 204):
                           raise SystemExit(f"ERROR: Failed deleting old screenshot {old_ss['id']}: HTTP {dst} {dres}")
               else:
-                  st, cr = api(
+                  st, cr = asc.api(
                       "POST",
                       "/v1/appScreenshotSets",
                       {
@@ -989,12 +1090,12 @@ jobs:
                       },
                   )
                   if st not in (200, 201):
-                      raise SystemExit(f"ERROR: Failed creating screenshot set {display_type}: HTTP {st} {cr}")
+                      raise SystemExit(f"ERROR: Failed creating screenshot set ({locale} {display_type}): HTTP {st} {cr}")
                   set_id = cr["data"]["id"]
 
               uploaded_ids = []
               for fname, raw in items:
-                  st, res = api(
+                  st, res = asc.api(
                       "POST",
                       "/v1/appScreenshots",
                       {
@@ -1008,7 +1109,7 @@ jobs:
                       },
                   )
                   if st not in (200, 201):
-                      raise SystemExit(f"ERROR: Failed reserving screenshot {fname}: HTTP {st} {res}")
+                      raise SystemExit(f"ERROR: Failed reserving screenshot {fname} ({locale}): HTTP {st} {res}")
                   sid = res["data"]["id"]
                   for op in res["data"]["attributes"].get("uploadOperations", []):
                       chunk = raw[op["offset"]:op["offset"] + op["length"]]
@@ -1017,10 +1118,10 @@ jobs:
                           ureq.add_header(hobj["name"], hobj["value"])
                       with urllib.request.urlopen(ureq, timeout=60) as uresp:
                           if not (200 <= uresp.status < 300):
-                              raise SystemExit(f"ERROR: Upload chunk failed for {fname}: HTTP {uresp.status}")
+                              raise SystemExit(f"ERROR: Upload chunk failed for {fname} ({locale}): HTTP {uresp.status}")
                           uresp.read()
                   md5 = hashlib.md5(raw).hexdigest()
-                  st, commit = api(
+                  st, commit = asc.api(
                       "PATCH",
                       f"/v1/appScreenshots/{sid}",
                       {
@@ -1032,41 +1133,44 @@ jobs:
                       },
                   )
                   if st not in (200, 201):
-                      raise SystemExit(f"ERROR: Failed committing screenshot {fname}: HTTP {st} {commit}")
+                      raise SystemExit(f"ERROR: Failed committing screenshot {fname} ({locale}): HTTP {st} {commit}")
                   uploaded_ids.append((sid, fname))
-                  print(f"Uploaded screenshot {fname} ({display_type}, id={sid})")
+                  print(f"Uploaded screenshot {fname} ({locale} {display_type}, id={sid})")
 
               pending = dict(uploaded_ids)
               for poll in range(36):
                   for sid in list(pending.keys()):
-                      st, info = api("GET", f"/v1/appScreenshots/{sid}")
+                      st, info = asc.api("GET", f"/v1/appScreenshots/{sid}")
                       if st != 200:
                           raise SystemExit(f"ERROR: Failed polling screenshot {sid}: HTTP {st} {info}")
                       delivery = info.get("data", {}).get("attributes", {}).get("assetDeliveryState", {})
                       dstate = delivery.get("state", "")
                       if dstate == "COMPLETE":
-                          print(f"Screenshot COMPLETE: {pending[sid]} ({sid})")
+                          print(f"Screenshot COMPLETE: {pending[sid]} ({locale}, {sid})")
                           del pending[sid]
                       elif dstate == "FAILED":
                           raise SystemExit(
-                              f"ERROR: Screenshot {pending[sid]} ({sid}) failed delivery: {delivery.get('errors')}"
+                              f"ERROR: Screenshot {pending[sid]} ({locale}, {sid}) failed delivery: {delivery.get('errors')}"
                           )
                   if not pending:
                       break
-                  print(f"Waiting for {len(pending)} {display_type} screenshot(s) to reach COMPLETE ({poll + 1}/36)...")
+                  print(f"Waiting for {len(pending)} {locale} {display_type} screenshot(s) ({poll + 1}/36)...")
                   time.sleep(5)
               if pending:
-                  raise SystemExit(f"ERROR: Screenshots did not reach COMPLETE in time: {pending}")
+                  raise SystemExit(f"ERROR: Screenshots did not reach COMPLETE in time ({locale}): {pending}")
 
-          en_loc = loc_map.get("en-US") or next(iter(loc_map.values()), None)
-          if en_loc:
-              upload_screenshot_set(en_loc, "APP_IPHONE_67", validated_screenshots.get("APP_IPHONE_67", []))
-              upload_screenshot_set(en_loc, "APP_IPAD_PRO_3GEN_129", validated_screenshots.get("APP_IPAD_PRO_3GEN_129", []))
+          for locale in synced_locales:
+              loc_id = loc_map[locale]
+              for _, display_type, _, _ in SCREENSHOT_SPECS:
+                  upload_screenshot_set(locale, loc_id, display_type, locale_screenshots[locale][display_type])
 
-          # 8. Cancel or reuse stale open reviewSubmissions (READY_FOR_REVIEW / UNRESOLVED_ISSUES) before submitting
-          st, subs_resp = api("GET", f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&limit=20")
+          # 8. Cancel or reuse stale open reviewSubmissions (filtered to non-COMPLETE states, paginated)
+          active_filter = "READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,COMPLETING,CANCELING"
+          st, subs_resp = asc.api_paginate(
+              f"/v1/apps/{APP_ID}/reviewSubmissions?filter[platform]=IOS&filter[state]={active_filter}&limit=200"
+          )
           if st != 200:
-              raise SystemExit(f"ERROR: Failed listing reviewSubmissions: HTTP {st} {subs_resp}")
+              raise SystemExit(f"ERROR: Failed listing active reviewSubmissions: HTTP {st} {subs_resp}")
           existing_subs = subs_resp.get("data", [])
 
           for sub in existing_subs:
@@ -1078,18 +1182,25 @@ jobs:
           reusable_sub_id = None
           for sub in existing_subs:
               sstate = sub.get("attributes", {}).get("state", "")
+              if sstate == "CANCELING":
+                  for _ in range(12):
+                      pst, pinfo = asc.api("GET", f"/v1/reviewSubmissions/{sub['id']}")
+                      if pst == 200 and pinfo.get("data", {}).get("attributes", {}).get("state") != "CANCELING":
+                          break
+                      time.sleep(5)
+                  continue
               if sstate not in ("READY_FOR_REVIEW", "UNRESOLVED_ISSUES"):
                   continue
               sid = sub["id"]
               print(f"Found stale open reviewSubmission {sid} (state={sstate}); attempting cancel...")
-              cst, cres = api(
+              cst, cres = asc.api(
                   "PATCH",
                   f"/v1/reviewSubmissions/{sid}",
                   {"data": {"type": "reviewSubmissions", "id": sid, "attributes": {"canceled": True}}},
               )
               if cst in (200, 201):
                   for _ in range(12):
-                      pst, pinfo = api("GET", f"/v1/reviewSubmissions/{sid}")
+                      pst, pinfo = asc.api("GET", f"/v1/reviewSubmissions/{sid}")
                       if pst == 200 and pinfo.get("data", {}).get("attributes", {}).get("state") != "CANCELING":
                           break
                       time.sleep(5)
@@ -1102,7 +1213,7 @@ jobs:
 
           if reusable_sub_id is not None:
               sub_id = reusable_sub_id
-              st, items_resp = api("GET", f"/v1/reviewSubmissions/{sub_id}/items?include=appStoreVersion&limit=50")
+              st, items_resp = asc.api("GET", f"/v1/reviewSubmissions/{sub_id}/items?include=appStoreVersion&limit=50")
               if st != 200:
                   raise SystemExit(f"ERROR: Failed listing items for reviewSubmission {sub_id}: HTTP {st} {items_resp}")
               has_ver_item = False
@@ -1111,7 +1222,7 @@ jobs:
                   if isinstance(ver_rel, dict) and ver_rel.get("id") == ver_id:
                       has_ver_item = True
                       if it.get("attributes", {}).get("state") == "REJECTED":
-                          rst, rres = api(
+                          rst, rres = asc.api(
                               "PATCH",
                               f"/v1/reviewSubmissionItems/{it['id']}",
                               {"data": {"type": "reviewSubmissionItems", "id": it["id"], "attributes": {"resolved": True}}},
@@ -1119,7 +1230,7 @@ jobs:
                           if rst not in (200, 201):
                               raise SystemExit(f"ERROR: Failed resolving item {it['id']}: HTTP {rst} {rres}")
               if not has_ver_item:
-                  st, item = api(
+                  st, item = asc.api(
                       "POST",
                       "/v1/reviewSubmissionItems",
                       {
@@ -1135,7 +1246,7 @@ jobs:
                   if st not in (200, 201):
                       raise SystemExit(f"ERROR: reviewSubmissionItems create failed: HTTP {st} {item}")
           else:
-              st, sub = api(
+              st, sub = asc.api(
                   "POST",
                   "/v1/reviewSubmissions",
                   {
@@ -1149,7 +1260,7 @@ jobs:
               if st not in (200, 201):
                   raise SystemExit(f"ERROR: reviewSubmissions create failed: HTTP {st} {sub}")
               sub_id = sub["data"]["id"]
-              st, item = api(
+              st, item = asc.api(
                   "POST",
                   "/v1/reviewSubmissionItems",
                   {
@@ -1165,7 +1276,7 @@ jobs:
               if st not in (200, 201):
                   raise SystemExit(f"ERROR: reviewSubmissionItems create failed: HTTP {st} {item}")
 
-          st, fin = api(
+          st, fin = asc.api(
               "PATCH",
               f"/v1/reviewSubmissions/{sub_id}",
               {"data": {"type": "reviewSubmissions", "id": sub_id, "attributes": {"submitted": True}}},

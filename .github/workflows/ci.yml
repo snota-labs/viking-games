@@ -34,11 +34,11 @@ jobs:
       - name: Install dependencies
         if: hashFiles('package.json') != ''
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
+          if [ ! -f package-lock.json ]; then
+            echo "ERROR: package.json exists without package-lock.json; commit package-lock.json for npm ci." >&2
+            exit 1
           fi
+          npm ci
 
       - name: Lint
         if: hashFiles('package.json') != ''
@@ -65,8 +65,8 @@ jobs:
           errors = []
 
           def validate_opaque_rgb_png(path, allowed_dims, label):
-              if not os.path.isfile(path):
-                  errors.append(f"Missing {label}: {path}")
+              if os.path.islink(path) or not os.path.isfile(path):
+                  errors.append(f"Missing or non-regular file for {label}: {path}")
                   return
               with open(path, "rb") as f:
                   data = f.read()
@@ -98,18 +98,45 @@ jobs:
               if has_trns:
                   errors.append(f"{label} ({path}): PNG contains tRNS transparency chunk")
 
+          def validate_screenshot_pair(base_dir, prefix, require_both):
+              specs = {
+                  "iphone": {(1290, 2796), (2796, 1290)},
+                  "ipad": {(2064, 2752), (2752, 2064)},
+              }
+              for folder, dims in specs.items():
+                  folder_path = os.path.join(base_dir, folder)
+                  if not os.path.isdir(folder_path):
+                      if require_both:
+                          errors.append(f"Missing screenshot folder: {folder_path}")
+                      continue
+                  all_files = sorted(os.listdir(folder_path))
+                  non_png = [name for name in all_files if not name.lower().endswith(".png")]
+                  if non_png:
+                      errors.append(f"{folder_path}: non-PNG files found: {non_png}")
+                  pngs = [name for name in all_files if name.lower().endswith(".png")]
+                  if not pngs:
+                      errors.append(f"{folder_path}: expected at least 1 PNG screenshot")
+                  elif len(pngs) > 10:
+                      errors.append(f"{folder_path}: found {len(pngs)} PNGs, App Store maximum is 10")
+                  for name in pngs:
+                      validate_opaque_rgb_png(os.path.join(folder_path, name), dims, f"{prefix}{folder}/{name}")
+
           # 1. App icon (always required when appstore/ exists)
           validate_opaque_rgb_png("appstore/app_icon.png", {(1024, 1024)}, "app_icon.png")
 
           # 2. Metadata JSON schema (validated when present)
           meta_path = "appstore/metadata.json"
           if os.path.exists(meta_path):
-              try:
-                  with open(meta_path, "r", encoding="utf-8") as f:
-                      meta = json.load(f)
-              except Exception as exc:
-                  errors.append(f"{meta_path}: invalid JSON ({exc})")
+              if os.path.islink(meta_path) or not os.path.isfile(meta_path):
+                  errors.append(f"{meta_path}: must be a regular file")
                   meta = None
+              else:
+                  try:
+                      with open(meta_path, "r", encoding="utf-8") as f:
+                          meta = json.load(f)
+                  except Exception as exc:
+                      errors.append(f"{meta_path}: invalid JSON ({exc})")
+                      meta = None
 
               if meta is not None:
                   if not isinstance(meta, dict):
@@ -159,30 +186,22 @@ jobs:
           # 3. Screenshots (validated when appstore/screenshots exists)
           ss_root = "appstore/screenshots"
           if os.path.isdir(ss_root):
+              allowed_entries = {"iphone", "ipad", "en-US", "no", "de-DE"}
               entries = set(os.listdir(ss_root))
-              extra_entries = entries - {"iphone", "ipad"}
+              extra_entries = entries - allowed_entries
               if extra_entries:
                   errors.append(f"{ss_root}: unexpected entries {sorted(extra_entries)}")
-              specs = {
-                  "iphone": {(1290, 2796), (2796, 1290)},
-                  "ipad": {(2064, 2752), (2752, 2064)},
-              }
-              for folder, dims in specs.items():
-                  folder_path = os.path.join(ss_root, folder)
-                  if not os.path.isdir(folder_path):
-                      errors.append(f"Missing screenshot folder: {folder_path}")
-                      continue
-                  all_files = sorted(os.listdir(folder_path))
-                  non_png = [name for name in all_files if not name.lower().endswith(".png")]
-                  if non_png:
-                      errors.append(f"{folder_path}: non-PNG files found: {non_png}")
-                  pngs = [name for name in all_files if name.lower().endswith(".png")]
-                  if not pngs:
-                      errors.append(f"{folder_path}: expected at least 1 PNG screenshot")
-                  elif len(pngs) > 10:
-                      errors.append(f"{folder_path}: found {len(pngs)} PNGs, App Store maximum is 10")
-                  for name in pngs:
-                      validate_opaque_rgb_png(os.path.join(folder_path, name), dims, f"{folder}/{name}")
+              validate_screenshot_pair(ss_root, "", require_both=True)
+              for locale in ("en-US", "no", "de-DE"):
+                  loc_dir = os.path.join(ss_root, locale)
+                  if os.path.exists(loc_dir):
+                      if not os.path.isdir(loc_dir):
+                          errors.append(f"{loc_dir}: expected directory")
+                      else:
+                          loc_extra = set(os.listdir(loc_dir)) - {"iphone", "ipad"}
+                          if loc_extra:
+                              errors.append(f"{loc_dir}: unexpected entries {sorted(loc_extra)}")
+                          validate_screenshot_pair(loc_dir, f"{locale}/", require_both=False)
 
           if errors:
               for err in errors:
