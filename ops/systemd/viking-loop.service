@@ -1,0 +1,12 @@
+[Unit]
+Description=Viking Games Outer Quota-Guarded Loop
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=-/etc/viking-ops/secrets.env
+Environment=PYTHONUNBUFFERED=1
+TimeoutStartSec=2100
+ExecStart=/usr/bin/python3 /opt/viking-ops/viking-loop.py

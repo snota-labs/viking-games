@@ -1,0 +1,33 @@
+[Unit]
+Description=Viking Games Feedback Quarantine Collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=viking-collector
+Group=viking-collector
+SupplementaryGroups=viking-inbox
+ExecStart=/usr/bin/python3 /opt/viking-ops/collector.py
+Restart=on-failure
+RestartSec=5
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+StateDirectory=viking-collector
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/viking-collector /var/lib/viking-inbox/pending
+MemoryMax=256M
+LoadCredential=gemini_api_key:/etc/viking-ops/gemini_api_key
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

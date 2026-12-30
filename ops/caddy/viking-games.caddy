@@ -1,0 +1,59 @@
+# Viking Games Caddy routes snippet for /etc/caddy/Caddyfile
+
+# --- Inside: snotalabs.com, www.snotalabs.com { ... } ---
+redir /viking-games /viking-games/ 308
+redir /viking-games/privacy /viking-games/privacy/ 308
+redir /viking-games/support /viking-games/support/ 308
+
+handle_path /viking-games/privacy/* {
+	root * /srv/www/viking-games/legal/privacy
+	file_server
+}
+
+handle_path /viking-games/support/* {
+	root * /srv/www/viking-games/legal/support
+	file_server
+}
+
+handle_path /viking-games/api/* {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8084 {
+		header_up -X-Viking-Env
+	}
+}
+
+handle_path /viking-games/* {
+	root * /srv/www/viking-games/web/prod
+	file_server
+}
+
+# --- Inside: preview.snotalabs.com { ... } ---
+redir /viking-games /viking-games/ 308
+redir /viking-games/privacy /viking-games/privacy/ 308
+redir /viking-games/support /viking-games/support/ 308
+
+handle_path /viking-games/privacy/* {
+	root * /srv/www/viking-games/legal/privacy
+	file_server
+}
+
+handle_path /viking-games/support/* {
+	root * /srv/www/viking-games/legal/support
+	file_server
+}
+
+handle_path /viking-games/api/* {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8084 {
+		header_up X-Viking-Env preview
+	}
+}
+
+handle_path /viking-games/* {
+	root * /srv/www/viking-games/web/preview
+	file_server
+}
