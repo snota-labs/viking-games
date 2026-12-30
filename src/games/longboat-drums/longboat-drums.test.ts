@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest';
+import { getVikingSpec } from '../../art/index.ts';
+import { createRng } from '../../engine/rng.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  createIdleSeatInput,
+  type BotProfile,
+  type RoundConfig,
+  type RoundResult,
+  type SeatConfig,
+  type SeatInput,
+} from '../types.ts';
+import {
+  expectedHandForBeat,
+  longboatDrumsGame,
+  type LongboatDrumsState,
+} from './index.ts';
+
+const FIXED_DT = 1 / 60;
+
+function makeSeats(profiles: readonly BotProfile[]): SeatConfig[] {
+  return profiles.map((botProfile, seatIndex) => {
+    const spec = getVikingSpec(seatIndex);
+    return {
+      seatIndex,
+      isBot: true,
+      botProfile,
+      name: spec.name,
+      color: spec.color,
+      textOnColor: spec.textOnColor,
+      emblemSymbol: spec.emblemSymbol,
+    };
+  });
+}
+
+function makeConfig(
+  seed: number,
+  profiles: readonly BotProfile[] = ['casual', 'casual', 'casual', 'casual'],
+  durationSec = longboatDrumsGame.defaultDurationSec,
+): RoundConfig {
+  return {
+    seats: makeSeats(profiles),
+    seed,
+    durationSec,
+    arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+    mode: 'quick',
+  };
+}
+
+function simulateBotRace(
+  seed: number,
+  profiles: readonly BotProfile[],
+  durationSec = longboatDrumsGame.defaultDurationSec,
+): { result: RoundResult; state: LongboatDrumsState; steps: number } {
+  const rng = createRng(seed);
+  const config = makeConfig(seed, profiles, durationSec);
+  let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+  let steps = 0;
+  const maxSteps = Math.ceil((durationSec + 10) / FIXED_DT);
+
+  while (steps < maxSteps) {
+    const inputs = config.seats.map((seat) =>
+      longboatDrumsGame.computeBotInput(state, seat.seatIndex, seat.botProfile, rng),
+    );
+    const res = longboatDrumsGame.step(state, FIXED_DT, inputs, rng);
+    state = res.state as LongboatDrumsState;
+    steps += 1;
+    if (res.finished) break;
+  }
+
+  return {
+    result: longboatDrumsGame.getResults(state),
+    state,
+    steps,
+  };
+}
+
+describe('Longboat Drums mini-game', () => {
+  it('exposes valid implemented metadata', () => {
+    expect(longboatDrumsGame.id).toBe('longboat-drums');
+    expect(longboatDrumsGame.implemented).toBe(true);
+    expect(longboatDrumsGame.inputMode).toBe('one-button');
+    expect(longboatDrumsGame.seatCount(1)).toBe(4);
+    expect(longboatDrumsGame.seatCount(4)).toBe(4);
+    expect(typeof longboatDrumsGame.renderCardArt).toBe('function');
+  });
+
+  it('is 100% deterministic for identical seeds and finishes cleanly within 60s', () => {
+    const runA = simulateBotRace(9090, ['expert', 'casual', 'casual', 'clumsy']);
+    const runB = simulateBotRace(9090, ['expert', 'casual', 'casual', 'clumsy']);
+
+    expect(runA.result).toEqual(runB.result);
+    expect(runA.steps).toBe(runB.steps);
+    expect(runA.result.durationSec).toBeLessThanOrEqual(60);
+    expect(runA.state.finished).toBe(true);
+  });
+
+  it('maps press = right drumstick and release = left drumstick with speedup on rhythm and slowdown on mistime', () => {
+    const rng = createRng(202);
+    const config = makeConfig(202);
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+
+    expect(expectedHandForBeat(1)).toBe('right');
+    expect(expectedHandForBeat(2)).toBe('left');
+
+    // Seat 0: executes clean alternating PRESS on odd beats, RELEASE on even beats
+    // Seat 1: mistimes off-beat presses repeatedly
+    // Seat 2: idle
+    let seat0Pressed = false;
+    let sawRightPerfect = false;
+    let sawLeftPerfect = false;
+    let sawMistimeSplash = false;
+
+    for (let t = 0; t < 240; t++) {
+      const b0 = state.boats[0]!;
+      const nextK = Math.max(1, b0.lastHitBeatIndex + 1);
+      const timeToNext = (nextK - b0.beatCursor) * b0.beatIntervalSec;
+
+      let inp0: SeatInput = { ...createIdleSeatInput(0), pressed: seat0Pressed };
+      if (!seat0Pressed && nextK % 2 === 1 && Math.abs(timeToNext) <= 0.025) {
+        seat0Pressed = true;
+        inp0 = { ...createIdleSeatInput(0), pressed: true, justPressed: true };
+      } else if (seat0Pressed && nextK % 2 === 0 && Math.abs(timeToNext) <= 0.025) {
+        seat0Pressed = false;
+        inp0 = { ...createIdleSeatInput(0), pressed: false, justReleased: true };
+      }
+
+      // Seat 1 deliberately presses halfway between beats (wrong timing!)
+      const b1 = state.boats[1]!;
+      const frac1 = b1.beatCursor - Math.floor(b1.beatCursor);
+      const inp1: SeatInput =
+        t > 10 && Math.abs(frac1 - 0.5) < 0.025 && !b1.pressed
+          ? { ...createIdleSeatInput(1), pressed: true, justPressed: true }
+          : createIdleSeatInput(1);
+
+      const inputs: SeatInput[] = [
+        inp0,
+        inp1,
+        createIdleSeatInput(2),
+        createIdleSeatInput(3),
+      ];
+
+      const res = longboatDrumsGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as LongboatDrumsState;
+
+      for (const ev of res.events) {
+        if (ev.type === 'drum' && ev.seatIndex === 0 && ev.hand === 'right' && ev.quality === 'perfect') {
+          sawRightPerfect = true;
+        }
+        if (ev.type === 'drum' && ev.seatIndex === 0 && ev.hand === 'left' && ev.quality === 'perfect') {
+          sawLeftPerfect = true;
+        }
+        if (ev.type === 'splash' && state.boats[1]!.wobbleTimer > 0) {
+          sawMistimeSplash = true;
+        }
+      }
+    }
+
+    const b0 = state.boats[0]!;
+    const b1 = state.boats[1]!;
+    expect(sawRightPerfect).toBe(true);
+    expect(sawLeftPerfect).toBe(true);
+    expect(sawMistimeSplash).toBe(true);
+    expect(b0.rightHits).toBeGreaterThanOrEqual(3);
+    expect(b0.leftHits).toBeGreaterThanOrEqual(3);
+    expect(b0.speed).toBeGreaterThan(b1.speed + 10);
+    expect(b0.distance).toBeGreaterThan(b1.distance + 40);
+    // Mistiming never stalls speed at zero!
+    expect(b1.speed).toBeGreaterThan(0);
+    expect(b1.distance).toBeGreaterThan(20);
+  });
+
+  it('handles sub-tick taps (justPressed && justReleased in same tick) without double-penalizing', () => {
+    const rng = createRng(303);
+    const config = makeConfig(303);
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+
+    // Advance until right on beat 1 (RIGHT beat)
+    for (let t = 0; t < 60; t++) {
+      const b0 = state.boats[0]!;
+      const distToBeat1 = Math.abs(1 - b0.beatCursor) * b0.beatIntervalSec;
+      const inputs: SeatInput[] = [0, 1, 2, 3].map((i) =>
+        i === 0 && distToBeat1 <= 0.025
+          ? {
+              ...createIdleSeatInput(0),
+              pressed: false,
+              justPressed: true,
+              justReleased: true,
+            }
+          : createIdleSeatInput(i),
+      );
+      const res = longboatDrumsGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as LongboatDrumsState;
+      if (state.boats[0]!.lastHitBeatIndex >= 1) break;
+    }
+
+    expect(state.boats[0]!.rightHits).toBe(1);
+    expect(state.boats[0]!.misses).toBe(0);
+    expect(state.boats[0]!.streak).toBe(1);
+  });
+
+  it('treats real multi-frame touchscreen quick-taps (~83ms hold) as neutral lift without penalizing', () => {
+    const rng = createRng(304);
+    const config = makeConfig(304);
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+
+    let pressedAtTick = -1;
+    for (let t = 0; t < 80; t++) {
+      const b0 = state.boats[0]!;
+      const distToBeat1 = Math.abs(1 - b0.beatCursor) * b0.beatIntervalSec;
+      let inp0 = createIdleSeatInput(0);
+
+      if (pressedAtTick === -1 && distToBeat1 <= 0.025) {
+        pressedAtTick = t;
+        inp0 = { ...inp0, pressed: true, justPressed: true };
+      } else if (pressedAtTick !== -1 && t - pressedAtTick < 5) {
+        inp0 = { ...inp0, pressed: true, holdSec: (t - pressedAtTick) * FIXED_DT };
+      } else if (pressedAtTick !== -1 && t - pressedAtTick === 5) {
+        // Release 5 ticks (~83ms) later: must NOT trigger a premature left-hand miss!
+        inp0 = { ...inp0, pressed: false, justReleased: true };
+      }
+
+      const inputs: SeatInput[] = [
+        inp0,
+        createIdleSeatInput(1),
+        createIdleSeatInput(2),
+        createIdleSeatInput(3),
+      ];
+      state = longboatDrumsGame.step(state, FIXED_DT, inputs, rng).state as LongboatDrumsState;
+      if (pressedAtTick !== -1 && t - pressedAtTick >= 6) break;
+    }
+
+    expect(pressedAtTick).toBeGreaterThanOrEqual(0);
+    expect(state.boats[0]!.rightHits).toBe(1);
+    expect(state.boats[0]!.leftHits).toBe(0);
+    expect(state.boats[0]!.misses).toBe(0);
+    expect(state.boats[0]!.streak).toBe(1);
+    expect(state.boats[0]!.wobbleTimer).toBe(0);
+  });
+
+  it(
+    'Monte Carlo balance: expert beats casual & clumsy, clumsy progresses well, and 4 identical seats are fair',
+    () => {
+    let expertScoreSum = 0;
+    let casualScoreSum = 0;
+    let clumsyScoreSum = 0;
+    let expertWins = 0;
+    let minClumsyScore = Infinity;
+    const skillTrials = 48;
+
+    for (let i = 0; i < skillTrials; i++) {
+      const shift = i % 4;
+      const baseProfiles: BotProfile[] = ['expert', 'casual', 'casual', 'clumsy'];
+      const profiles = baseProfiles.map((_, idx) => baseProfiles[(idx + shift) % 4]!);
+      const expertSeat = profiles.indexOf('expert');
+      const clumsySeat = profiles.indexOf('clumsy');
+
+      const { result } = simulateBotRace(2000 + i * 19, profiles);
+      expertScoreSum += result.scores[expertSeat] ?? 0;
+      const cScore = result.scores[clumsySeat] ?? 0;
+      clumsyScoreSum += cScore;
+      minClumsyScore = Math.min(minClumsyScore, cScore);
+      for (let s = 0; s < 4; s++) {
+        if (profiles[s] === 'casual') casualScoreSum += (result.scores[s] ?? 0) / 2;
+      }
+      if (result.winnerSeatIndices.includes(expertSeat)) expertWins += 1;
+    }
+
+    const avgExpert = expertScoreSum / skillTrials;
+    const avgCasual = casualScoreSum / skillTrials;
+    const avgClumsy = clumsyScoreSum / skillTrials;
+
+    expect(avgExpert).toBeGreaterThan(avgCasual + 8);
+    expect(avgCasual).toBeGreaterThan(avgClumsy + 8);
+    expect(expertWins / skillTrials).toBeGreaterThan(0.8);
+    // Clumsy bots still make meaningful joyful progress across the fjord!
+    expect(minClumsyScore).toBeGreaterThan(30);
+
+    // 4-seat symmetry across 60 identical casual bot races
+    const seatWins = [0, 0, 0, 0];
+    const seatTotals = [0, 0, 0, 0];
+    const symTrials = 60;
+    for (let i = 0; i < symTrials; i++) {
+      const { result } = simulateBotRace(7000 + i * 29, [
+        'casual',
+        'casual',
+        'casual',
+        'casual',
+      ]);
+      for (let s = 0; s < 4; s++) {
+        seatTotals[s]! += result.scores[s] ?? 0;
+        if (result.winnerSeatIndices.includes(s)) {
+          seatWins[s]! += 1 / result.winnerSeatIndices.length;
+        }
+      }
+    }
+
+    const meanTotal = seatTotals.reduce((a, b) => a + b, 0) / 4;
+    for (let s = 0; s < 4; s++) {
+      expect(seatTotals[s]!).toBeGreaterThan(meanTotal * 0.9);
+      expect(seatTotals[s]!).toBeLessThan(meanTotal * 1.1);
+      expect(seatWins[s]! / symTrials).toBeGreaterThan(0.12);
+      expect(seatWins[s]! / symTrials).toBeLessThan(0.4);
+    }
+  }, 15_000);
+});

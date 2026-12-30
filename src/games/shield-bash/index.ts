@@ -1,23 +1,261 @@
+import { PALETTE, getVikingSpec } from '../../art/index.ts';
+import type { SeededRng } from '../../engine/rng.ts';
 import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
   computeRankings,
   createIdleSeatInput,
   defineMiniGame,
+  type BotProfile,
+  type GameEvent,
+  type GameHudState,
   type RoundConfig,
+  type RoundResult,
 } from '../types.ts';
 
-interface StubState {
-  scores: number[];
-  durationSec: number;
+const GLACIER_CX = ARENA_WIDTH / 2;
+const GLACIER_CY = ARENA_HEIGHT / 2 - 4;
+const GLACIER_START_RADIUS = 218;
+const GLACIER_MIN_RADIUS = 104;
+const GLACIER_SHRINK_RATE = 7.4;
+const GLACIER_SHRINK_RATE_FRENZY = 10.6;
+
+const VIKING_RADIUS = 27;
+const AIM_SPIN_SPEED = 2.45;
+const MAX_CHARGE_SEC = 0.9;
+const MIN_LUNGE_SPEED = 365;
+const MAX_LUNGE_SPEED = 735;
+const LUNGE_ACTIVE_SEC = 0.34;
+const LUNGE_COOLDOWN_SEC = 0.22;
+const ICE_DRAG_RATE = 3.2;
+const BOUT_RESET_SEC = 1.65;
+const FRENZY_THRESHOLD_SEC = 10;
+const STAR_RADIUS = 18;
+const STAR_SPAWN_INTERVAL = 5.2;
+const LAST_BUMP_CREDIT_SEC = 4.0;
+const PAIR_HIT_COOLDOWN_SEC = 0.14;
+
+export interface ShieldViking {
+  seatIndex: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  aimAngle: number;
+  spinDir: 1 | -1;
+  alive: boolean;
+  charging: boolean;
+  chargeSec: number;
+  lungeTimer: number;
+  lungePower: number;
+  cooldown: number;
+  score: number;
+  streak: number;
+  knockoffs: number;
+  boutWins: number;
+  starsCollected: number;
+  lastBumpedBy: number | null;
+  lastBumpedTimer: number;
+  moodTimer: number;
+  moodKind: 'cheer' | 'dizzy';
+  squash: number;
+  splashBobPhase: number;
+  waterX: number;
+  waterY: number;
+  /** Seeded per-lunge bot target hold duration (seconds). */
+  botDesiredHoldSec: number;
+  /** Seeded per-lunge bot aim error offset (radians). */
+  botAimOffsetRad: number;
 }
 
-function makeStubState(config: RoundConfig): StubState {
+export interface GoldenStar {
+  x: number;
+  y: number;
+  pulse: number;
+}
+
+export interface ImpactRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface FloatingIceChunk {
+  angle: number;
+  distOffset: number;
+  size: number;
+  driftSpeed: number;
+  rot: number;
+}
+
+export interface ShieldBashState {
+  vikings: ShieldViking[];
+  elapsedSec: number;
+  durationSec: number;
+  glacierRadius: number;
+  boutNumber: number;
+  boutElapsedSec: number;
+  boutResetTimer: number;
+  boutWinnerSeat: number | null;
+  frenzy: boolean;
+  frenzyTriggered: boolean;
+  star: GoldenStar | null;
+  starSpawnTimer: number;
+  impactRings: ImpactRing[];
+  iceChunks: FloatingIceChunk[];
+  pairCooldowns: number[];
+  finished: boolean;
+}
+
+const SPAWN_ANGLES = [
+  (3 * Math.PI) / 4, // Seat 0: bottom-left
+  Math.PI / 4, // Seat 1: bottom-right
+  (-3 * Math.PI) / 4, // Seat 2: top-left
+  -Math.PI / 4, // Seat 3: top-right
+] as const;
+
+function normalizeAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+function sampleBotPlan(
+  rng: SeededRng,
+): { desiredHoldSec: number; aimOffsetRad: number } {
   return {
-    scores: config.seats.map(() => 0),
-    durationSec: config.durationSec,
+    desiredHoldSec: rng.range(0.18, 0.85),
+    aimOffsetRad: rng.range(-1, 1),
   };
 }
 
-export const shieldBashGame = defineMiniGame<StubState>({
+function spawnVikingForBout(
+  seatIndex: number,
+  prev: ShieldViking | null,
+  glacierRadius: number,
+  rng: SeededRng,
+): ShieldViking {
+  const angle = SPAWN_ANGLES[seatIndex % SPAWN_ANGLES.length] ?? 0;
+  const dist = glacierRadius * 0.56;
+  const x = GLACIER_CX + Math.cos(angle) * dist;
+  const y = GLACIER_CY + Math.sin(angle) * dist;
+  // Face directly inward toward glacier center for exact 4-way rotational symmetry
+  const aimAngle = normalizeAngle(angle + Math.PI);
+  const plan = sampleBotPlan(rng);
+
+  return {
+    seatIndex,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    aimAngle,
+    spinDir: rng.chance(0.5) ? 1 : -1,
+    alive: true,
+    charging: false,
+    chargeSec: 0,
+    lungeTimer: 0,
+    lungePower: 0,
+    cooldown: 0.25,
+    score: prev?.score ?? 0,
+    streak: prev?.streak ?? 0,
+    knockoffs: prev?.knockoffs ?? 0,
+    boutWins: prev?.boutWins ?? 0,
+    starsCollected: prev?.starsCollected ?? 0,
+    lastBumpedBy: null,
+    lastBumpedTimer: 0,
+    moodTimer: 0,
+    moodKind: 'cheer',
+    squash: 0,
+    splashBobPhase: seatIndex * 1.4,
+    waterX: x,
+    waterY: y,
+    botDesiredHoldSec: plan.desiredHoldSec,
+    botAimOffsetRad: plan.aimOffsetRad,
+  };
+}
+
+function createInitialIceChunks(rng: SeededRng): FloatingIceChunk[] {
+  const chunks: FloatingIceChunk[] = [];
+  for (let i = 0; i < 8; i++) {
+    chunks.push({
+      angle: (i * Math.PI * 2) / 8 + rng.range(-0.2, 0.2),
+      distOffset: rng.range(36, 78),
+      size: rng.range(10, 18),
+      driftSpeed: rng.range(0.06, 0.14) * (i % 2 === 0 ? 1 : -1),
+      rot: rng.range(0, Math.PI * 2),
+    });
+  }
+  return chunks;
+}
+
+function createInitialState(config: RoundConfig, rng: SeededRng): ShieldBashState {
+  const vikings = config.seats.map((seat) =>
+    spawnVikingForBout(seat.seatIndex, null, GLACIER_START_RADIUS, rng),
+  );
+  return {
+    vikings,
+    elapsedSec: 0,
+    durationSec: config.durationSec,
+    glacierRadius: GLACIER_START_RADIUS,
+    boutNumber: 1,
+    boutElapsedSec: 0,
+    boutResetTimer: 0,
+    boutWinnerSeat: null,
+    frenzy: false,
+    frenzyTriggered: false,
+    star: null,
+    starSpawnTimer: 2.4,
+    impactRings: [],
+    iceChunks: createInitialIceChunks(rng),
+    pairCooldowns: [0, 0, 0, 0, 0, 0],
+    finished: false,
+  };
+}
+
+function pairIndex(i: number, j: number): number {
+  const a = Math.min(i, j);
+  const b = Math.max(i, j);
+  if (a === 0 && b === 1) return 0;
+  if (a === 0 && b === 2) return 1;
+  if (a === 0 && b === 3) return 2;
+  if (a === 1 && b === 2) return 3;
+  if (a === 1 && b === 3) return 4;
+  return 5;
+}
+
+function launchLunge(
+  v: ShieldViking,
+  chargeRatio: number,
+  events: GameEvent[],
+  rng: SeededRng,
+): void {
+  const clamped = Math.max(0, Math.min(1, chargeRatio));
+  const speed = MIN_LUNGE_SPEED + (MAX_LUNGE_SPEED - MIN_LUNGE_SPEED) * clamped;
+  v.vx = v.vx * 0.25 + Math.cos(v.aimAngle) * speed;
+  v.vy = v.vy * 0.25 + Math.sin(v.aimAngle) * speed;
+  v.charging = false;
+  v.chargeSec = 0;
+  v.lungeTimer = LUNGE_ACTIVE_SEC;
+  v.lungePower = clamped;
+  v.cooldown = LUNGE_COOLDOWN_SEC;
+  v.squash = 0.85;
+  v.spinDir = v.spinDir === 1 ? -1 : 1;
+
+  const plan = sampleBotPlan(rng);
+  v.botDesiredHoldSec = plan.desiredHoldSec;
+  v.botAimOffsetRad = plan.aimOffsetRad;
+
+  events.push({ type: 'whoosh', pitch: 0.92 + clamped * 0.48 });
+  events.push({ type: 'snow', x: v.x, y: v.y, count: 5 + Math.round(clamped * 5) });
+}
+
+export const shieldBashGame = defineMiniGame<ShieldBashState>({
   id: 'shield-bash',
   titleKey: 'game_shield_bash_name',
   descKey: 'game_shield_bash_desc',
@@ -26,31 +264,953 @@ export const shieldBashGame = defineMiniGame<StubState>({
   seatCount: () => 4,
   inputMode: 'one-button',
   defaultDurationSec: 45,
-  implemented: false,
+  implemented: true,
   accentColor: '#3B82C4',
   controlHint: {
     gesture: 'hold-release',
     hintKey: 'hintHoldRelease',
   },
-  createInitialState: (config) => makeStubState(config),
-  step: (state) => ({ state, events: [], finished: true }),
-  computeBotInput: (_state, seatIndex) => createIdleSeatInput(seatIndex),
-  getHudState: (state) => ({
-    scores: state.scores,
-    timeLeftSec: state.durationSec,
-    totalDurationSec: state.durationSec,
-    frenzy: false,
-  }),
-  getResults: (state) => ({
-    scores: state.scores,
-    ...computeRankings(state.scores),
-    durationSec: 0,
-  }),
-  render: () => {},
+
+  createInitialState,
+
+  step(prev, dt, inputs, rng) {
+    if (prev.finished) {
+      return { state: prev, events: [], finished: true };
+    }
+
+    const events: GameEvent[] = [];
+    const elapsedSec = prev.elapsedSec + dt;
+    const timeLeft = Math.max(0, prev.durationSec - elapsedSec);
+    const frenzy = timeLeft <= FRENZY_THRESHOLD_SEC;
+    let frenzyTriggered = prev.frenzyTriggered;
+    if (frenzy && !frenzyTriggered) {
+      frenzyTriggered = true;
+      events.push({ type: 'frenzy_start' });
+    }
+
+    const pointsMult = frenzy ? 2 : 1;
+
+    const iceChunks = prev.iceChunks.map((c) => ({
+      ...c,
+      angle: c.angle + c.driftSpeed * dt,
+      rot: c.rot + c.driftSpeed * 1.4 * dt,
+    }));
+
+    const impactRings: ImpactRing[] = [];
+    for (const r of prev.impactRings) {
+      const life = r.life - dt;
+      if (life > 0) {
+        const progress = 1 - life / r.maxLife;
+        impactRings.push({
+          ...r,
+          life,
+          radius: 14 + (r.maxRadius - 14) * progress,
+        });
+      }
+    }
+
+    const pairCooldowns = prev.pairCooldowns.map((cd) => Math.max(0, cd - dt));
+
+    // Handle rapid bout reset animation between bouts
+    if (prev.boutResetTimer > 0) {
+      const nextReset = prev.boutResetTimer - dt;
+      const expandT = Math.max(0, Math.min(1, 1 - nextReset / BOUT_RESET_SEC));
+      const glacierRadius =
+        prev.glacierRadius + (GLACIER_START_RADIUS - prev.glacierRadius) * Math.min(1, dt * 4.5 + expandT * 0.15);
+
+      const vikings = prev.vikings.map((v) => ({
+        ...v,
+        splashBobPhase: v.splashBobPhase + dt * 4.2,
+        squash: Math.max(0, v.squash - dt * 3.5),
+        moodTimer: Math.max(0, v.moodTimer - dt),
+      }));
+
+      if (nextReset <= 0) {
+        const freshVikings = vikings.map((v) =>
+          spawnVikingForBout(v.seatIndex, v, GLACIER_START_RADIUS, rng),
+        );
+        events.push({ type: 'snow', x: GLACIER_CX, y: GLACIER_CY, count: 14 });
+        const finished = elapsedSec >= prev.durationSec;
+        if (finished) {
+          events.push({ type: 'horn', kind: 'finish' });
+        }
+        return {
+          state: {
+            vikings: freshVikings,
+            elapsedSec: Math.min(prev.durationSec, elapsedSec),
+            durationSec: prev.durationSec,
+            glacierRadius: GLACIER_START_RADIUS,
+            boutNumber: prev.boutNumber + 1,
+            boutElapsedSec: 0,
+            boutResetTimer: 0,
+            boutWinnerSeat: null,
+            frenzy,
+            frenzyTriggered,
+            star: null,
+            starSpawnTimer: 2.2,
+            impactRings,
+            iceChunks,
+            pairCooldowns: [0, 0, 0, 0, 0, 0],
+            finished,
+          },
+          events,
+          finished,
+        };
+      }
+
+      const finished = elapsedSec >= prev.durationSec;
+      if (finished) {
+        events.push({ type: 'horn', kind: 'finish' });
+      }
+      return {
+        state: {
+          ...prev,
+          vikings,
+          elapsedSec: Math.min(prev.durationSec, elapsedSec),
+          glacierRadius: Math.min(GLACIER_START_RADIUS, glacierRadius),
+          boutResetTimer: nextReset,
+          frenzy,
+          frenzyTriggered,
+          star: null,
+          impactRings,
+          iceChunks,
+          pairCooldowns,
+          finished,
+        },
+        events,
+        finished,
+      };
+    }
+
+    // Active bout: shrink glacier gently
+    const shrinkRate = frenzy ? GLACIER_SHRINK_RATE_FRENZY : GLACIER_SHRINK_RATE;
+    const glacierRadius = Math.max(GLACIER_MIN_RADIUS, prev.glacierRadius - shrinkRate * dt);
+    const boutElapsedSec = prev.boutElapsedSec + dt;
+
+    const vikings = prev.vikings.map((v) => ({
+      ...v,
+      cooldown: Math.max(0, v.cooldown - dt),
+      lungeTimer: Math.max(0, v.lungeTimer - dt),
+      lastBumpedTimer: Math.max(0, v.lastBumpedTimer - dt),
+      moodTimer: Math.max(0, v.moodTimer - dt),
+      squash: Math.max(0, v.squash - dt * 4.2),
+      splashBobPhase: v.splashBobPhase + dt * 4.2,
+    }));
+
+    // Process 1-button hold-to-lunge inputs for each alive Viking
+    for (let i = 0; i < vikings.length; i++) {
+      const v = vikings[i]!;
+      const inp = inputs[i];
+      if (!v.alive || !inp) continue;
+
+      if (v.charging) {
+        v.chargeSec = Math.min(MAX_CHARGE_SEC, v.chargeSec + dt);
+        if (inp.justReleased || !inp.pressed) {
+          launchLunge(v, v.chargeSec / MAX_CHARGE_SEC, events, rng);
+        }
+      } else if (v.cooldown <= 0 && (inp.justPressed || inp.bufferedPress || inp.pressed)) {
+        if (!inp.pressed) {
+          // Sub-tick or buffered quick tap: immediate snappy dash!
+          launchLunge(v, 0.18, events, rng);
+        } else {
+          // Lock aim immediately on press frame before rotating
+          v.charging = true;
+          v.chargeSec = Math.min(MAX_CHARGE_SEC, Math.max(0, inp.holdSec));
+        }
+      } else {
+        // Rotate shield while scanning
+        v.aimAngle = normalizeAngle(v.aimAngle + v.spinDir * AIM_SPIN_SPEED * dt);
+      }
+    }
+
+    // Integrate positions & icy friction
+    const drag = Math.exp(-ICE_DRAG_RATE * dt);
+    for (const v of vikings) {
+      if (!v.alive) continue;
+      v.x += v.vx * dt;
+      v.y += v.vy * dt;
+      v.vx *= drag;
+      v.vy *= drag;
+      if (Math.hypot(v.vx, v.vy) < 4) {
+        v.vx = 0;
+        v.vy = 0;
+      }
+    }
+
+    // Elastic non-violent shield bumping collisions
+    const minDist = VIKING_RADIUS * 2;
+    for (let i = 0; i < vikings.length; i++) {
+      const a = vikings[i]!;
+      if (!a.alive) continue;
+      for (let j = i + 1; j < vikings.length; j++) {
+        const b = vikings[j]!;
+        if (!b.alive) continue;
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= minDist) continue;
+
+        const nx = dist > 0.001 ? dx / dist : Math.cos(a.aimAngle);
+        const ny = dist > 0.001 ? dy / dist : Math.sin(a.aimAngle);
+
+        // Separate overlap cleanly
+        const overlap = minDist - dist;
+        a.x -= nx * (overlap * 0.52);
+        a.y -= ny * (overlap * 0.52);
+        b.x += nx * (overlap * 0.52);
+        b.y += ny * (overlap * 0.52);
+
+        const rvx = b.vx - a.vx;
+        const rvy = b.vy - a.vy;
+        const velAlongNormal = rvx * nx + rvy * ny;
+
+        const aLunging = a.lungeTimer > 0;
+        const bLunging = b.lungeTimer > 0;
+
+        if (velAlongNormal < 0 || aLunging || bLunging) {
+          const aForward = Math.cos(a.aimAngle) * nx + Math.sin(a.aimAngle) * ny;
+          const bForward = Math.cos(b.aimAngle) * -nx + Math.sin(b.aimAngle) * -ny;
+
+          const aPush = aLunging
+            ? 390 + 360 * a.lungePower + Math.max(0, aForward) * 140
+            : Math.max(0, -velAlongNormal) * 0.72 + 95;
+          const bPush = bLunging
+            ? 390 + 360 * b.lungePower + Math.max(0, bForward) * 140
+            : Math.max(0, -velAlongNormal) * 0.72 + 95;
+
+          // Elastic bounce impulse: stronger lunger blasts rival further & recoils less
+          const bImpulse = Math.max(150, aPush - (bLunging ? bPush * 0.25 : 0));
+          const aImpulse = Math.max(150, bPush - (aLunging ? aPush * 0.25 : 0));
+
+          // Preserve tangential slide while reversing & boosting normal velocity
+          const aTanX = a.vx - (a.vx * nx + a.vy * ny) * nx;
+          const aTanY = a.vy - (a.vx * nx + a.vy * ny) * ny;
+          const bTanX = b.vx - (b.vx * nx + b.vy * ny) * nx;
+          const bTanY = b.vy - (b.vx * nx + b.vy * ny) * ny;
+
+          a.vx = aTanX * 0.85 - nx * aImpulse;
+          a.vy = aTanY * 0.85 - ny * aImpulse;
+          b.vx = bTanX * 0.85 + nx * bImpulse;
+          b.vy = bTanY * 0.85 + ny * bImpulse;
+
+          // Cancel active charge on heavy stagger if hit by a lunger
+          if (aLunging && !bLunging) {
+            b.moodKind = 'dizzy';
+            b.moodTimer = 0.45;
+          }
+          if (bLunging && !aLunging) {
+            a.moodKind = 'dizzy';
+            a.moodTimer = 0.45;
+          }
+
+          a.lastBumpedBy = b.seatIndex;
+          a.lastBumpedTimer = LAST_BUMP_CREDIT_SEC;
+          b.lastBumpedBy = a.seatIndex;
+          b.lastBumpedTimer = LAST_BUMP_CREDIT_SEC;
+          a.squash = 1;
+          b.squash = 1;
+          a.lungeTimer = 0;
+          b.lungeTimer = 0;
+
+          const pIdx = pairIndex(i, j);
+          if ((pairCooldowns[pIdx] ?? 0) <= 0) {
+            pairCooldowns[pIdx] = PAIR_HIT_COOLDOWN_SEC;
+            const midX = (a.x + b.x) / 2;
+            const midY = (a.y + b.y) / 2;
+            const power = Math.min(1.3, Math.max(aImpulse, bImpulse) / 560);
+            if (aLunging || bLunging) {
+              events.push({
+                type: 'hit',
+                x: midX,
+                y: midY,
+                intensity: power,
+                hitstopSec: 0.028,
+              });
+            } else {
+              events.push({ type: 'bonk', x: midX, y: midY, intensity: power * 0.8 });
+            }
+            events.push({ type: 'snow', x: midX, y: midY, count: 6 });
+            impactRings.push({
+              x: midX,
+              y: midY,
+              radius: 16,
+              maxRadius: 58 + power * 28,
+              life: 0.28,
+              maxLife: 0.28,
+              color: aLunging || bLunging ? PALETTE.gold : PALETTE.snow,
+            });
+          }
+        }
+      }
+    }
+
+    // Golden Rune Star spawning & collection
+    let star = prev.star ? { ...prev.star, pulse: prev.star.pulse + dt * 5.2 } : null;
+    let starSpawnTimer = prev.starSpawnTimer;
+    if (!star) {
+      starSpawnTimer -= dt;
+      if (starSpawnTimer <= 0) {
+        const angle = rng.range(0, Math.PI * 2);
+        const dist = rng.range(18, Math.max(24, glacierRadius * 0.56));
+        star = {
+          x: GLACIER_CX + Math.cos(angle) * dist,
+          y: GLACIER_CY + Math.sin(angle) * dist,
+          pulse: 0,
+        };
+        starSpawnTimer = STAR_SPAWN_INTERVAL;
+        events.push({ type: 'sparkle', x: star.x, y: star.y, color: PALETTE.gold, count: 8 });
+      }
+    } else {
+      // Keep star gently inside shrinking glacier
+      const sdx = star.x - GLACIER_CX;
+      const sdy = star.y - GLACIER_CY;
+      const sDist = Math.hypot(sdx, sdy);
+      const maxStarDist = Math.max(16, glacierRadius * 0.65);
+      if (sDist > maxStarDist && sDist > 0.01) {
+        star.x = GLACIER_CX + (sdx / sDist) * maxStarDist;
+        star.y = GLACIER_CY + (sdy / sDist) * maxStarDist;
+      }
+
+      for (const v of vikings) {
+        if (!v.alive) continue;
+        if (Math.hypot(v.x - star.x, v.y - star.y) <= VIKING_RADIUS + STAR_RADIUS) {
+          const pts = 1 * pointsMult;
+          v.score += pts;
+          v.streak += 1;
+          v.starsCollected += 1;
+          v.moodKind = 'cheer';
+          v.moodTimer = 0.55;
+          v.squash = 0.7;
+          events.push({
+            type: 'score',
+            seatIndex: v.seatIndex,
+            delta: pts,
+            x: star.x,
+            y: star.y - 16,
+            streak: v.streak,
+          });
+          events.push({ type: 'sparkle', x: star.x, y: star.y, color: PALETTE.goldLight, count: 12 });
+          star = null;
+          starSpawnTimer = STAR_SPAWN_INTERVAL;
+          break;
+        }
+      }
+    }
+
+    // Check glacier edge splash-offs
+    for (const v of vikings) {
+      if (!v.alive) continue;
+      const dx = v.x - GLACIER_CX;
+      const dy = v.y - GLACIER_CY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > glacierRadius + 6) {
+        v.alive = false;
+        v.charging = false;
+        v.chargeSec = 0;
+        v.lungeTimer = 0;
+        v.streak = 0;
+        v.moodKind = 'cheer';
+        v.moodTimer = 1.4;
+
+        const outAngle = Math.atan2(dy, dx);
+        const floatDist = Math.min(285, Math.max(glacierRadius + 54, dist + 20));
+        v.waterX = Math.max(66, Math.min(ARENA_WIDTH - 66, GLACIER_CX + Math.cos(outAngle) * floatDist));
+        v.waterY = Math.max(92, Math.min(ARENA_HEIGHT - 58, GLACIER_CY + Math.sin(outAngle) * floatDist));
+
+        events.push({ type: 'splash', x: v.x, y: v.y });
+        impactRings.push({
+          x: v.x,
+          y: v.y,
+          radius: 18,
+          maxRadius: 72,
+          life: 0.42,
+          maxLife: 0.42,
+          color: PALETTE.fjordFoam,
+        });
+
+        // Credit the rival who bumped this Viking off!
+        if (
+          v.lastBumpedBy !== null &&
+          v.lastBumpedBy !== v.seatIndex &&
+          v.lastBumpedTimer > 0
+        ) {
+          const scorer = vikings[v.lastBumpedBy];
+          if (scorer) {
+            const pts = 2 * pointsMult;
+            scorer.score += pts;
+            scorer.knockoffs += 1;
+            scorer.streak += 1;
+            scorer.moodKind = 'cheer';
+            scorer.moodTimer = 0.8;
+            events.push({
+              type: 'score',
+              seatIndex: scorer.seatIndex,
+              delta: pts,
+              x: v.x,
+              y: v.y - 24,
+              streak: scorer.streak,
+            });
+          }
+        }
+      }
+    }
+
+    // Check bout end (<= 1 Viking standing)
+    const aliveVikings = vikings.filter((v) => v.alive);
+    let boutResetTimer = 0;
+    let boutWinnerSeat: number | null = null;
+    if (aliveVikings.length <= 1) {
+      boutResetTimer = BOUT_RESET_SEC;
+      star = null;
+      if (aliveVikings.length === 1) {
+        const winner = aliveVikings[0]!;
+        const pts = 3 * pointsMult;
+        winner.score += pts;
+        winner.boutWins += 1;
+        winner.streak += 1;
+        winner.charging = false;
+        winner.chargeSec = 0;
+        winner.moodKind = 'cheer';
+        winner.moodTimer = BOUT_RESET_SEC;
+        boutWinnerSeat = winner.seatIndex;
+        events.push({
+          type: 'score',
+          seatIndex: winner.seatIndex,
+          delta: pts,
+          x: winner.x,
+          y: winner.y - 44,
+          streak: winner.streak,
+        });
+        events.push({ type: 'horn', kind: 'goal' });
+      }
+    }
+
+    const finished = elapsedSec >= prev.durationSec;
+    if (finished) {
+      events.push({ type: 'horn', kind: 'finish' });
+    }
+
+    return {
+      state: {
+        vikings,
+        elapsedSec: Math.min(prev.durationSec, elapsedSec),
+        durationSec: prev.durationSec,
+        glacierRadius,
+        boutNumber: prev.boutNumber,
+        boutElapsedSec,
+        boutResetTimer,
+        boutWinnerSeat,
+        frenzy,
+        frenzyTriggered,
+        star,
+        starSpawnTimer,
+        impactRings,
+        iceChunks,
+        pairCooldowns,
+        finished,
+      },
+      events,
+      finished,
+    };
+  },
+
+  computeBotInput(state, seatIndex, profile: BotProfile, rng) {
+    const base = createIdleSeatInput(seatIndex);
+    const v = state.vikings[seatIndex];
+    if (!v || !v.alive || state.boutResetTimer > 0 || state.finished) {
+      return base;
+    }
+
+    const dxCenter = GLACIER_CX - v.x;
+    const dyCenter = GLACIER_CY - v.y;
+    const distFromCenter = Math.hypot(dxCenter, dyCenter);
+    const nearEdgeRatio = distFromCenter / Math.max(1, state.glacierRadius);
+    const outwardSpeed =
+      distFromCenter > 1
+        ? (v.vx * -dxCenter + v.vy * -dyCenter) / distFromCenter
+        : 0;
+
+    // If already charging, decide when to release
+    if (v.charging) {
+      let targetHold =
+        profile === 'expert'
+          ? Math.max(0.24, Math.min(0.68, v.botDesiredHoldSec))
+          : profile === 'casual'
+            ? Math.max(0.16, Math.min(0.54, v.botDesiredHoldSec * 0.72))
+            : Math.max(0.06, Math.min(0.32, v.botDesiredHoldSec * 0.45));
+
+      // Expert dynamically adapts release timing: big bash when rival stays lined up, quick tap if rival dodged or rescuing inward!
+      if (profile === 'expert') {
+        const ax = Math.cos(v.aimAngle);
+        const ay = Math.sin(v.aimAngle);
+        const hasRivalInLine = state.vikings.some((other) => {
+          if (!other.alive || other.seatIndex === seatIndex) return false;
+          const rx = other.x - v.x;
+          const ry = other.y - v.y;
+          const proj = rx * ax + ry * ay;
+          if (proj <= 10 || proj > 240) return false;
+          const perp = Math.abs(rx * -ay + ry * ax);
+          return perp < VIKING_RADIUS * 1.65;
+        });
+
+        // Estimate safe charge so we don't overshoot off the far cliff if missing
+        const safeLandingDist = Math.hypot(
+          v.x + ax * 155 - GLACIER_CX,
+          v.y + ay * 155 - GLACIER_CY,
+        );
+        if (hasRivalInLine) {
+          targetHold = Math.max(0.36, Math.min(0.72, v.botDesiredHoldSec));
+        } else if (nearEdgeRatio > 0.52 || safeLandingDist > state.glacierRadius * 0.88) {
+          targetHold = 0.08;
+        } else {
+          targetHold = 0.16;
+        }
+      }
+
+      const emergencyRelease =
+        profile === 'expert' &&
+        (nearEdgeRatio > 0.72 || (nearEdgeRatio > 0.5 && outwardSpeed > 130)) &&
+        v.chargeSec >= 0.05;
+      if (v.chargeSec >= targetHold || emergencyRelease) {
+        return {
+          ...base,
+          pressed: false,
+          justReleased: true,
+          holdSec: v.chargeSec,
+        };
+      }
+      return {
+        ...base,
+        pressed: true,
+        holdSec: v.chargeSec + 1 / 60,
+      };
+    }
+
+    if (v.cooldown > 0) {
+      return base;
+    }
+
+    // Choose target angle: rescue inward if near edge or sliding outward, else target star or best rival
+    const inwardAngle = Math.atan2(dyCenter, dxCenter);
+    const edgeRescueThreshold =
+      profile === 'expert'
+        ? outwardSpeed > 110
+          ? 0.44
+          : 0.6
+        : profile === 'casual'
+          ? 0.74
+          : 0.86;
+
+    let desiredAngle = inwardAngle;
+    let targetingRival = false;
+    if (nearEdgeRatio < edgeRescueThreshold) {
+      let bestScore = -Infinity;
+      for (const other of state.vikings) {
+        if (!other.alive || other.seatIndex === seatIndex) continue;
+        // Expert leads target slightly based on rival velocity
+        const leadSec = profile === 'expert' ? 0.14 : 0;
+        const tx = other.x + other.vx * leadSec;
+        const ty = other.y + other.vy * leadSec;
+        const distToOther = Math.hypot(tx - v.x, ty - v.y);
+        const angleToOther = Math.atan2(ty - v.y, tx - v.x);
+        const sweepDiff = Math.abs(normalizeAngle(angleToOther - v.aimAngle));
+        const otherEdgeRatio =
+          Math.hypot(tx - GLACIER_CX, ty - GLACIER_CY) /
+          Math.max(1, state.glacierRadius);
+        const candidateScore =
+          (profile === 'expert' ? otherEdgeRatio * 240 : otherEdgeRatio * 80) -
+          distToOther * 0.55 -
+          sweepDiff * 24;
+        if (candidateScore > bestScore) {
+          bestScore = candidateScore;
+          desiredAngle = angleToOther;
+          targetingRival = true;
+        }
+      }
+
+      // Consider golden star pickup
+      if (state.star) {
+        const starDist = Math.hypot(state.star.x - v.x, state.star.y - v.y);
+        if (starDist < 170 || (profile === 'clumsy' && starDist < 230)) {
+          desiredAngle = Math.atan2(state.star.y - v.y, state.star.x - v.x);
+          targetingRival = false;
+        }
+      }
+    }
+
+    const aimJitter =
+      profile === 'expert'
+        ? v.botAimOffsetRad * 0.06
+        : profile === 'casual'
+          ? v.botAimOffsetRad * 0.34
+          : v.botAimOffsetRad * 0.72;
+    const angleDiff = Math.abs(normalizeAngle(v.aimAngle - (desiredAngle + aimJitter)));
+    const tolerance =
+      profile === 'expert' ? 0.16 : profile === 'casual' ? 0.42 : 0.72;
+
+    // Expert avoids lunging straight out of the glacier when near the rim without a rival in front
+    if (profile === 'expert' && nearEdgeRatio > 0.58 && !targetingRival) {
+      const outwardDot =
+        Math.cos(v.aimAngle) * (-dxCenter / Math.max(1, distFromCenter)) +
+        Math.sin(v.aimAngle) * (-dyCenter / Math.max(1, distFromCenter));
+      if (outwardDot > 0.35) {
+        return base;
+      }
+    }
+
+    const wantsPress =
+      angleDiff <= tolerance || (profile === 'clumsy' && rng.chance(0.018));
+
+    if (!wantsPress) {
+      return base;
+    }
+
+    return {
+      ...base,
+      pressed: true,
+      justPressed: true,
+      bufferedPress: true,
+    };
+  },
+
+  getHudState(state): GameHudState {
+    return {
+      scores: state.vikings.map((v) => v.score),
+      timeLeftSec: Math.max(0, state.durationSec - state.elapsedSec),
+      totalDurationSec: state.durationSec,
+      frenzy: state.frenzy,
+      activeSeats: state.vikings.map((v) => v.alive),
+    };
+  },
+
+  getResults(state): RoundResult {
+    const scores = state.vikings.map((v) => v.score);
+    const { rankings, winnerSeatIndices } = computeRankings(scores);
+    const totalKnockoffs = state.vikings.reduce((acc, v) => acc + v.knockoffs, 0);
+    const totalBoutWins = state.vikings.reduce((acc, v) => acc + v.boutWins, 0);
+    return {
+      scores,
+      rankings,
+      winnerSeatIndices,
+      durationSec: state.elapsedSec,
+      stats: {
+        bouts: state.boutNumber,
+        knockoffs: totalKnockoffs,
+        boutWins: totalBoutWins,
+      },
+    };
+  },
+
+  render(ctx, state, view, art) {
+    const r = state.glacierRadius;
+
+    // 1. Drifting mini ice floe chunks & sparkling water rings around glacier
+    ctx.save();
+    const ripplePulse = (view.timeSec * 0.7) % 1;
+    ctx.beginPath();
+    ctx.arc(GLACIER_CX, GLACIER_CY + 6, r + 14 + ripplePulse * 22, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(216, 241, 252, ${0.42 * (1 - ripplePulse)})`;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    for (const chunk of state.iceChunks) {
+      const dist = r + chunk.distOffset;
+      const cx = GLACIER_CX + Math.cos(chunk.angle) * dist;
+      const cy = GLACIER_CY + Math.sin(chunk.angle) * dist;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(chunk.rot);
+      ctx.fillStyle = PALETTE.glacierLight;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-chunk.size, -chunk.size * 0.65, chunk.size * 2, chunk.size * 1.3, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 2. Main shrinking glacier floe (exact circle matching physics boundary)
+    art.drawGlacierPlatform(ctx, GLACIER_CX, GLACIER_CY, r, r);
+
+    // Subtle ice crack lines as glacier shrinks
+    const shrinkProgress = Math.max(
+      0,
+      Math.min(1, (GLACIER_START_RADIUS - r) / (GLACIER_START_RADIUS - GLACIER_MIN_RADIUS)),
+    );
+    ctx.save();
+    if (shrinkProgress > 0.08) {
+      ctx.strokeStyle = `rgba(59, 130, 196, ${0.22 + shrinkProgress * 0.4})`;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      const crackCount = 6;
+      for (let i = 0; i < crackCount; i++) {
+        const a = (i * Math.PI * 2) / crackCount + 0.32;
+        const outerX = GLACIER_CX + Math.cos(a) * (r - 3);
+        const outerY = GLACIER_CY + Math.sin(a) * (r - 3);
+        const midLen = 14 + shrinkProgress * 30;
+        const midX = GLACIER_CX + Math.cos(a + 0.06) * (r - midLen);
+        const midY = GLACIER_CY + Math.sin(a + 0.06) * (r - midLen);
+        const tipX = GLACIER_CX + Math.cos(a - 0.05) * (r - midLen * 1.65);
+        const tipY = GLACIER_CY + Math.sin(a - 0.05) * (r - midLen * 1.65);
+        ctx.beginPath();
+        ctx.moveTo(outerX, outerY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+      }
+    }
+
+    // Center Norse rune circle & Frenzy golden frost ring
+    ctx.beginPath();
+    ctx.arc(GLACIER_CX, GLACIER_CY, Math.max(26, r * 0.24), 0, Math.PI * 2);
+    ctx.strokeStyle = state.frenzy
+      ? 'rgba(246, 195, 67, 0.55)'
+      : 'rgba(59, 130, 196, 0.22)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    if (state.frenzy) {
+      const glowAlpha = 0.45 + Math.sin(view.timeSec * 8) * 0.25;
+      ctx.beginPath();
+      ctx.arc(GLACIER_CX, GLACIER_CY, r - 4, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(246, 195, 67, ${glowAlpha})`;
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3. Golden Rune Star pickup
+    if (state.star) {
+      const s = state.star;
+      const scale = 1 + Math.sin(s.pulse) * 0.12;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, 26 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(246, 195, 67, 0.32)';
+      ctx.fill();
+      ctx.rotate(Math.sin(s.pulse * 0.6) * 0.2);
+      art.drawEmblem(ctx, 'star', 0, 0, STAR_RADIUS * scale, PALETTE.gold, PALETTE.outline);
+      art.drawEmblem(ctx, 'star', 0, 0, STAR_RADIUS * 0.5 * scale, PALETTE.goldLight, PALETTE.goldDark);
+      ctx.restore();
+    }
+
+    // 4. Splashed Vikings bobbing cheerfully in rubber ducky swim rings in the fjord!
+    for (const v of state.vikings) {
+      if (v.alive) continue;
+      drawDuckySwimmer(ctx, v, art);
+    }
+
+    // 5. Active Vikings on the glacier
+    for (const v of state.vikings) {
+      if (!v.alive) continue;
+      drawGlacierViking(ctx, v, state.frenzy, view.timeSec, art);
+    }
+
+    // 6. Comic elastic bounce impact rings
+    ctx.save();
+    for (const ring of state.impactRings) {
+      const t = Math.max(0, Math.min(1, ring.life / ring.maxLife));
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = ring.color;
+      ctx.globalAlpha = t * 0.85;
+      ctx.lineWidth = 3 + t * 4;
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
   renderCardArt(ctx, w, h, art) {
     art.drawFjordBackdrop(ctx, w, h, 2.0);
-    art.drawGlacierPlatform(ctx, w * 0.5, h * 0.58, w * 0.36, h * 0.28);
-    art.drawVikingAvatar(ctx, { x: w * 0.38, y: h * 0.52, radius: 18, seatIndex: 0, mood: 'focused' });
-    art.drawVikingAvatar(ctx, { x: w * 0.62, y: h * 0.52, radius: 18, seatIndex: 1, mood: 'cheer' });
+    art.drawGlacierPlatform(ctx, w * 0.5, h * 0.56, w * 0.36, h * 0.3);
+
+    // Golden comic clash starburst between shields
+    art.drawEmblem(ctx, 'star', w * 0.5, h * 0.5, Math.min(w, h) * 0.14, PALETTE.goldLight, PALETTE.outline);
+
+    // Two cheerful Vikings clashing shields
+    art.drawVikingAvatar(ctx, { x: w * 0.32, y: h * 0.5, radius: 19, seatIndex: 0, mood: 'focused' });
+    art.drawWoodenShield(ctx, w * 0.43, h * 0.52, 13, getVikingSpec(0).color, PALETTE.parchment, -0.2);
+
+    art.drawVikingAvatar(ctx, { x: w * 0.68, y: h * 0.5, radius: 19, seatIndex: 1, mood: 'cheer' });
+    art.drawWoodenShield(ctx, w * 0.57, h * 0.52, 13, getVikingSpec(1).color, PALETTE.parchment, 0.2);
   },
 });
+
+function drawGlacierViking(
+  ctx: CanvasRenderingContext2D,
+  v: ShieldViking,
+  frenzy: boolean,
+  timeSec: number,
+  art: Parameters<NonNullable<typeof shieldBashGame.render>>[3],
+): void {
+  const spec = getVikingSpec(v.seatIndex);
+  const chargeRatio = v.charging ? Math.min(1, v.chargeSec / MAX_CHARGE_SEC) : 0;
+
+  // Dotted aim arrow + direction cone
+  ctx.save();
+  ctx.translate(v.x, v.y);
+  ctx.rotate(v.aimAngle);
+
+  const arrowLen = 46 + chargeRatio * 54;
+  ctx.strokeStyle = v.charging ? PALETTE.gold : spec.color;
+  ctx.lineWidth = v.charging ? 5.5 : 4;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([7, 7]);
+  ctx.beginPath();
+  ctx.moveTo(24, 0);
+  ctx.lineTo(arrowLen, 0);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Arrowhead chevron
+  ctx.fillStyle = v.charging ? PALETTE.goldLight : spec.color;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(arrowLen + 12, 0);
+  ctx.lineTo(arrowLen - 2, -9);
+  ctx.lineTo(arrowLen - 2, 9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Glowing charge power ring around Viking when holding
+  if (v.charging) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, VIKING_RADIUS + 11, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(44, 34, 48, 0.25)';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(
+      v.x,
+      v.y,
+      VIKING_RADIUS + 11,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * Math.max(0.08, chargeRatio),
+    );
+    ctx.strokeStyle = chargeRatio > 0.85 ? PALETTE.goldLight : PALETTE.gold;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const mood =
+    v.moodTimer > 0
+      ? v.moodKind
+      : v.charging || v.lungeTimer > 0
+        ? 'focused'
+        : 'happy';
+
+  const sx = 1 + v.squash * 0.18 - chargeRatio * 0.1;
+  const sy = 1 - v.squash * 0.14 + chargeRatio * 0.08;
+
+  // Viking avatar
+  art.drawVikingAvatar(ctx, {
+    x: v.x,
+    y: v.y,
+    radius: VIKING_RADIUS,
+    seatIndex: v.seatIndex,
+    mood,
+    squashX: sx,
+    squashY: sy,
+    glow: frenzy || v.streak >= 2 || chargeRatio > 0.8,
+  });
+
+  // Aimed wooden shield held out front along aimAngle
+  const shieldDist = VIKING_RADIUS * 0.88 + (v.lungeTimer > 0 ? 6 : 0) - chargeRatio * 4;
+  const shieldX = v.x + Math.cos(v.aimAngle) * shieldDist;
+  const shieldY = v.y + Math.sin(v.aimAngle) * shieldDist;
+  const shieldR = 14 + (chargeRatio > 0.8 ? Math.sin(timeSec * 22) * 1.5 : 0);
+  art.drawWoodenShield(
+    ctx,
+    shieldX,
+    shieldY,
+    shieldR,
+    spec.color,
+    PALETTE.parchment,
+    v.aimAngle,
+  );
+}
+
+function drawDuckySwimmer(
+  ctx: CanvasRenderingContext2D,
+  v: ShieldViking,
+  art: Parameters<NonNullable<typeof shieldBashGame.render>>[3],
+): void {
+  const bobY = Math.sin(v.splashBobPhase) * 4.5;
+  const x = v.waterX;
+  const y = v.waterY + bobY;
+
+  ctx.save();
+  // Water ripple ring
+  ctx.beginPath();
+  ctx.ellipse(x, y + 14, 30 + Math.sin(v.splashBobPhase * 1.3) * 3, 12, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(216, 241, 252, 0.72)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Back half of yellow inflatable ducky swim ring
+  ctx.beginPath();
+  ctx.ellipse(x, y + 10, 26, 12, 0, Math.PI, Math.PI * 2);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.fill();
+  ctx.lineWidth = 2.8;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+  ctx.restore();
+
+  // Cheering Viking popping up from the waves!
+  art.drawVikingAvatar(ctx, {
+    x,
+    y: y - 4,
+    radius: 20,
+    seatIndex: v.seatIndex,
+    mood: 'cheer',
+    showShadow: false,
+  });
+
+  // Front half of cute inflatable ducky swim ring + little rubber duck head!
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(x, y + 10, 26, 11, 0, 0, Math.PI);
+  ctx.lineWidth = 8.5;
+  ctx.strokeStyle = PALETTE.gold;
+  ctx.stroke();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 13.5, 27, 11.5, 0, 0.05 * Math.PI, 0.95 * Math.PI);
+  ctx.stroke();
+
+  // Cute little ducky head on front-right of ring
+  const dx = x + 22;
+  const dy = y + 3;
+  ctx.beginPath();
+  ctx.arc(dx, dy, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+  // Orange duck beak
+  ctx.beginPath();
+  ctx.ellipse(dx + 8, dy + 1, 5, 3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#F97316';
+  ctx.fill();
+  ctx.stroke();
+  // Tiny duck eye
+  ctx.beginPath();
+  ctx.arc(dx + 2.5, dy - 2, 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.outline;
+  ctx.fill();
+  ctx.restore();
+}
