@@ -1,0 +1,540 @@
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  type InputMode,
+  type SeatInput,
+} from '../games/types.ts';
+import type { CanvasStage } from './stage.ts';
+
+const PRESS_BUFFER_SEC = 0.11;
+const VIRTUAL_KEY_DRAG_SPEED = 560; // canonical arena px/sec
+
+interface SeatTracker {
+  pressed: boolean;
+  latchedJustPressed: boolean;
+  latchedJustReleased: boolean;
+  bufferTimer: number;
+  holdSec: number;
+  activePointerIds: Set<number>;
+  activeKeys: Set<string>;
+  x: number;
+  y: number;
+  originX: number;
+  originY: number;
+  accumDx: number;
+  accumDy: number;
+}
+
+const ONE_BUTTON_KEYS: readonly (readonly string[])[] = [
+  ['Space', 'KeyA', 'Digit1'],
+  ['Enter', 'KeyL', 'Digit2'],
+  ['KeyQ', 'KeyZ', 'Digit3'],
+  ['KeyP', 'KeyM', 'Digit4'],
+];
+
+export class InputManager {
+  private readonly stage: CanvasStage;
+  private readonly seats: SeatTracker[] = [];
+  private readonly pointerSeatMap = new Map<number, number>();
+  private readonly pressedDirectionKeys = new Set<string>();
+  private inputMode: InputMode = 'one-button';
+  private humanCount = 1;
+  private active = false;
+  private onPauseRequested?: () => void;
+  private onFirstGesture?: () => void;
+  private readonly boundElements = new Map<HTMLElement, () => void>();
+  private readonly cleanups: (() => void)[] = [];
+
+  constructor(
+    stage: CanvasStage,
+    callbacks?: { onPauseRequested?: () => void; onFirstGesture?: () => void },
+  ) {
+    this.stage = stage;
+    this.onPauseRequested = callbacks?.onPauseRequested;
+    this.onFirstGesture = callbacks?.onFirstGesture;
+    for (let i = 0; i < 4; i++) {
+      this.seats.push(this.createTracker());
+    }
+    this.attachGlobalListeners();
+  }
+
+  private createTracker(): SeatTracker {
+    return {
+      pressed: false,
+      latchedJustPressed: false,
+      latchedJustReleased: false,
+      bufferTimer: 0,
+      holdSec: 0,
+      activePointerIds: new Set<number>(),
+      activeKeys: new Set<string>(),
+      x: ARENA_WIDTH / 2,
+      y: ARENA_HEIGHT / 2,
+      originX: ARENA_WIDTH / 2,
+      originY: ARENA_HEIGHT / 2,
+      accumDx: 0,
+      accumDy: 0,
+    };
+  }
+
+  configure(mode: InputMode, humanCount: number, active: boolean): void {
+    this.inputMode = mode;
+    this.humanCount = Math.max(1, Math.min(4, humanCount));
+    this.active = active;
+    this.resetAll();
+  }
+
+  setActive(active: boolean): void {
+    this.active = active;
+    if (!active) {
+      this.resetAll();
+    }
+  }
+
+  resetAll(): void {
+    this.pointerSeatMap.clear();
+    this.pressedDirectionKeys.clear();
+    for (const el of this.boundElements.keys()) {
+      el.classList.remove('is-pressed');
+    }
+    for (let i = 0; i < this.seats.length; i++) {
+      const s = this.seats[i]!;
+      s.pressed = false;
+      s.latchedJustPressed = false;
+      s.latchedJustReleased = false;
+      s.bufferTimer = 0;
+      s.holdSec = 0;
+      s.activePointerIds.clear();
+      s.activeKeys.clear();
+      s.accumDx = 0;
+      s.accumDy = 0;
+      if (this.inputMode === 'drag-halves') {
+        s.x = i === 0 ? ARENA_WIDTH * 0.2 : ARENA_WIDTH * 0.8;
+        s.y = ARENA_HEIGHT / 2;
+        s.originX = s.x;
+        s.originY = s.y;
+      } else {
+        s.x = ARENA_WIDTH / 2;
+        s.y = ARENA_HEIGHT / 2;
+        s.originX = s.x;
+        s.originY = s.y;
+      }
+    }
+  }
+
+  /** Binds a dedicated corner touch button DOM element to a seat (multi-touch safe). */
+  bindSeatButton(seatIndex: number, el: HTMLElement): () => void {
+    const existing = this.boundElements.get(el);
+    if (existing) existing();
+
+    const onDown = (e: PointerEvent): void => {
+      this.onFirstGesture?.();
+      if (!this.active) return;
+      if (seatIndex >= this.humanCount) return;
+      e.preventDefault();
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic events.
+      }
+      const pt = this.stage.clientToArena(e.clientX, e.clientY);
+      this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
+      el.classList.add('is-pressed');
+    };
+
+    const onEnd = (e: PointerEvent): void => {
+      this.pointerUpById(e.pointerId);
+      if ((this.seats[seatIndex]?.activePointerIds.size ?? 0) === 0) {
+        el.classList.remove('is-pressed');
+      }
+    };
+
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onEnd);
+    el.addEventListener('pointercancel', onEnd);
+    el.addEventListener('lostpointercapture', onEnd);
+
+    const cleanup = (): void => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onEnd);
+      el.removeEventListener('pointercancel', onEnd);
+      el.removeEventListener('lostpointercapture', onEnd);
+      this.boundElements.delete(el);
+    };
+    this.boundElements.set(el, cleanup);
+    return cleanup;
+  }
+
+  private attachGlobalListeners(): void {
+    const canvas = this.stage.canvas;
+
+    // Scope touch/pointer lock strictly to <canvas> (never document, so Feedback textarea works on iOS).
+    const onCanvasTouchStart = (e: TouchEvent): void => {
+      if (this.active) e.preventDefault();
+    };
+    const onCanvasTouchMove = (e: TouchEvent): void => {
+      if (this.active) e.preventDefault();
+    };
+
+    const onCanvasPointerDown = (e: PointerEvent): void => {
+      this.onFirstGesture?.();
+      if (!this.active) return;
+      e.preventDefault();
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in automated browsers may not support capture.
+      }
+      const pt = this.stage.clientToArena(e.clientX, e.clientY);
+      const seatIndex = this.resolveCanvasSeat(pt.x, pt.y);
+      if (seatIndex === null) return;
+      // Lock each drag seat to its primary active pointer so palm/second-finger contact never causes a teleport spike.
+      if (this.inputMode !== 'one-button' && this.seats[seatIndex]!.activePointerIds.size > 0) {
+        return;
+      }
+      this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
+    };
+
+    const onCanvasPointerMove = (e: PointerEvent): void => {
+      if (!this.active) return;
+      const seatIndex = this.pointerSeatMap.get(e.pointerId);
+      if (seatIndex === undefined) return;
+      e.preventDefault();
+      const pt = this.stage.clientToArena(e.clientX, e.clientY);
+      const s = this.seats[seatIndex]!;
+      s.accumDx += pt.x - s.x;
+      s.accumDy += pt.y - s.y;
+      s.x = pt.x;
+      s.y = pt.y;
+    };
+
+    const onCanvasPointerEnd = (e: PointerEvent): void => {
+      this.pointerUpById(e.pointerId);
+    };
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      this.onFirstGesture?.();
+      // Never hijack typing inside textareas or inputs (e.g. Feedback modal).
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+
+      if (e.code === 'Escape' && this.active) {
+        e.preventDefault();
+        this.onPauseRequested?.();
+        return;
+      }
+      if (!this.active) return;
+
+      if (this.inputMode === 'one-button') {
+        for (let i = 0; i < this.humanCount; i++) {
+          const bindings = ONE_BUTTON_KEYS[i];
+          if (bindings?.includes(e.code)) {
+            e.preventDefault();
+            if (!e.repeat) {
+              this.keyDownForSeat(i, e.code);
+            }
+            return;
+          }
+        }
+      } else {
+        if (
+          e.code === 'KeyW' ||
+          e.code === 'KeyA' ||
+          e.code === 'KeyS' ||
+          e.code === 'KeyD' ||
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight'
+        ) {
+          e.preventDefault();
+          this.pressedDirectionKeys.add(e.code);
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent): void => {
+      this.pressedDirectionKeys.delete(e.code);
+      for (let i = 0; i < this.seats.length; i++) {
+        const s = this.seats[i]!;
+        if (s.activeKeys.has(e.code)) {
+          this.keyUpForSeat(i, e.code);
+        }
+      }
+    };
+
+    const onBlurOrHidden = (): void => {
+      this.resetAll();
+    };
+
+    const onVisibility = (): void => {
+      if (document.hidden) {
+        this.resetAll();
+      }
+    };
+
+    canvas.addEventListener('touchstart', onCanvasTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onCanvasTouchMove, { passive: false });
+    canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    canvas.addEventListener('pointermove', onCanvasPointerMove);
+    canvas.addEventListener('pointerup', onCanvasPointerEnd);
+    canvas.addEventListener('pointercancel', onCanvasPointerEnd);
+    canvas.addEventListener('lostpointercapture', onCanvasPointerEnd);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlurOrHidden);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    this.cleanups.push(() => {
+      canvas.removeEventListener('touchstart', onCanvasTouchStart);
+      canvas.removeEventListener('touchmove', onCanvasTouchMove);
+      canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+      canvas.removeEventListener('pointermove', onCanvasPointerMove);
+      canvas.removeEventListener('pointerup', onCanvasPointerEnd);
+      canvas.removeEventListener('pointercancel', onCanvasPointerEnd);
+      canvas.removeEventListener('lostpointercapture', onCanvasPointerEnd);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlurOrHidden);
+      document.removeEventListener('visibilitychange', onVisibility);
+    });
+  }
+
+  private resolveCanvasSeat(arenaX: number, arenaY: number): number | null {
+    if (this.inputMode === 'drag-free') {
+      return 0;
+    }
+    if (this.inputMode === 'drag-halves') {
+      if (this.humanCount === 1) {
+        return 0;
+      }
+      return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
+    }
+    // one-button canvas fallback (lets 1P tap anywhere on screen!)
+    if (this.humanCount === 1) {
+      return 0;
+    }
+    if (this.humanCount === 2) {
+      const layout = this.stage.getMetrics().layout;
+      if (layout === 'portrait') {
+        return arenaY >= ARENA_HEIGHT / 2 ? 0 : 1;
+      }
+      return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
+    }
+    // 3-4P quadrant fallback if tapping canvas outside corner buttons
+    const right = arenaX >= ARENA_WIDTH / 2;
+    const top = arenaY < ARENA_HEIGHT / 2;
+    const idx = top ? (right ? 3 : 2) : right ? 1 : 0;
+    return idx < this.humanCount ? idx : null;
+  }
+
+  private pointerDownForSeat(
+    seatIndex: number,
+    pointerId: number,
+    arenaX: number,
+    arenaY: number,
+  ): void {
+    const s = this.seats[seatIndex]!;
+    this.pointerSeatMap.set(pointerId, seatIndex);
+    const wasDown = s.pressed;
+    s.activePointerIds.add(pointerId);
+    s.x = arenaX;
+    s.y = arenaY;
+    if (!wasDown) {
+      s.originX = arenaX;
+      s.originY = arenaY;
+      s.pressed = true;
+      s.latchedJustPressed = true;
+      s.bufferTimer = PRESS_BUFFER_SEC;
+      s.holdSec = 0;
+    }
+  }
+
+  private pointerUpById(pointerId: number): void {
+    const seatIndex = this.pointerSeatMap.get(pointerId);
+    if (seatIndex === undefined) return;
+    this.pointerSeatMap.delete(pointerId);
+    const s = this.seats[seatIndex]!;
+    s.activePointerIds.delete(pointerId);
+    if (s.activePointerIds.size === 0 && s.activeKeys.size === 0 && s.pressed) {
+      s.pressed = false;
+      s.latchedJustReleased = true;
+    }
+  }
+
+  private keyDownForSeat(seatIndex: number, code: string): void {
+    const s = this.seats[seatIndex]!;
+    const wasDown = s.pressed;
+    s.activeKeys.add(code);
+    if (!wasDown) {
+      s.pressed = true;
+      s.latchedJustPressed = true;
+      s.bufferTimer = PRESS_BUFFER_SEC;
+      s.holdSec = 0;
+    }
+  }
+
+  private keyUpForSeat(seatIndex: number, code: string): void {
+    const s = this.seats[seatIndex]!;
+    s.activeKeys.delete(code);
+    if (s.activePointerIds.size === 0 && s.activeKeys.size === 0 && s.pressed) {
+      s.pressed = false;
+      s.latchedJustReleased = true;
+    }
+  }
+
+  /**
+   * Produces canonical SeatInput snapshots for a single 60Hz fixed simulation tick,
+   * consuming latched justPressed/justReleased edges and per-step dx/dy deltas cleanly.
+   */
+  consumeStepInputs(seatCount: number, dt: number): SeatInput[] {
+    this.applyKeyboardDragFallback(dt);
+
+    const out: SeatInput[] = [];
+    for (let i = 0; i < seatCount; i++) {
+      const s = this.seats[i]!;
+      const justPressed = s.latchedJustPressed;
+      const justReleased = s.latchedJustReleased;
+      const bufferedPress = s.bufferTimer > 0;
+      const dx = s.accumDx;
+      const dy = s.accumDy;
+
+      if (s.pressed) {
+        s.holdSec += dt;
+      }
+
+      const snapshot: SeatInput = {
+        seatIndex: i,
+        pressed: s.pressed,
+        justPressed,
+        justReleased,
+        bufferedPress,
+        holdSec: s.holdSec,
+        pointerActive: s.activePointerIds.size > 0 || this.hasDirectionKeyForSeat(i),
+        x: s.x,
+        y: s.y,
+        originX: s.originX,
+        originY: s.originY,
+        dx,
+        dy,
+      };
+
+      // Clear latched edges & per-step deltas ONLY upon fixed-step consumption
+      s.latchedJustPressed = false;
+      s.latchedJustReleased = false;
+      s.accumDx = 0;
+      s.accumDy = 0;
+      if (s.bufferTimer > 0) {
+        s.bufferTimer = Math.max(0, s.bufferTimer - dt);
+      }
+      if (!s.pressed) {
+        s.holdSec = 0;
+      }
+
+      out.push(snapshot);
+    }
+    return out;
+  }
+
+  private hasDirectionKeyForSeat(seatIndex: number): boolean {
+    if (this.inputMode === 'drag-free' && seatIndex === 0) {
+      return this.pressedDirectionKeys.size > 0;
+    }
+    if (this.inputMode === 'drag-halves') {
+      if (seatIndex === 0) {
+        return (
+          this.pressedDirectionKeys.has('KeyW') ||
+          this.pressedDirectionKeys.has('KeyA') ||
+          this.pressedDirectionKeys.has('KeyS') ||
+          this.pressedDirectionKeys.has('KeyD') ||
+          (this.humanCount === 1 &&
+            (this.pressedDirectionKeys.has('ArrowUp') ||
+              this.pressedDirectionKeys.has('ArrowDown') ||
+              this.pressedDirectionKeys.has('ArrowLeft') ||
+              this.pressedDirectionKeys.has('ArrowRight')))
+        );
+      }
+      if (seatIndex === 1 && this.humanCount >= 2) {
+        return (
+          this.pressedDirectionKeys.has('ArrowUp') ||
+          this.pressedDirectionKeys.has('ArrowDown') ||
+          this.pressedDirectionKeys.has('ArrowLeft') ||
+          this.pressedDirectionKeys.has('ArrowRight')
+        );
+      }
+    }
+    return false;
+  }
+
+  private applyKeyboardDragFallback(dt: number): void {
+    if (this.inputMode === 'one-button') return;
+    const step = VIRTUAL_KEY_DRAG_SPEED * dt;
+
+    if (this.inputMode === 'drag-free') {
+      let vx = 0;
+      let vy = 0;
+      if (this.pressedDirectionKeys.has('KeyA') || this.pressedDirectionKeys.has('ArrowLeft')) vx -= 1;
+      if (this.pressedDirectionKeys.has('KeyD') || this.pressedDirectionKeys.has('ArrowRight')) vx += 1;
+      if (this.pressedDirectionKeys.has('KeyW') || this.pressedDirectionKeys.has('ArrowUp')) vy -= 1;
+      if (this.pressedDirectionKeys.has('KeyS') || this.pressedDirectionKeys.has('ArrowDown')) vy += 1;
+      if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx, vy);
+        const s = this.seats[0]!;
+        const dx = (vx / len) * step;
+        const dy = (vy / len) * step;
+        s.originX = ARENA_WIDTH / 2;
+        s.originY = ARENA_HEIGHT / 2;
+        s.x = Math.max(0, Math.min(ARENA_WIDTH, s.originX + (vx / len) * 120));
+        s.y = Math.max(0, Math.min(ARENA_HEIGHT, s.originY + (vy / len) * 120));
+        s.accumDx += dx;
+        s.accumDy += dy;
+      }
+      return;
+    }
+
+    if (this.inputMode === 'drag-halves') {
+      // Seat 0: WASD (and Arrows if 1P)
+      const s0 = this.seats[0]!;
+      let vx0 = 0;
+      let vy0 = 0;
+      if (this.pressedDirectionKeys.has('KeyA') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowLeft'))) vx0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyD') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowRight'))) vx0 += 1;
+      if (this.pressedDirectionKeys.has('KeyW') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowUp'))) vy0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyS') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowDown'))) vy0 += 1;
+      if (vx0 !== 0 || vy0 !== 0) {
+        const len = Math.hypot(vx0, vy0);
+        const dx = (vx0 / len) * step;
+        const dy = (vy0 / len) * step;
+        s0.x = Math.max(20, Math.min(ARENA_WIDTH / 2 - 20, s0.x + dx));
+        s0.y = Math.max(20, Math.min(ARENA_HEIGHT - 20, s0.y + dy));
+        s0.accumDx += dx;
+        s0.accumDy += dy;
+      }
+
+      if (this.humanCount >= 2) {
+        const s1 = this.seats[1]!;
+        let vx1 = 0;
+        let vy1 = 0;
+        if (this.pressedDirectionKeys.has('ArrowLeft')) vx1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowRight')) vx1 += 1;
+        if (this.pressedDirectionKeys.has('ArrowUp')) vy1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowDown')) vy1 += 1;
+        if (vx1 !== 0 || vy1 !== 0) {
+          const len = Math.hypot(vx1, vy1);
+          const dx = (vx1 / len) * step;
+          const dy = (vy1 / len) * step;
+          s1.x = Math.max(ARENA_WIDTH / 2 + 20, Math.min(ARENA_WIDTH - 20, s1.x + dx));
+          s1.y = Math.max(20, Math.min(ARENA_HEIGHT - 20, s1.y + dy));
+          s1.accumDx += dx;
+          s1.accumDy += dy;
+        }
+      }
+    }
+  }
+
+  destroy(): void {
+    for (const cleanup of this.boundElements.values()) cleanup();
+    this.boundElements.clear();
+    for (const fn of this.cleanups) fn();
+    this.cleanups.length = 0;
+  }
+}

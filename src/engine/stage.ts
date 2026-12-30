@@ -1,0 +1,226 @@
+import { ARENA_HEIGHT, ARENA_WIDTH, type InputMode } from '../games/types.ts';
+
+export interface ArenaRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+}
+
+export interface StageMetrics {
+  readonly cssWidth: number;
+  readonly cssHeight: number;
+  readonly dpr: number;
+  readonly layout: 'landscape' | 'portrait';
+  readonly rotatedArena: boolean;
+  readonly arenaRect: ArenaRect;
+}
+
+export interface StageInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+export class CanvasStage {
+  readonly canvas: HTMLCanvasElement;
+  readonly ctx: CanvasRenderingContext2D;
+  private metrics: StageMetrics;
+  private inputMode: InputMode = 'one-button';
+  private humanCount = 1;
+  private insets: StageInsets = { top: 66, bottom: 20, left: 16, right: 16 };
+  private safeProbe: HTMLDivElement | null = null;
+  private markedReady = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) {
+      throw new Error('Could not acquire 2D rendering context');
+    }
+    this.ctx = ctx;
+    this.safeProbe = this.createSafeAreaProbe();
+    this.metrics = this.computeMetrics(window.innerWidth || 1024, window.innerHeight || 768);
+    this.resize();
+  }
+
+  private createSafeAreaProbe(): HTMLDivElement | null {
+    if (typeof document === 'undefined' || !document.body) return null;
+    const el = document.createElement('div');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText =
+      'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;' +
+      'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) ' +
+      'env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private readSafeAreaInsets(): StageInsets {
+    if (!this.safeProbe || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return { top: 0, bottom: 0, left: 0, right: 0 };
+    }
+    const cs = window.getComputedStyle(this.safeProbe);
+    const parsePx = (v: string): number => {
+      const n = Number.parseFloat(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    return {
+      top: parsePx(cs.paddingTop),
+      right: parsePx(cs.paddingRight),
+      bottom: parsePx(cs.paddingBottom),
+      left: parsePx(cs.paddingLeft),
+    };
+  }
+
+  configureLayout(inputMode: InputMode, humanCount: number): void {
+    this.inputMode = inputMode;
+    this.humanCount = humanCount;
+    this.resize();
+  }
+
+  resize(): StageMetrics {
+    const cssWidth = Math.max(320, Math.round(window.innerWidth || this.canvas.clientWidth || 1024));
+    const cssHeight = Math.max(320, Math.round(window.innerHeight || this.canvas.clientHeight || 768));
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+
+    const pixelW = Math.round(cssWidth * dpr);
+    const pixelH = Math.round(cssHeight * dpr);
+    if (this.canvas.width !== pixelW || this.canvas.height !== pixelH) {
+      this.canvas.width = pixelW;
+      this.canvas.height = pixelH;
+    }
+
+    this.metrics = this.computeMetrics(cssWidth, cssHeight, dpr);
+    return this.metrics;
+  }
+
+  getMetrics(): StageMetrics {
+    return this.metrics;
+  }
+
+  markFrameRendered(): void {
+    if (!this.markedReady) {
+      this.markedReady = true;
+      this.canvas.dataset.ready = 'true';
+    }
+  }
+
+  private computeMetrics(cssWidth: number, cssHeight: number, dpr = 1): StageMetrics {
+    const layout: 'landscape' | 'portrait' = cssWidth >= cssHeight ? 'landscape' : 'portrait';
+    const rotatedArena = this.inputMode === 'drag-halves' && layout === 'portrait';
+
+    // Reserve non-overlapping space for HUD & corner pads
+    let topPad: number;
+    let bottomPad: number;
+    let leftPad = 16;
+    let rightPad = 16;
+
+    if (this.inputMode === 'one-button') {
+      if (this.humanCount >= 3) {
+        topPad = layout === 'portrait' ? 148 : 88;
+        bottomPad = layout === 'portrait' ? 132 : 108;
+      } else if (this.humanCount === 2) {
+        topPad = layout === 'portrait' ? 128 : 74;
+        bottomPad = layout === 'portrait' ? 132 : 104;
+      } else {
+        topPad = 72;
+        bottomPad = layout === 'portrait' ? 120 : 88;
+      }
+    } else if (this.inputMode === 'drag-halves') {
+      topPad = 64;
+      bottomPad = 18;
+      leftPad = 14;
+      rightPad = 14;
+    } else {
+      topPad = 66;
+      bottomPad = 18;
+    }
+
+    const safe = this.readSafeAreaInsets();
+    this.insets = {
+      top: topPad + safe.top,
+      bottom: bottomPad + safe.bottom,
+      left: leftPad + safe.left,
+      right: rightPad + safe.right,
+    };
+
+    const availW = Math.max(200, cssWidth - this.insets.left - this.insets.right);
+    const availH = Math.max(200, cssHeight - this.insets.top - this.insets.bottom);
+
+    const logicalW = rotatedArena ? ARENA_HEIGHT : ARENA_WIDTH;
+    const logicalH = rotatedArena ? ARENA_WIDTH : ARENA_HEIGHT;
+
+    const scale = Math.min(availW / logicalW, availH / logicalH);
+    const drawW = logicalW * scale;
+    const drawH = logicalH * scale;
+    const x = this.insets.left + (availW - drawW) / 2;
+    const y = this.insets.top + (availH - drawH) / 2;
+
+    return {
+      cssWidth,
+      cssHeight,
+      dpr,
+      layout,
+      rotatedArena,
+      arenaRect: { x, y, width: drawW, height: drawH, scale },
+    };
+  }
+
+  /** Sets up DPR-scaled screen coordinates in CSS pixels. */
+  beginFrame(): void {
+    const { dpr } = this.metrics;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** Enters canonical 1000x620 arena coordinates (with optional shake offset in arena px). */
+  beginArena(shakeX = 0, shakeY = 0): void {
+    const { dpr, rotatedArena, arenaRect } = this.metrics;
+    this.ctx.save();
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (rotatedArena) {
+      // Portrait hockey: canonical left (P1, x=0) maps to screen bottom, canonical right (P2, x=1000) maps to screen top.
+      this.ctx.translate(arenaRect.x, arenaRect.y + arenaRect.height);
+      this.ctx.rotate(-Math.PI / 2);
+      this.ctx.scale(arenaRect.scale, arenaRect.scale);
+    } else {
+      this.ctx.translate(arenaRect.x, arenaRect.y);
+      this.ctx.scale(arenaRect.scale, arenaRect.scale);
+    }
+    if (shakeX !== 0 || shakeY !== 0) {
+      this.ctx.translate(shakeX, shakeY);
+    }
+  }
+
+  endArena(): void {
+    this.ctx.restore();
+  }
+
+  /** Maps viewport client coordinates into canonical 1000x620 arena coordinates. */
+  clientToArena(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    const { rotatedArena, arenaRect } = this.metrics;
+
+    let ax: number;
+    let ay: number;
+    if (rotatedArena) {
+      // Inverse of: translate(rx, ry + rh) -> rotate(-pi/2) -> scale(s, s)
+      // screenX = rx + ay * s
+      // screenY = ry + rh - ax * s
+      ax = (arenaRect.y + arenaRect.height - localY) / arenaRect.scale;
+      ay = (localX - arenaRect.x) / arenaRect.scale;
+    } else {
+      ax = (localX - arenaRect.x) / arenaRect.scale;
+      ay = (localY - arenaRect.y) / arenaRect.scale;
+    }
+
+    return {
+      x: Math.max(0, Math.min(ARENA_WIDTH, ax)),
+      y: Math.max(0, Math.min(ARENA_HEIGHT, ay)),
+    };
+  }
+}
