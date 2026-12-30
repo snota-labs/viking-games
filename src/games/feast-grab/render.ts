@@ -669,6 +669,23 @@ function drawVikingSeats(
       ctx.restore();
     }
 
+    // Brief rising coral "-1" badge rendered locally on penalty (no victory chime/stars!)
+    if (seat.penaltyPopupTimer > 0) {
+      const progress = 1 - seat.penaltyPopupTimer / 0.7;
+      const py = pos.y - 60 - progress * 28;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, seat.penaltyPopupTimer / 0.7));
+      ctx.font = '900 26px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.strokeText('-1', pos.x, py);
+      ctx.fillStyle = PALETTE.hazardRing;
+      ctx.fillText('-1', pos.x, py);
+      ctx.restore();
+    }
+
     // Compact numeric score pill + streak stars below avatar (zero English text!)
     const pillY = pos.y < 300 ? pos.y + 54 : pos.y + 54;
     ctx.save();

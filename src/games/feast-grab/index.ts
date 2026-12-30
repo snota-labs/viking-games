@@ -139,6 +139,7 @@ function createInitialFeastState(config: RoundConfig, rng: SeededRng): FeastGrab
     armTargetY: FEAST_PLATTER_CY,
     armCarryKind: null,
     armWasBonk: false,
+    penaltyPopupTimer: 0,
   }));
 
   const firstWait = rng.range(0.62, 0.85);
@@ -232,6 +233,7 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
         bounce: Math.max(0, s.bounce - dt * 3.8),
         armTimer: nextArmTimer,
         armActive: s.armActive && nextArmTimer > 0,
+        penaltyPopupTimer: Math.max(0, s.penaltyPopupTimer - dt),
       };
     });
 
@@ -254,12 +256,12 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
       clocheLift = Math.max(targetLift, clocheLift - dt * liftSpeed);
     }
 
-    // Collect active seat presses & only randomize tie-break order when multiple seats act on the same tick
+    // Collect active fresh taps & only randomize tie-break order when multiple seats act on the same tick
     const activePressSeats: number[] = [];
     for (let i = 0; i < seats.length; i++) {
       const inp = inputs[i];
       if (!inp) continue;
-      if (phase === 'anticipation' ? inp.justPressed : inp.justPressed || inp.bufferedPress) {
+      if (inp.justPressed) {
         activePressSeats.push(i);
       }
     }
@@ -289,16 +291,10 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
 
           if (seat.score > 0) {
             seat.score = Math.max(0, seat.score - 1);
-            events.push({
-              type: 'score',
-              seatIndex: seatIdx,
-              delta: -1,
-              x: seatPos.x,
-              y: seatPos.y - 42,
-              label: '-1',
-            });
+            seat.penaltyPopupTimer = 0.7;
           }
           events.push({ type: 'bonk', x: bonkX, y: bonkY, intensity: 0.9 });
+          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36 });
         }
       }
     } else if (phase === 'reveal') {
@@ -306,7 +302,7 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
         const seat = seats[seatIdx];
         const inp: SeatInput | undefined = inputs[seatIdx];
         if (!seat || !inp) continue;
-        if (!(inp.justPressed || inp.bufferedPress)) continue;
+        if (!inp.justPressed) continue;
         if (seat.cooldown > 0 || seat.grabbedThisWave) continue;
 
         const available = items.filter((it) => it.grabbedBySeat === null);
@@ -327,16 +323,10 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
           const seatPos = FEAST_SEAT_POSITIONS[seatIdx] ?? FEAST_SEAT_POSITIONS[0]!;
           if (seat.score > 0) {
             seat.score = Math.max(0, seat.score - 1);
-            events.push({
-              type: 'score',
-              seatIndex: seatIdx,
-              delta: -1,
-              x: seatPos.x,
-              y: seatPos.y - 42,
-              label: '-1',
-            });
+            seat.penaltyPopupTimer = 0.7;
           }
           events.push({ type: 'bonk', x: tx, y: ty, intensity: 1.0 });
+          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36 });
           continue;
         }
 

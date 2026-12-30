@@ -39,6 +39,7 @@ export interface FeastSeatState {
   armTargetY: number;
   armCarryKind: FeastGoodKind | null;
   armWasBonk: boolean;
+  penaltyPopupTimer: number;
 }
 
 export interface FeastGrabState {

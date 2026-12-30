@@ -117,6 +117,7 @@ describe('Feast Grab mini-game', () => {
     expect(state.seats[0]!.falseStarts).toBe(1);
     expect(state.seats[0]!.cooldown).toBeCloseTo(FEAST_COOLDOWN_PENALTY_SEC, 2);
     expect(res1.events.some((e) => e.type === 'bonk')).toBe(true);
+    expect(res1.events.some((e) => e.type === 'score')).toBe(false);
 
     // Stale bufferedPress without justPressed should NOT trigger a false start for seat 1
     const res2 = feastGrabGame.step(
@@ -174,6 +175,8 @@ describe('Feast Grab mini-game', () => {
       if (state.phase === 'reveal' && state.items.length > 0) {
         const isTrap = state.items.some((it) => it.isTrap);
         if (!isTrap && !state.seats[0]!.grabbedThisWave && state.seats[0]!.cooldown <= 0) {
+          // Verify stale bufferedPress without justPressed cannot auto-claim in reveal
+          inputs[1] = { ...createIdleSeatInput(1), bufferedPress: true };
           inputs[0] = tapInput(0);
         }
         if (
@@ -191,6 +194,8 @@ describe('Feast Grab mini-game', () => {
           expect(state.seats[0]!.streak).toBe(0);
           expect(state.seats[0]!.cooldown).toBeCloseTo(FEAST_COOLDOWN_PENALTY_SEC, 2);
           expect(res.events.some((e) => e.type === 'bonk')).toBe(true);
+          expect(res.events.some((e) => e.type === 'oops')).toBe(true);
+          expect(res.events.some((e) => e.type === 'score')).toBe(false);
           grabbedTrapAfterScoring = true;
           continue;
         }
@@ -206,6 +211,7 @@ describe('Feast Grab mini-game', () => {
 
     expect(grabbedGood).toBe(true);
     expect(grabbedTrapAfterScoring).toBe(true);
+    expect(state.seats[1]!.treatsGrabbed).toBe(0);
     expect(sawFrenzy).toBe(true);
     expect(state.finished).toBe(true);
   });
