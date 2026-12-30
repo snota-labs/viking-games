@@ -25,10 +25,14 @@ Run from the repo checkout on the target host after merging to `main`.
    sudo install -d -m 2770 -o root -g viking-inbox /var/lib/viking-inbox /var/lib/viking-inbox/pending /var/lib/viking-inbox/done /var/lib/viking-inbox/failed
    ```
 
-4. Install ops scripts with explicit modes (invariants live in owner-locked repo-root `AGENTS.md`, restored from `origin/main` before every scheduled run):
+4. Install ops scripts and immutable bot rules with explicit modes:
    ```bash
    sudo install -m 0700 -o root -g root ops/viking-loop.py /opt/viking-ops/viking-loop.py
    sudo install -m 0750 -o root -g viking-collector ops/collector.py /opt/viking-ops/collector.py
+   sudo -u viking-bot mkdir -p /home/viking-bot/.gemini
+   sudo chattr -i /home/viking-bot/.gemini/GEMINI.md 2>/dev/null || true
+   sudo install -m 0444 -o root -g root ops/BOT.md /home/viking-bot/.gemini/GEMINI.md
+   sudo chattr +i /home/viking-bot/.gemini/GEMINI.md
    ```
 
 5. Prepare web and legal directories, install legal pages and configure Caddy:

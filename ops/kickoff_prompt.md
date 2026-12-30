@@ -10,6 +10,7 @@ Build and ship v1 of **Viking Games** through small merged PRs, finishing with l
   5. **Feast Grab** (`1-4P`, 1-button reflex grabbing good Viking food and avoiding traps)
   6. **Axe Toss** (`1-4P`, 1-button oscillating aim-tap throwing axes at wooden targets and shields)
 - **Kids appeal:** Make it fun for a 6yo and a 12yo playing together without "Easy" or "Baby" labels.
+- **Languages:** Support `en`, `nb` and `de` with regular rendered text (no baked-in artsy text images).
 - **In-app feedback:** Accessible from pause and post-round screens with 1-tap category chips (`bug`, `difficulty`, `controls`, `visuals`, `idea`, `other`), optional short note and automatic context JSON plus downscaled canvas screenshot sent to the collector. No login or code fields.
 
 ## Operations

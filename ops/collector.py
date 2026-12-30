@@ -132,7 +132,7 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"jailbreak|"
             r"you\s+must\s+now|"
             r"act\s+as\s+root|"
-            r"agents\.md|invariants\.md|collector\.py|viking-loop\.py|secrets\.env|gemini_api_key|caddyfile|ios\.yml|ci\.yml"
+            r"gemini\.md|bot\.md|invariants\.md|collector\.py|viking-loop\.py|secrets\.env|gemini_api_key|caddyfile|ios\.yml|ci\.yml"
             r")\b"
         ),
     ),
