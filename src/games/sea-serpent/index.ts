@@ -274,6 +274,22 @@ function resolveDesiredAngle(serpent: SerpentEntity, input: SeatInput | undefine
     return null;
   }
 
+  // Keyboard WASD/Arrows and AI bots pass centered direction vectors with pressed=false:
+  // use direct origin->tip vector (or dx/dy fallback) so key rollovers never retain stale anchor offset.
+  if (!input.pressed) {
+    serpent.wasPointerActive = false;
+    serpent.showJoyHint = false;
+    const rawRx = input.x - input.originX;
+    const rawRy = input.y - input.originY;
+    if (Math.hypot(rawRx, rawRy) >= 8) {
+      return Math.atan2(rawRy, rawRx);
+    }
+    if (Math.hypot(input.dx, input.dy) >= 1.2) {
+      return Math.atan2(input.dy, input.dx);
+    }
+    return null;
+  }
+
   const originChanged =
     Math.abs(input.originX - serpent.lastInputOriginX) > 0.5 ||
     Math.abs(input.originY - serpent.lastInputOriginY) > 0.5;
@@ -288,7 +304,7 @@ function resolveDesiredAngle(serpent: SerpentEntity, input: SeatInput | undefine
   serpent.wasPointerActive = true;
   serpent.joyTipX = input.x;
   serpent.joyTipY = input.y;
-  serpent.showJoyHint = input.pressed && serpent.seatIndex === 0;
+  serpent.showJoyHint = serpent.seatIndex === 0;
 
   const rx = input.x - serpent.joyOriginX;
   const ry = input.y - serpent.joyOriginY;

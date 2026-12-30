@@ -169,6 +169,73 @@ describe('Sea Serpent headless simulation', () => {
     expect(state.serpents[0]!.score).toBeGreaterThanOrEqual(0);
   });
 
+  it('steers accurately on keyboard Up -> Left rollover without anchor drift', () => {
+    const rng = createRng(123);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']);
+    let state = seaSerpentGame.createInitialState(
+      {
+        seats,
+        seed: 123,
+        durationSec: 45,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as SeaSerpentState;
+
+    // Position Seat 0 cleanly in open center lagoon facing right (0 rad)
+    state.serpents[0]!.x = 500;
+    state.serpents[0]!.y = 310;
+    state.serpents[0]!.angle = 0;
+
+    // Hold keyboard Up (pressed: false, pointerActive: true, origin: center, y: center - 120)
+    const keyUp: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: false,
+      pointerActive: true,
+      originX: ARENA_WIDTH / 2,
+      originY: ARENA_HEIGHT / 2,
+      x: ARENA_WIDTH / 2,
+      y: ARENA_HEIGHT / 2 - 120,
+      dx: 0,
+      dy: -9,
+    };
+    for (let i = 0; i < 25; i++) {
+      const res = seaSerpentGame.step(
+        state,
+        FIXED_DT,
+        [keyUp, createIdleSeatInput(1), createIdleSeatInput(2), createIdleSeatInput(3)],
+        rng,
+      );
+      state = res.state as SeaSerpentState;
+    }
+    expect(Math.abs(state.serpents[0]!.angle + Math.PI / 2)).toBeLessThan(0.12);
+
+    // Roll immediately to keyboard Left without releasing keys in between
+    const keyLeft: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: false,
+      pointerActive: true,
+      originX: ARENA_WIDTH / 2,
+      originY: ARENA_HEIGHT / 2,
+      x: ARENA_WIDTH / 2 - 120,
+      y: ARENA_HEIGHT / 2,
+      dx: -9,
+      dy: 0,
+    };
+    for (let i = 0; i < 30; i++) {
+      const res = seaSerpentGame.step(
+        state,
+        FIXED_DT,
+        [keyLeft, createIdleSeatInput(1), createIdleSeatInput(2), createIdleSeatInput(3)],
+        rng,
+      );
+      state = res.state as SeaSerpentState;
+    }
+    // Heading must converge cleanly to straight left (±PI), never stuck at a 31° diagonal!
+    expect(Math.abs(Math.abs(state.serpents[0]!.angle) - Math.PI)).toBeLessThan(0.08);
+  });
+
   it(
     'Monte Carlo balance: expert beats casual and clumsy while clumsy still scores well',
     () => {
