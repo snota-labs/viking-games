@@ -246,11 +246,15 @@ body {
   text-overflow: ellipsis;
 }
 
+.vg-cup-card {
+  justify-content: center;
+  gap: 12px;
+}
+
 .vg-cup-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-top: auto;
 }
 
 /* ================= BUTTONS ================= */
@@ -663,10 +667,19 @@ body {
   gap: 9px;
 }
 
+.vg-podium-modal {
+  width: min(500px, 94vw);
+}
+
 .vg-modal-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
   gap: 8px;
+}
+
+.vg-modal-actions .vg-btn {
+  white-space: nowrap;
+  padding: 10px 10px;
 }
 
 /* 2s Visual Hint */

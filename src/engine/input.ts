@@ -93,6 +93,9 @@ export class InputManager {
   resetAll(): void {
     this.pointerSeatMap.clear();
     this.pressedDirectionKeys.clear();
+    for (const el of this.boundElements.keys()) {
+      el.classList.remove('is-pressed');
+    }
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i]!;
       s.pressed = false;
@@ -184,6 +187,10 @@ export class InputManager {
       const pt = this.stage.clientToArena(e.clientX, e.clientY);
       const seatIndex = this.resolveCanvasSeat(pt.x, pt.y);
       if (seatIndex === null) return;
+      // Lock each drag seat to its primary active pointer so palm/second-finger contact never causes a teleport spike.
+      if (this.inputMode !== 'one-button' && this.seats[seatIndex]!.activePointerIds.size > 0) {
+        return;
+      }
       this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
     };
 

@@ -39,6 +39,7 @@ interface CupSession {
   currentRound: number; // 1-indexed
   playlist: AnyMiniGame[];
   totals: number[];
+  cupSeats: SeatConfig[];
   humanCount: number;
 }
 
@@ -238,6 +239,7 @@ export class AppController {
       currentRound: 1,
       playlist,
       totals: [0, 0, 0, 0],
+      cupSeats: this.buildSeats(4, this.selectedHumans),
       humanCount: this.selectedHumans,
     };
     const firstGame = playlist[0]!;
@@ -405,14 +407,19 @@ export class AppController {
     this.activeOverlay?.remove();
     this.activeOverlay = null;
 
-    // Award Viking Cup points (4 / 3 / 2 / 1 by score rank; tied players share higher rank points)
+    // Award Viking Cup points (4 / 3 / 2 / 1 by score rank; tied players share higher rank points;
+    // unseated Vikings in 2-seat games receive neutral +2 so mixed 2-seat/4-seat Cups stay fair).
     if (this.cup) {
       const uniqueDesc = Array.from(new Set(result.scores)).sort((a, b) => b - a);
-      for (let seatIdx = 0; seatIdx < result.scores.length; seatIdx++) {
-        const score = result.scores[seatIdx] ?? 0;
-        const rankIdx = uniqueDesc.indexOf(score);
-        const pts = Math.max(1, 4 - rankIdx);
-        this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + pts;
+      for (let seatIdx = 0; seatIdx < this.cup.totals.length; seatIdx++) {
+        if (seatIdx < result.scores.length) {
+          const score = result.scores[seatIdx] ?? 0;
+          const rankIdx = uniqueDesc.indexOf(score);
+          const pts = Math.max(1, 4 - rankIdx);
+          this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + pts;
+        } else {
+          this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + 2;
+        }
       }
     }
 
@@ -435,7 +442,7 @@ export class AppController {
 
     this.activeOverlay = renderPodiumOverlay(this.uiLayer, {
       gameTitle: this.i18n.t(this.activeGame.titleKey),
-      seats: this.activeSeats,
+      seats: cupInfo?.isFinalRound && this.cup ? this.cup.cupSeats : this.activeSeats,
       result: this.lastResult,
       cup: cupInfo,
       i18n: this.i18n,

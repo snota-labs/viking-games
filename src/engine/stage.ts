@@ -31,6 +31,7 @@ export class CanvasStage {
   private inputMode: InputMode = 'one-button';
   private humanCount = 1;
   private insets: StageInsets = { top: 66, bottom: 20, left: 16, right: 16 };
+  private safeProbe: HTMLDivElement | null = null;
   private markedReady = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -40,8 +41,38 @@ export class CanvasStage {
       throw new Error('Could not acquire 2D rendering context');
     }
     this.ctx = ctx;
+    this.safeProbe = this.createSafeAreaProbe();
     this.metrics = this.computeMetrics(window.innerWidth || 1024, window.innerHeight || 768);
     this.resize();
+  }
+
+  private createSafeAreaProbe(): HTMLDivElement | null {
+    if (typeof document === 'undefined' || !document.body) return null;
+    const el = document.createElement('div');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText =
+      'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;' +
+      'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) ' +
+      'env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private readSafeAreaInsets(): StageInsets {
+    if (!this.safeProbe || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return { top: 0, bottom: 0, left: 0, right: 0 };
+    }
+    const cs = window.getComputedStyle(this.safeProbe);
+    const parsePx = (v: string): number => {
+      const n = Number.parseFloat(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    return {
+      top: parsePx(cs.paddingTop),
+      right: parsePx(cs.paddingRight),
+      bottom: parsePx(cs.paddingBottom),
+      left: parsePx(cs.paddingLeft),
+    };
   }
 
   configureLayout(inputMode: InputMode, humanCount: number): void {
@@ -108,7 +139,13 @@ export class CanvasStage {
       bottomPad = 18;
     }
 
-    this.insets = { top: topPad, bottom: bottomPad, left: leftPad, right: rightPad };
+    const safe = this.readSafeAreaInsets();
+    this.insets = {
+      top: topPad + safe.top,
+      bottom: bottomPad + safe.bottom,
+      left: leftPad + safe.left,
+      right: rightPad + safe.right,
+    };
 
     const availW = Math.max(200, cssWidth - this.insets.left - this.insets.right);
     const availH = Math.max(200, cssHeight - this.insets.top - this.insets.bottom);

@@ -115,8 +115,51 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       expect(dragStep2[0]?.dx).toBe(0);
       expect(dragStep2[0]?.dy).toBe(0);
 
-      // Blur resets stuck pointer state cleanly
+      // Secondary finger/palm touching down in the same drag zone must not teleport or spike dx/dy
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 10,
+        clientX: 900,
+        clientY: 50,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 9,
+        clientX: 445,
+        clientY: 325,
+        preventDefault() {},
+      });
+      const dragStep3 = input.consumeStepInputs(1, 1 / 60);
+      expect(dragStep3[0]?.x).toBe(445);
+      expect(dragStep3[0]?.y).toBe(325);
+      expect(dragStep3[0]?.dx).toBe(10);
+      expect(dragStep3[0]?.dy).toBe(5);
+
+      // Bound pad .is-pressed is cleared cleanly on blur/resetAll
+      let pressedClass = false;
+      const mockPad = {
+        ...createMockEventTarget(),
+        classList: {
+          add(cls: string) {
+            if (cls === 'is-pressed') pressedClass = true;
+          },
+          remove(cls: string) {
+            if (cls === 'is-pressed') pressedClass = false;
+          },
+        },
+      };
+      input.configure('one-button', 1, true);
+      input.bindSeatButton(0, mockPad as unknown as HTMLElement);
+      mockPad.dispatch('pointerdown', {
+        pointerId: 15,
+        clientX: 100,
+        clientY: 500,
+        preventDefault() {},
+      });
+      expect(pressedClass).toBe(true);
+
+      // Blur resets stuck pointer state & visual .is-pressed cleanly
       mockWindow.dispatch('blur', {});
+      expect(pressedClass).toBe(false);
       const afterBlur = input.consumeStepInputs(1, 1 / 60);
       expect(afterBlur[0]?.pressed).toBe(false);
       expect(afterBlur[0]?.pointerActive).toBe(false);

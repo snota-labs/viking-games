@@ -31,14 +31,18 @@ export function drawFjordBackdrop(
   ctx.closePath();
   ctx.fill();
 
-  // Gentle drifting Nordic clouds
-  ctx.fillStyle = 'rgba(244, 250, 253, 0.55)';
+  // Gentle drifting Nordic clouds (each puff separate so zero right-edge path notch)
+  ctx.fillStyle = 'rgba(244, 250, 253, 0.58)';
   for (let i = 0; i < 4; i++) {
     const cx = ((i * width * 0.32 + timeSec * (10 + i * 3)) % (width + 180)) - 90;
     const cy = height * (0.1 + (i % 2) * 0.08);
     ctx.beginPath();
     ctx.ellipse(cx, cy, 46, 16, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 26, cy - 6, 30, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + 24, cy - 6, 30, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
     ctx.ellipse(cx - 24, cy - 4, 26, 12, 0, 0, Math.PI * 2);
     ctx.fill();
   }
@@ -314,17 +318,60 @@ export function drawVikingFood(
       break;
     }
     case 'berryjuice': {
-      // Friendly wooden goblet of bright purple-red berry juice (4+ non-alcoholic!)
+      // Bright kid-friendly berry juice cup with striped straw & fresh berries (strictly 4+ non-alcoholic)
+      // Striped bendy straw
+      ctx.save();
+      ctx.lineWidth = Math.max(3.5, size * 0.16);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = PALETTE.outline;
       ctx.beginPath();
-      ctx.roundRect(-size * 0.4, -size * 0.44, size * 0.8, size * 0.88, size * 0.16);
-      ctx.fillStyle = PALETTE.woodBirch;
+      ctx.moveTo(size * 0.1, -size * 0.34);
+      ctx.lineTo(size * 0.22, -size * 0.72);
+      ctx.lineTo(size * 0.48, -size * 0.78);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(2, size * 0.09);
+      ctx.strokeStyle = PALETTE.berryRed;
+      ctx.stroke();
+      ctx.setLineDash([size * 0.12, size * 0.12]);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.restore();
+
+      // Bright pastel sky cup body
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.44, -size * 0.34);
+      ctx.lineTo(size * 0.44, -size * 0.34);
+      ctx.lineTo(size * 0.32, size * 0.54);
+      ctx.lineTo(-size * 0.32, size * 0.54);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.glacierLight;
       ctx.fill();
       ctx.stroke();
+
+      // Cheerful berry juice fill
       ctx.beginPath();
-      ctx.ellipse(0, -size * 0.38, size * 0.34, size * 0.14, 0, 0, Math.PI * 2);
-      ctx.fillStyle = PALETTE.berryPurple;
+      ctx.ellipse(0, -size * 0.34, size * 0.44, size * 0.14, 0, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.berryRed;
       ctx.fill();
       ctx.stroke();
+
+      // Fresh berry + green leaf garnish on the cup front
+      ctx.beginPath();
+      ctx.ellipse(-size * 0.08, size * 0.02, size * 0.16, size * 0.09, -0.5, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.leafGreen;
+      ctx.fill();
+      ctx.stroke();
+      for (const [bx, by] of [
+        [-size * 0.12, size * 0.16],
+        [size * 0.08, size * 0.16],
+        [-size * 0.02, size * 0.28],
+      ] as const) {
+        ctx.beginPath();
+        ctx.arc(bx, by, size * 0.13, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.berryPurple;
+        ctx.fill();
+        ctx.stroke();
+      }
       break;
     }
   }

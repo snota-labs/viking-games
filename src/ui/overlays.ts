@@ -49,10 +49,21 @@ export function renderHintOverlay(
   card.append(title, visual, hintText, ready);
   overlay.appendChild(card);
 
+  let dismissed = false;
+  const dismiss = (e: Event): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dismissed) return;
+    dismissed = true;
+    onSkip();
+  };
+  // Guard against WebKit ghost-click synthesis hitting HUD buttons underneath on lift.
   overlay.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    onSkip();
+    e.stopPropagation();
   });
+  overlay.addEventListener('pointerup', dismiss);
+  overlay.addEventListener('click', dismiss);
 
   container.appendChild(overlay);
   return overlay;
@@ -183,27 +194,36 @@ export function renderPodiumOverlay(
   list.className = 'vg-podium-list';
 
   // Display cup totals on final cup round, otherwise round scores
-  const displayOrder =
-    cup?.active && cup.isFinalRound
-      ? seats
-          .map((s) => s.seatIndex)
-          .sort((a, b) => (cup.totals[b] ?? 0) - (cup.totals[a] ?? 0) || a - b)
-      : result.rankings;
+  const isCupFinal = Boolean(cup?.active && cup.isFinalRound);
+  const scoreForSeat = (seatIdx: number): number =>
+    isCupFinal ? (cup?.totals[seatIdx] ?? 0) : (result.scores[seatIdx] ?? 0);
 
+  const displayOrder = isCupFinal
+    ? seats
+        .map((s) => s.seatIndex)
+        .sort((a, b) => scoreForSeat(b) - scoreForSeat(a) || a - b)
+    : result.rankings;
+
+  const uniqueDescScores = Array.from(new Set(displayOrder.map(scoreForSeat))).sort((a, b) => b - a);
+  const topScore = uniqueDescScores[0] ?? 0;
   const medals = ['🥇', '🥈', '🥉', '🛡️'] as const;
 
-  displayOrder.forEach((seatIdx, pos) => {
+  displayOrder.forEach((seatIdx) => {
     const seat = seats[seatIdx];
     if (!seat) return;
     const spec = getVikingSpec(seatIdx);
+    const rowScore = scoreForSeat(seatIdx);
+    const trueRankIdx = Math.max(0, uniqueDescScores.indexOf(rowScore));
+    const isFirst = rowScore === topScore;
+
     const li = document.createElement('li');
-    li.className = `vg-podium-row${pos === 0 ? ' is-first' : ''}`;
+    li.className = `vg-podium-row${isFirst ? ' is-first' : ''}`;
     li.style.setProperty('--seat-color', spec.color);
     li.style.setProperty('--seat-text', spec.textOnColor);
 
     const rankEl = document.createElement('span');
     rankEl.className = 'vg-podium-rank';
-    rankEl.textContent = medals[pos] ?? `${pos + 1}.`;
+    rankEl.textContent = medals[trueRankIdx] ?? `${trueRankIdx + 1}.`;
 
     const badge = document.createElement('span');
     badge.className = 'vg-podium-badge';
@@ -220,9 +240,9 @@ export function renderPodiumOverlay(
     const roundScore = result.scores[seatIdx] ?? 0;
     if (cup?.active) {
       const cupTotal = cup.totals[seatIdx] ?? 0;
-      scoreEl.textContent = cup.isFinalRound
+      scoreEl.textContent = isCupFinal
         ? `${cupTotal} ${i18n.t('points')}`
-        : `${roundScore} (+${cupTotal} ${i18n.t('cupTitle')})`;
+        : `${roundScore} ${i18n.t('points')} · 🏆 ${cupTotal}`;
     } else {
       scoreEl.textContent = `${roundScore} ${i18n.t('points')}`;
     }
