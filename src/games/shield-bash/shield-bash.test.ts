@@ -1,0 +1,285 @@
+import { describe, expect, it } from 'vitest';
+import { getVikingSpec } from '../../art/index.ts';
+import { createRng } from '../../engine/rng.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  createIdleSeatInput,
+  type BotProfile,
+  type RoundConfig,
+  type RoundResult,
+  type SeatConfig,
+  type SeatInput,
+} from '../types.ts';
+import { shieldBashGame, type ShieldBashState } from './index.ts';
+
+const FIXED_DT = 1 / 60;
+
+function makeSeats(profiles: readonly BotProfile[]): SeatConfig[] {
+  return profiles.map((botProfile, seatIndex) => {
+    const spec = getVikingSpec(seatIndex);
+    return {
+      seatIndex,
+      isBot: true,
+      botProfile,
+      name: spec.name,
+      color: spec.color,
+      textOnColor: spec.textOnColor,
+      emblemSymbol: spec.emblemSymbol,
+    };
+  });
+}
+
+function makeConfig(
+  seed: number,
+  profiles: readonly BotProfile[] = ['casual', 'casual', 'casual', 'casual'],
+  durationSec = shieldBashGame.defaultDurationSec,
+): RoundConfig {
+  return {
+    seats: makeSeats(profiles),
+    seed,
+    durationSec,
+    arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+    mode: 'quick',
+  };
+}
+
+function simulateBotMatch(
+  seed: number,
+  profiles: readonly BotProfile[],
+  durationSec = shieldBashGame.defaultDurationSec,
+): { result: RoundResult; state: ShieldBashState; steps: number } {
+  const rng = createRng(seed);
+  const config = makeConfig(seed, profiles, durationSec);
+  let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+  let steps = 0;
+  const maxSteps = Math.ceil((durationSec + 15) / FIXED_DT);
+
+  while (steps < maxSteps) {
+    const inputs = config.seats.map((seat) =>
+      shieldBashGame.computeBotInput(state, seat.seatIndex, seat.botProfile, rng),
+    );
+    const res = shieldBashGame.step(state, FIXED_DT, inputs, rng);
+    state = res.state as ShieldBashState;
+    steps += 1;
+    if (res.finished) break;
+  }
+
+  return {
+    result: shieldBashGame.getResults(state),
+    state,
+    steps,
+  };
+}
+
+describe('Shield Bash mini-game', () => {
+  it('exposes valid implemented metadata', () => {
+    expect(shieldBashGame.id).toBe('shield-bash');
+    expect(shieldBashGame.implemented).toBe(true);
+    expect(shieldBashGame.inputMode).toBe('one-button');
+    expect(shieldBashGame.seatCount(1)).toBe(4);
+    expect(shieldBashGame.seatCount(4)).toBe(4);
+    expect(typeof shieldBashGame.renderCardArt).toBe('function');
+  });
+
+  it('is 100% deterministic for identical seeds and finishes cleanly within 60s', () => {
+    const runA = simulateBotMatch(4242, ['expert', 'casual', 'casual', 'clumsy']);
+    const runB = simulateBotMatch(4242, ['expert', 'casual', 'casual', 'clumsy']);
+
+    expect(runA.result).toEqual(runB.result);
+    expect(runA.steps).toBe(runB.steps);
+    expect(runA.result.durationSec).toBeLessThanOrEqual(60);
+    expect(runA.state.finished).toBe(true);
+  });
+
+  it('locks aim while holding and launches stronger lunge after longer charge', () => {
+    const runChargeTest = (holdTicks: number): number => {
+      const rng = createRng(101);
+      const config = makeConfig(101);
+      let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+
+      // Let initial spawn cooldown expire
+      for (let t = 0; t < 20; t++) {
+        const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+        state = shieldBashGame.step(state, FIXED_DT, idle, rng).state as ShieldBashState;
+      }
+
+      const angleBeforeHold = state.vikings[0]!.aimAngle;
+
+      // Press and hold seat 0
+      for (let t = 0; t < holdTicks; t++) {
+        const inputs: SeatInput[] = [0, 1, 2, 3].map((i) =>
+          i === 0
+            ? {
+                ...createIdleSeatInput(0),
+                pressed: true,
+                justPressed: t === 0,
+                bufferedPress: t === 0,
+                holdSec: t * FIXED_DT,
+              }
+            : createIdleSeatInput(i),
+        );
+        state = shieldBashGame.step(state, FIXED_DT, inputs, rng).state as ShieldBashState;
+        expect(state.vikings[0]!.charging).toBe(true);
+        // Aim must remain locked while holding
+        expect(state.vikings[0]!.aimAngle).toBeCloseTo(angleBeforeHold, 5);
+      }
+
+      // Release to lunge
+      const releaseInputs: SeatInput[] = [0, 1, 2, 3].map((i) =>
+        i === 0
+          ? { ...createIdleSeatInput(0), pressed: false, justReleased: true }
+          : createIdleSeatInput(i),
+      );
+      const after = shieldBashGame.step(state, FIXED_DT, releaseInputs, rng);
+      const launched = (after.state as ShieldBashState).vikings[0]!;
+      expect(launched.charging).toBe(false);
+      expect(after.events.some((e) => e.type === 'whoosh')).toBe(true);
+      return Math.hypot(launched.vx, launched.vy);
+    };
+
+    const quickSpeed = runChargeTest(3);
+    const fullChargeSpeed = runChargeTest(54);
+    expect(quickSpeed).toBeGreaterThan(340);
+    expect(fullChargeSpeed).toBeGreaterThan(quickSpeed + 220);
+  });
+
+  it('shrinks the glacier over time and awards knockoff splash points + resets bouts', () => {
+    const rng = createRng(777);
+    const config = makeConfig(777);
+    let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+    const startRadius = state.glacierRadius;
+
+    // Position seat 0 right behind seat 1 near the right edge, aiming directly at seat 1
+    state.vikings[0]!.x = 500 + startRadius - 95;
+    state.vikings[0]!.y = 306;
+    state.vikings[0]!.aimAngle = 0;
+    state.vikings[0]!.cooldown = 0;
+    state.vikings[1]!.x = 500 + startRadius - 32;
+    state.vikings[1]!.y = 306;
+    // Move seats 2 & 3 off the edge quickly so we also verify bout reset
+    state.vikings[2]!.alive = false;
+    state.vikings[3]!.alive = false;
+
+    let sawSplash = false;
+    let sawKnockoffScore = false;
+    let sawBoutReset = false;
+    const initialBout = state.boutNumber;
+
+    // Charge seat 0 briefly then release directly into seat 1
+    for (let t = 0; t < 180; t++) {
+      const inputs = [0, 1, 2, 3].map((i) => {
+        if (i !== 0) return createIdleSeatInput(i);
+        if (t === 0) {
+          return { ...createIdleSeatInput(0), pressed: true, justPressed: true };
+        }
+        if (t > 0 && t < 30) {
+          return { ...createIdleSeatInput(0), pressed: true, holdSec: t * FIXED_DT };
+        }
+        if (t === 30) {
+          return { ...createIdleSeatInput(0), pressed: false, justReleased: true };
+        }
+        return createIdleSeatInput(0);
+      });
+
+      const res = shieldBashGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as ShieldBashState;
+      if (res.events.some((e) => e.type === 'splash')) sawSplash = true;
+      if (res.events.some((e) => e.type === 'score' && e.seatIndex === 0)) {
+        sawKnockoffScore = true;
+      }
+      if (state.boutNumber > initialBout) {
+        sawBoutReset = true;
+        break;
+      }
+    }
+
+    expect(sawSplash).toBe(true);
+    expect(sawKnockoffScore).toBe(true);
+    expect(sawBoutReset).toBe(true);
+    expect(state.vikings[0]!.knockoffs).toBeGreaterThanOrEqual(1);
+    expect(state.vikings[0]!.boutWins).toBeGreaterThanOrEqual(1);
+    expect(state.vikings.every((v) => v.alive)).toBe(true);
+
+    // Verify glacier shrinks during active bout
+    const beforeShrink = state.glacierRadius;
+    for (let t = 0; t < 120; t++) {
+      const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+      state = shieldBashGame.step(state, FIXED_DT, idle, rng).state as ShieldBashState;
+    }
+    expect(state.glacierRadius).toBeLessThan(beforeShrink - 10);
+  });
+
+  it(
+    'Monte Carlo skill hierarchy: expert beats casual & clumsy, clumsy still scores',
+    () => {
+      let expertScoreSum = 0;
+      let casualScoreSum = 0;
+      let clumsyScoreSum = 0;
+      let expertWins = 0;
+      let clumsyNonZeroMatches = 0;
+      const skillTrials = 40;
+
+      for (let i = 0; i < skillTrials; i++) {
+        // Rotate seat positions so skill comparison is seat-invariant
+        const shift = i % 4;
+        const baseProfiles: BotProfile[] = ['expert', 'casual', 'casual', 'clumsy'];
+        const profiles = baseProfiles.map((_, idx) => baseProfiles[(idx + shift) % 4]!);
+        const expertSeat = profiles.indexOf('expert');
+        const clumsySeat = profiles.indexOf('clumsy');
+
+        const { result } = simulateBotMatch(1000 + i * 17, profiles);
+        expertScoreSum += result.scores[expertSeat] ?? 0;
+        clumsyScoreSum += result.scores[clumsySeat] ?? 0;
+        for (let s = 0; s < 4; s++) {
+          if (profiles[s] === 'casual') casualScoreSum += (result.scores[s] ?? 0) / 2;
+        }
+        if (result.winnerSeatIndices.includes(expertSeat)) expertWins += 1;
+        if ((result.scores[clumsySeat] ?? 0) > 0) clumsyNonZeroMatches += 1;
+      }
+
+      const avgExpert = expertScoreSum / skillTrials;
+      const avgCasual = casualScoreSum / skillTrials;
+      const avgClumsy = clumsyScoreSum / skillTrials;
+
+      expect(avgExpert).toBeGreaterThan(avgCasual);
+      expect(avgCasual).toBeGreaterThan(avgClumsy);
+      expect(expertWins / skillTrials).toBeGreaterThan(0.4);
+      // Clumsy bots still score in the majority of matches so 6yos feel rewarded!
+      expect(clumsyNonZeroMatches / skillTrials).toBeGreaterThan(0.55);
+    },
+    15_000,
+  );
+
+  it(
+    'Monte Carlo 4-seat symmetry across identical bots',
+    () => {
+      const seatWins = [0, 0, 0, 0];
+      const seatTotals = [0, 0, 0, 0];
+      const symTrials = 48;
+      for (let i = 0; i < symTrials; i++) {
+        const { result } = simulateBotMatch(5000 + i * 31, [
+          'casual',
+          'casual',
+          'casual',
+          'casual',
+        ]);
+        for (let s = 0; s < 4; s++) {
+          seatTotals[s]! += result.scores[s] ?? 0;
+          if (result.winnerSeatIndices.includes(s)) {
+            seatWins[s]! += 1 / result.winnerSeatIndices.length;
+          }
+        }
+      }
+
+      const meanTotal = seatTotals.reduce((a, b) => a + b, 0) / 4;
+      for (let s = 0; s < 4; s++) {
+        expect(seatTotals[s]!).toBeGreaterThan(meanTotal * 0.72);
+        expect(seatTotals[s]!).toBeLessThan(meanTotal * 1.28);
+        expect(seatWins[s]! / symTrials).toBeGreaterThan(0.1);
+        expect(seatWins[s]! / symTrials).toBeLessThan(0.42);
+      }
+    },
+    15_000,
+  );
+});
