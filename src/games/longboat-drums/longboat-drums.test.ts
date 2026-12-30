@@ -200,6 +200,45 @@ describe('Longboat Drums mini-game', () => {
     expect(state.boats[0]!.streak).toBe(1);
   });
 
+  it('treats real multi-frame touchscreen quick-taps (~83ms hold) as neutral lift without penalizing', () => {
+    const rng = createRng(304);
+    const config = makeConfig(304);
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+
+    let pressedAtTick = -1;
+    for (let t = 0; t < 80; t++) {
+      const b0 = state.boats[0]!;
+      const distToBeat1 = Math.abs(1 - b0.beatCursor) * b0.beatIntervalSec;
+      let inp0 = createIdleSeatInput(0);
+
+      if (pressedAtTick === -1 && distToBeat1 <= 0.025) {
+        pressedAtTick = t;
+        inp0 = { ...inp0, pressed: true, justPressed: true };
+      } else if (pressedAtTick !== -1 && t - pressedAtTick < 5) {
+        inp0 = { ...inp0, pressed: true, holdSec: (t - pressedAtTick) * FIXED_DT };
+      } else if (pressedAtTick !== -1 && t - pressedAtTick === 5) {
+        // Release 5 ticks (~83ms) later: must NOT trigger a premature left-hand miss!
+        inp0 = { ...inp0, pressed: false, justReleased: true };
+      }
+
+      const inputs: SeatInput[] = [
+        inp0,
+        createIdleSeatInput(1),
+        createIdleSeatInput(2),
+        createIdleSeatInput(3),
+      ];
+      state = longboatDrumsGame.step(state, FIXED_DT, inputs, rng).state as LongboatDrumsState;
+      if (pressedAtTick !== -1 && t - pressedAtTick >= 6) break;
+    }
+
+    expect(pressedAtTick).toBeGreaterThanOrEqual(0);
+    expect(state.boats[0]!.rightHits).toBe(1);
+    expect(state.boats[0]!.leftHits).toBe(0);
+    expect(state.boats[0]!.misses).toBe(0);
+    expect(state.boats[0]!.streak).toBe(1);
+    expect(state.boats[0]!.wobbleTimer).toBe(0);
+  });
+
   it(
     'Monte Carlo balance: expert beats casual & clumsy, clumsy progresses well, and 4 identical seats are fair',
     () => {

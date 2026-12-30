@@ -319,7 +319,15 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
         } else if (inp.justPressed) {
           applyDrumStrike(boat, 'right', frenzy, events);
         } else if (inp.justReleased) {
-          applyDrumStrike(boat, 'left', frenzy, events);
+          // Real touchscreen quick-taps (60–170ms) lift shortly after a successful odd-beat press:
+          // treat that quick lift as a neutral finger release so 6yo tappers aren't penalized on lift!
+          const isQuickTapLift =
+            boat.holdSec < 0.18 &&
+            boat.lastHitBeatIndex % 2 === 1 &&
+            boat.beatCursor - boat.lastHitBeatIndex < 0.36;
+          if (!isQuickTapLift) {
+            applyDrumStrike(boat, 'left', frenzy, events);
+          }
         }
 
         boat.pressed = inp.pressed;
