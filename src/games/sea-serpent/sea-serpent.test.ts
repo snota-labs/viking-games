@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import { getVikingSpec } from '../../art/index.ts';
+import { FIXED_DT } from '../../engine/loop.ts';
+import { createRng } from '../../engine/rng.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  createIdleSeatInput,
+  type BotProfile,
+  type SeatConfig,
+  type SeatInput,
+} from '../types.ts';
+import { seaSerpentGame } from './index.ts';
+import type { SeaSerpentState } from './model.ts';
+
+function makeSeats(profiles: readonly BotProfile[]): SeatConfig[] {
+  return profiles.map((botProfile, seatIndex) => {
+    const spec = getVikingSpec(seatIndex);
+    return {
+      seatIndex,
+      isBot: true,
+      botProfile,
+      name: spec.name,
+      color: spec.color,
+      textOnColor: spec.textOnColor,
+      emblemSymbol: spec.emblemSymbol,
+    };
+  });
+}
+
+function runHeadlessMatch(seed: number, profiles: readonly BotProfile[]) {
+  const rng = createRng(seed);
+  const seats = makeSeats(profiles);
+  let state = seaSerpentGame.createInitialState(
+    {
+      seats,
+      seed,
+      durationSec: seaSerpentGame.defaultDurationSec,
+      arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+      mode: 'quick',
+    },
+    rng,
+  );
+
+  let finished = false;
+  let ticks = 0;
+  let frenzySeen = false;
+  const maxTicks = 60 * 65;
+
+  while (!finished && ticks < maxTicks) {
+    const inputs = seats.map((s) =>
+      seaSerpentGame.computeBotInput(state, s.seatIndex, s.botProfile, rng),
+    );
+    const res = seaSerpentGame.step(state, FIXED_DT, inputs, rng);
+    state = res.state;
+    finished = res.finished;
+    if (res.events.some((e) => e.type === 'frenzy_start')) {
+      frenzySeen = true;
+    }
+    ticks++;
+  }
+
+  return {
+    finished,
+    ticks,
+    frenzySeen,
+    hud: seaSerpentGame.getHudState(state),
+    result: seaSerpentGame.getResults(state),
+  };
+}
+
+describe('Sea Serpent headless simulation', () => {
+  it('is 100% deterministic for the same seed and finishes cleanly within 60s', () => {
+    const a = runHeadlessMatch(4242, ['casual', 'casual', 'casual', 'casual']);
+    const b = runHeadlessMatch(4242, ['casual', 'casual', 'casual', 'casual']);
+
+    expect(a.finished).toBe(true);
+    expect(a.frenzySeen).toBe(true);
+    expect(a.result.durationSec).toBeLessThanOrEqual(60);
+    expect(a.ticks).toBe(b.ticks);
+    expect(a.result).toEqual(b.result);
+  });
+
+  it('responds smoothly to 1-finger relative drag steering and non-violent bumps drop pearls', () => {
+    const rng = createRng(99);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']);
+    let state = seaSerpentGame.createInitialState(
+      {
+        seats,
+        seed: 99,
+        durationSec: 45,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as SeaSerpentState;
+
+    const initialAngle = state.serpents[0]!.angle;
+    const initialX = state.serpents[0]!.x;
+    const initialY = state.serpents[0]!.y;
+
+    // Steer Seat 0 straight down (+PI/2) via relative drag far from head
+    const dragDown: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      originX: 700,
+      originY: 400,
+      x: 700,
+      y: 470,
+    };
+
+    for (let i = 0; i < 30; i++) {
+      const inputs = [
+        dragDown,
+        createIdleSeatInput(1),
+        createIdleSeatInput(2),
+        createIdleSeatInput(3),
+      ];
+      const res = seaSerpentGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as SeaSerpentState;
+    }
+
+    const s0 = state.serpents[0]!;
+    expect(s0.angle).not.toBe(initialAngle);
+    expect(Math.abs(s0.angle - Math.PI / 2)).toBeLessThan(0.15);
+    expect(s0.y).toBeGreaterThan(initialY + 40);
+    expect(Number.isFinite(s0.x - initialX)).toBe(true);
+
+    // Keep steering straight up into the top shoreline after invulnerability expires to verify
+    // non-violent bump poof, pearl drops, and clean respawn without losing score
+    const dragUp: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      originX: 700,
+      originY: 400,
+      x: 700,
+      y: 320,
+    };
+
+    let sawBonk = false;
+    let sawPearlsAfterBump = false;
+    let sawRespawned = false;
+    for (let i = 0; i < 360; i++) {
+      const inputs = [
+        dragUp,
+        createIdleSeatInput(1),
+        createIdleSeatInput(2),
+        createIdleSeatInput(3),
+      ];
+      const res = seaSerpentGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as SeaSerpentState;
+      if (res.events.some((e) => e.type === 'bonk')) {
+        sawBonk = true;
+        if (state.collectibles.some((c) => c.kind === 'pearl')) {
+          sawPearlsAfterBump = true;
+        }
+      }
+      if (sawBonk && state.serpents[0]!.respawnTimer === 0 && state.serpents[0]!.invulnTimer > 0) {
+        sawRespawned = true;
+        break;
+      }
+    }
+
+    expect(sawBonk).toBe(true);
+    expect(sawPearlsAfterBump).toBe(true);
+    expect(sawRespawned).toBe(true);
+    expect(state.serpents[0]!.score).toBeGreaterThanOrEqual(0);
+  });
+
+  it(
+    'Monte Carlo balance: expert beats casual and clumsy while clumsy still scores well',
+    () => {
+      const runs = 32;
+      let expertWins = 0;
+      let expertTotal = 0;
+      let casualTotal = 0;
+      let clumsyTotal = 0;
+
+      for (let i = 0; i < runs; i++) {
+        const run = runHeadlessMatch(2000 + i, ['expert', 'casual', 'casual', 'clumsy']);
+        expect(run.finished).toBe(true);
+        expect(run.result.durationSec).toBeLessThanOrEqual(45.1);
+        if (run.result.winnerSeatIndices.includes(0)) expertWins++;
+        expertTotal += run.result.scores[0] ?? 0;
+        casualTotal += ((run.result.scores[1] ?? 0) + (run.result.scores[2] ?? 0)) / 2;
+        clumsyTotal += run.result.scores[3] ?? 0;
+      }
+
+      const avgExpert = expertTotal / runs;
+      const avgCasual = casualTotal / runs;
+      const avgClumsy = clumsyTotal / runs;
+
+      expect(avgExpert).toBeGreaterThan(avgClumsy * 1.6);
+      expect(avgExpert).toBeGreaterThan(avgCasual);
+      expect(expertWins).toBeGreaterThanOrEqual(Math.floor(runs * 0.4));
+      expect(avgClumsy).toBeGreaterThan(15);
+    },
+    15_000,
+  );
+
+  it(
+    'Monte Carlo fairness: 4 identical bots show tight seat symmetry',
+    () => {
+      const symRuns = 28;
+      const seatScoreSums = [0, 0, 0, 0];
+      for (let i = 0; i < symRuns; i++) {
+        const run = runHeadlessMatch(5000 + i, ['casual', 'casual', 'casual', 'casual']);
+        expect(run.finished).toBe(true);
+        for (let s = 0; s < 4; s++) {
+          seatScoreSums[s] = (seatScoreSums[s] ?? 0) + (run.result.scores[s] ?? 0);
+        }
+      }
+      const symAvgs = seatScoreSums.map((sum) => sum / symRuns);
+      const maxAvg = Math.max(...symAvgs);
+      const minAvg = Math.min(...symAvgs);
+      expect(maxAvg - minAvg).toBeLessThan(maxAvg * 0.25);
+    },
+    15_000,
+  );
+});
