@@ -1,0 +1,614 @@
+import { NORSE_ART, getVikingSpec } from '../art/index.ts';
+import { NorseAudioEngine } from '../engine/audio.ts';
+import { FxSystem } from '../engine/fx.ts';
+import { InputManager } from '../engine/input.ts';
+import { FixedTimestepLoop } from '../engine/loop.ts';
+import { createRng, type SeededRng } from '../engine/rng.ts';
+import { CanvasStage } from '../engine/stage.ts';
+import {
+  buildCupPlaylist,
+  getCompatiblePlayableGames,
+  getGameById,
+  getHubGames,
+} from '../games/registry.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  type AnyMiniGame,
+  type GameHudState,
+  type GameId,
+  type RoundResult,
+  type SeatConfig,
+} from '../games/types.ts';
+import { I18n, type Locale } from '../i18n/index.ts';
+import { renderFeedbackModal } from '../ui/feedbackModal.ts';
+import { renderHubView } from '../ui/hub.ts';
+import { mountGameHud, type ActiveHudHandles } from '../ui/hud.ts';
+import {
+  renderHintOverlay,
+  renderPauseOverlay,
+  renderPodiumOverlay,
+} from '../ui/overlays.ts';
+import { captureCanvasSnapshot } from './feedback.ts';
+import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
+
+const HINT_DURATION_SEC = 2.0;
+
+interface CupSession {
+  totalRounds: 3 | 6;
+  currentRound: number; // 1-indexed
+  playlist: AnyMiniGame[];
+  totals: number[];
+  humanCount: number;
+}
+
+export class AppController {
+  private readonly stage: CanvasStage;
+  private readonly uiLayer: HTMLElement;
+  private readonly i18n: I18n;
+  private readonly audio: NorseAudioEngine;
+  private readonly fx: FxSystem;
+  private readonly input: InputManager;
+  private readonly loop: FixedTimestepLoop;
+
+  private screen: AppScreen = 'hub';
+  private selectedHumans = 1;
+  private activeGame: AnyMiniGame | null = null;
+  private activeGameState: unknown = null;
+  private activeSeats: SeatConfig[] = [];
+  private activeHumans = 1;
+  private activeHud: ActiveHudHandles | null = null;
+  private activeOverlay: HTMLElement | null = null;
+  private feedbackEl: HTMLElement | null = null;
+  private feedbackOrigin: 'paused' | 'podium' | null = null;
+  private capturedSnapshot = '';
+  private hintTimer = 0;
+  private roundRng: SeededRng = createRng(1337);
+  private currentSeed = 1337;
+  private seedOverride: number | null = null;
+  private nextAutoSeed = 202601;
+  private cup: CupSession | null = null;
+  private lastResult: RoundResult | null = null;
+  private lastHudState: GameHudState = {
+    scores: [],
+    timeLeftSec: 0,
+    totalDurationSec: 0,
+    frenzy: false,
+  };
+  private backdropTimeSec = 0;
+
+  constructor(canvas: HTMLCanvasElement, uiLayer: HTMLElement) {
+    this.stage = new CanvasStage(canvas);
+    this.uiLayer = uiLayer;
+    this.i18n = new I18n();
+    this.audio = new NorseAudioEngine();
+    this.fx = new FxSystem();
+    this.input = new InputManager(this.stage, {
+      onPauseRequested: () => {
+        if (this.screen === 'playing' || this.screen === 'hint') {
+          this.openPause();
+        }
+      },
+      onFirstGesture: () => {
+        this.audio.unlock();
+      },
+    });
+
+    this.loop = new FixedTimestepLoop({
+      onFixedStep: (dt) => this.fixedStep(dt),
+      onRender: (alpha, frameDt, elapsedSec) => this.renderFrame(alpha, frameDt, elapsedSec),
+    });
+
+    document.documentElement.lang = this.i18n.getLocale();
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    document.addEventListener('pointerdown', this.handleGlobalGesture, { passive: true });
+
+    installTestHook({
+      getState: () => this.getTestSnapshot(),
+      setSeed: (seed: number) => {
+        if (Number.isFinite(seed)) {
+          this.seedOverride = seed >>> 0;
+        }
+      },
+      skipHint: () => {
+        if (this.screen === 'hint') {
+          this.enterPlaying();
+        }
+      },
+    });
+
+    this.showHub();
+    this.loop.start();
+  }
+
+  private readonly handleResize = (): void => {
+    this.stage.resize();
+  };
+
+  private readonly handleGlobalGesture = (): void => {
+    this.audio.unlock();
+  };
+
+  private allocateSeed(): number {
+    if (this.seedOverride !== null) {
+      const s = this.seedOverride;
+      this.seedOverride = null;
+      return s;
+    }
+    this.nextAutoSeed = (this.nextAutoSeed + 7919) >>> 0;
+    return this.nextAutoSeed;
+  }
+
+  private clearActiveOverlays(): void {
+    this.feedbackEl?.remove();
+    this.feedbackEl = null;
+    this.feedbackOrigin = null;
+    this.activeOverlay?.remove();
+    this.activeOverlay = null;
+  }
+
+  private clearHud(): void {
+    this.activeHud?.destroy();
+    this.activeHud = null;
+  }
+
+  private buildSeats(totalSeats: number, humanCount: number): SeatConfig[] {
+    const seats: SeatConfig[] = [];
+    for (let i = 0; i < totalSeats; i++) {
+      const spec = getVikingSpec(i);
+      seats.push({
+        seatIndex: i,
+        isBot: i >= humanCount,
+        botProfile: 'casual',
+        name: spec.name,
+        color: spec.color,
+        textOnColor: spec.textOnColor,
+        emblemSymbol: spec.emblemSymbol,
+      });
+    }
+    return seats;
+  }
+
+  showHub(): void {
+    this.screen = 'hub';
+    this.cup = null;
+    this.activeGame = null;
+    this.activeGameState = null;
+    this.lastResult = null;
+    this.clearActiveOverlays();
+    this.clearHud();
+    this.input.setActive(false);
+    this.audio.setPaused(false);
+    this.fx.clear();
+
+    const games = getHubGames();
+    const canStartCup = getCompatiblePlayableGames(this.selectedHumans).length > 0;
+
+    renderHubView(
+      this.uiLayer,
+      {
+        games,
+        selectedHumans: this.selectedHumans,
+        muted: this.audio.isMuted(),
+        locale: this.i18n.getLocale(),
+        canStartCup,
+      },
+      this.i18n,
+      {
+        onSelectHumans: (count) => {
+          this.audio.unlock();
+          this.audio.playUiTap();
+          this.selectedHumans = Math.max(1, Math.min(4, count));
+          this.showHub();
+        },
+        onLaunchGame: (gameId) => {
+          this.audio.unlock();
+          this.audio.playUiTap();
+          this.cup = null;
+          this.launchGame(gameId, this.selectedHumans, 'quick');
+        },
+        onStartCup: (rounds) => {
+          this.audio.unlock();
+          this.audio.playUiTap();
+          this.startCup(rounds);
+        },
+        onSetLocale: (locale: Locale) => {
+          this.audio.unlock();
+          this.audio.playUiTap();
+          this.i18n.setLocale(locale);
+          this.showHub();
+        },
+        onToggleMute: () => {
+          this.audio.unlock();
+          this.audio.toggleMute();
+          this.showHub();
+        },
+      },
+    );
+  }
+
+  private startCup(rounds: 3 | 6): void {
+    const seed = this.allocateSeed();
+    const playlist = buildCupPlaylist(this.selectedHumans, rounds, createRng(seed));
+    if (playlist.length === 0) return;
+
+    this.cup = {
+      totalRounds: rounds,
+      currentRound: 1,
+      playlist,
+      totals: [0, 0, 0, 0],
+      humanCount: this.selectedHumans,
+    };
+    const firstGame = playlist[0]!;
+    this.launchGame(firstGame.id, this.cup.humanCount, 'cup');
+  }
+
+  private launchGame(gameId: GameId, requestedHumans: number, mode: 'quick' | 'cup'): void {
+    const game = getGameById(gameId);
+    if (!game || !game.implemented) return;
+
+    this.clearActiveOverlays();
+    this.clearHud();
+    this.uiLayer.innerHTML = '';
+
+    // Clamp active humans for this match WITHOUT mutating the user's Hub selectedHumans
+    const clampedHumans = Math.max(1, Math.min(requestedHumans, game.maxHumanPlayers));
+    const totalSeats = game.seatCount(clampedHumans);
+    const seats = this.buildSeats(totalSeats, clampedHumans);
+
+    const seed = this.allocateSeed();
+    this.currentSeed = seed;
+    this.roundRng = createRng(seed);
+    this.activeGame = game;
+    this.activeHumans = clampedHumans;
+    this.activeSeats = seats;
+    this.lastResult = null;
+    this.fx.clear();
+
+    this.stage.configureLayout(game.inputMode, clampedHumans);
+    this.input.configure(game.inputMode, clampedHumans, false);
+    this.audio.setPaused(false);
+
+    this.activeGameState = game.createInitialState(
+      {
+        seats,
+        seed,
+        durationSec: game.defaultDurationSec,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode,
+      },
+      this.roundRng,
+    );
+    this.lastHudState = game.getHudState(this.activeGameState);
+
+    const cupBanner = this.cup
+      ? this.i18n.t('roundOf', {
+          current: this.cup.currentRound,
+          total: this.cup.totalRounds,
+        })
+      : undefined;
+
+    this.activeHud = mountGameHud(this.uiLayer, {
+      seats,
+      humanCount: clampedHumans,
+      inputMode: game.inputMode,
+      muted: this.audio.isMuted(),
+      onMuteChange: (fn) => this.audio.onMuteChange(fn),
+      cupBanner,
+      i18n: this.i18n,
+      input: this.input,
+      onPause: () => this.openPause(),
+      onToggleMute: () => {
+        this.audio.unlock();
+        this.audio.toggleMute();
+      },
+    });
+    this.activeHud.update(this.lastHudState);
+
+    this.screen = 'hint';
+    this.hintTimer = HINT_DURATION_SEC;
+    this.activeOverlay = renderHintOverlay(
+      this.uiLayer,
+      game,
+      clampedHumans,
+      this.i18n,
+      () => {
+        this.audio.unlock();
+        this.enterPlaying();
+      },
+    );
+    this.loop.resetAccumulator();
+  }
+
+  private enterPlaying(): void {
+    if (this.screen !== 'hint') return;
+    this.activeOverlay?.remove();
+    this.activeOverlay = null;
+    this.screen = 'playing';
+    this.input.setActive(true);
+    this.audio.playEvent({ type: 'horn', kind: 'start' });
+    this.loop.resetAccumulator();
+  }
+
+  private openPause(): void {
+    if (!this.activeGame) return;
+    if (this.screen !== 'playing' && this.screen !== 'hint') return;
+
+    // Capture clean canvas gameplay frame BEFORE mounting Pause/Feedback overlay
+    this.renderFrame(0, 0, this.backdropTimeSec);
+    this.capturedSnapshot = captureCanvasSnapshot(this.stage.canvas);
+
+    this.activeOverlay?.remove();
+    this.activeOverlay = null;
+    this.screen = 'paused';
+    this.input.setActive(false);
+    this.audio.setPaused(true);
+
+    this.mountPauseOverlay();
+  }
+
+  private mountPauseOverlay(): void {
+    if (!this.activeGame) return;
+    this.activeOverlay?.remove();
+    this.activeOverlay = renderPauseOverlay(this.uiLayer, {
+      gameTitle: this.i18n.t(this.activeGame.titleKey),
+      muted: this.audio.isMuted(),
+      i18n: this.i18n,
+      onResume: () => {
+        this.audio.unlock();
+        this.audio.setPaused(false);
+        this.audio.playUiTap();
+        this.activeOverlay?.remove();
+        this.activeOverlay = null;
+        this.screen = 'playing';
+        this.input.setActive(true);
+        this.loop.resetAccumulator();
+      },
+      onRestart: () => {
+        if (!this.activeGame) return;
+        this.audio.unlock();
+        this.audio.playUiTap();
+        this.launchGame(
+          this.activeGame.id,
+          this.cup ? this.cup.humanCount : this.selectedHumans,
+          this.cup ? 'cup' : 'quick',
+        );
+      },
+      onToggleMute: () => {
+        this.audio.unlock();
+        this.audio.toggleMute();
+        this.mountPauseOverlay();
+      },
+      onFeedback: () => {
+        this.openFeedbackModal('paused');
+      },
+      onHome: () => {
+        this.audio.unlock();
+        this.audio.playUiTap();
+        this.showHub();
+      },
+    });
+  }
+
+  private finishRound(): void {
+    if (!this.activeGame || this.activeGameState === null) return;
+
+    // Capture clean canvas gameplay frame BEFORE showing Podium overlay
+    this.renderFrame(0, 0, this.backdropTimeSec);
+    this.capturedSnapshot = captureCanvasSnapshot(this.stage.canvas);
+
+    const result = this.activeGame.getResults(this.activeGameState);
+    this.lastResult = result;
+    this.screen = 'podium';
+    this.input.setActive(false);
+    this.activeOverlay?.remove();
+    this.activeOverlay = null;
+
+    // Award Viking Cup points (4 / 3 / 2 / 1 by score rank; tied players share higher rank points)
+    if (this.cup) {
+      const uniqueDesc = Array.from(new Set(result.scores)).sort((a, b) => b - a);
+      for (let seatIdx = 0; seatIdx < result.scores.length; seatIdx++) {
+        const score = result.scores[seatIdx] ?? 0;
+        const rankIdx = uniqueDesc.indexOf(score);
+        const pts = Math.max(1, 4 - rankIdx);
+        this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + pts;
+      }
+    }
+
+    this.mountPodiumOverlay();
+  }
+
+  private mountPodiumOverlay(): void {
+    if (!this.activeGame || !this.lastResult) return;
+    this.activeOverlay?.remove();
+
+    const cupInfo = this.cup
+      ? {
+          active: true,
+          currentRound: this.cup.currentRound,
+          totalRounds: this.cup.totalRounds,
+          totals: this.cup.totals,
+          isFinalRound: this.cup.currentRound >= this.cup.totalRounds,
+        }
+      : null;
+
+    this.activeOverlay = renderPodiumOverlay(this.uiLayer, {
+      gameTitle: this.i18n.t(this.activeGame.titleKey),
+      seats: this.activeSeats,
+      result: this.lastResult,
+      cup: cupInfo,
+      i18n: this.i18n,
+      onPrimary: () => {
+        this.audio.unlock();
+        this.audio.playUiTap();
+        if (this.cup && this.cup.currentRound < this.cup.totalRounds) {
+          this.cup.currentRound += 1;
+          const nextGame = this.cup.playlist[this.cup.currentRound - 1];
+          if (nextGame) {
+            this.launchGame(nextGame.id, this.cup.humanCount, 'cup');
+            return;
+          }
+        }
+        if (this.cup) {
+          this.startCup(this.cup.totalRounds);
+          return;
+        }
+        if (this.activeGame) {
+          this.launchGame(this.activeGame.id, this.selectedHumans, 'quick');
+        }
+      },
+      onFeedback: () => {
+        this.openFeedbackModal('podium');
+      },
+      onHome: () => {
+        this.audio.unlock();
+        this.audio.playUiTap();
+        this.showHub();
+      },
+    });
+  }
+
+  private openFeedbackModal(origin: 'paused' | 'podium'): void {
+    if (this.feedbackEl) return;
+    this.feedbackOrigin = origin;
+    this.activeOverlay?.setAttribute('hidden', 'true');
+
+    const metrics = this.stage.getMetrics();
+    const context: Record<string, unknown> = {
+      screen: origin,
+      gameId: this.activeGame?.id ?? 'hub',
+      locale: this.i18n.getLocale(),
+      players: this.activeHumans,
+      seats: this.activeSeats.length,
+      cupActive: Boolean(this.cup),
+      viewport: `${metrics.cssWidth}x${metrics.cssHeight}`,
+      layout: metrics.layout,
+      appVersion: '1.0.0',
+    };
+
+    this.feedbackEl = renderFeedbackModal(this.uiLayer, {
+      context,
+      screenshotPngB64: this.capturedSnapshot,
+      i18n: this.i18n,
+      onClose: () => {
+        const returnTo = this.feedbackOrigin;
+        this.feedbackEl?.remove();
+        this.feedbackEl = null;
+        this.feedbackOrigin = null;
+        // Return strictly to the exact overlay that opened Feedback (never unpause mid-action)
+        if (returnTo === 'paused' || returnTo === 'podium') {
+          this.activeOverlay?.removeAttribute('hidden');
+        }
+      },
+    });
+  }
+
+  private fixedStep(dt: number): void {
+    if (this.screen === 'hint') {
+      this.hintTimer -= dt;
+      if (this.hintTimer <= 0) {
+        this.enterPlaying();
+      }
+      return;
+    }
+
+    if (this.screen !== 'playing' || !this.activeGame || this.activeGameState === null) {
+      return;
+    }
+
+    this.fx.update(dt);
+    if (this.fx.consumeHitstop(dt)) {
+      return;
+    }
+
+    const humanInputs = this.input.consumeStepInputs(this.activeSeats.length, dt);
+    const mergedInputs = this.activeSeats.map((seat, i) => {
+      if (!seat.isBot) {
+        return humanInputs[i]!;
+      }
+      return this.activeGame!.computeBotInput(
+        this.activeGameState,
+        seat.seatIndex,
+        seat.botProfile,
+        this.roundRng,
+      );
+    });
+
+    const res = this.activeGame.step(this.activeGameState, dt, mergedInputs, this.roundRng);
+    this.activeGameState = res.state;
+
+    for (const ev of res.events) {
+      this.audio.playEvent(ev);
+      this.fx.handleEvent(ev);
+    }
+
+    this.lastHudState = this.activeGame.getHudState(this.activeGameState);
+    this.activeHud?.update(this.lastHudState);
+
+    if (res.finished) {
+      this.finishRound();
+    }
+  }
+
+  private renderFrame(alpha: number, frameDt: number, elapsedSec: number): void {
+    if (this.screen !== 'paused') {
+      this.backdropTimeSec += frameDt;
+    }
+    const metrics = this.stage.getMetrics();
+    const ctx = this.stage.ctx;
+
+    this.stage.beginFrame();
+    NORSE_ART.drawFjordBackdrop(ctx, metrics.cssWidth, metrics.cssHeight, this.backdropTimeSec);
+
+    if (this.activeGame && this.activeGameState !== null && this.screen !== 'hub') {
+      const shake = this.fx.getShakeOffset();
+      this.stage.beginArena(shake.x, shake.y);
+      this.activeGame.render(
+        ctx,
+        this.activeGameState,
+        {
+          arenaWidth: ARENA_WIDTH,
+          arenaHeight: ARENA_HEIGHT,
+          layout: metrics.layout,
+          rotatedArena: metrics.rotatedArena,
+          timeSec: elapsedSec,
+          alpha,
+          locale: this.i18n.getLocale(),
+        },
+        NORSE_ART,
+      );
+      this.fx.render(ctx);
+      this.stage.endArena();
+    }
+
+    this.stage.markFrameRendered();
+  }
+
+  private getTestSnapshot(): TestStateSnapshot {
+    return {
+      screen: this.screen,
+      feedbackOpen: this.feedbackEl !== null,
+      feedbackOrigin: this.feedbackOrigin,
+      locale: this.i18n.getLocale(),
+      muted: this.audio.isMuted(),
+      selectedHumans: this.selectedHumans,
+      activeGameId: this.activeGame?.id ?? null,
+      activeHumans: this.activeHumans,
+      scores: this.lastHudState.scores,
+      timeLeftSec: this.lastHudState.timeLeftSec,
+      totalDurationSec: this.lastHudState.totalDurationSec,
+      frenzy: this.lastHudState.frenzy,
+      seed: this.currentSeed,
+      cup: this.cup
+        ? {
+            active: true,
+            currentRound: this.cup.currentRound,
+            totalRounds: this.cup.totalRounds,
+            totals: this.cup.totals,
+          }
+        : null,
+      lastResult: this.lastResult,
+    };
+  }
+}

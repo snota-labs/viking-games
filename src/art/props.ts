@@ -1,0 +1,332 @@
+import { PALETTE } from './palette.ts';
+
+export function drawFjordBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  timeSec: number,
+): void {
+  // Bright Nordic sky-to-fjord gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0, PALETTE.skyTop);
+  grad.addColorStop(0.36, PALETTE.skyMid);
+  grad.addColorStop(0.42, PALETTE.fjordMid);
+  grad.addColorStop(1, PALETTE.fjordDeep);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Soft snow-capped distant mountains
+  const horizonY = height * 0.4;
+  ctx.save();
+  ctx.fillStyle = 'rgba(215, 238, 250, 0.32)';
+  ctx.beginPath();
+  ctx.moveTo(0, horizonY);
+  const peaks = 6;
+  for (let i = 0; i <= peaks; i++) {
+    const px = (width / peaks) * i;
+    const peakH = (i % 2 === 0 ? 0.12 : 0.19) * height;
+    ctx.lineTo(px, horizonY - (i === 0 || i === peaks ? 0.04 * height : peakH));
+  }
+  ctx.lineTo(width, horizonY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gentle drifting Nordic clouds
+  ctx.fillStyle = 'rgba(244, 250, 253, 0.55)';
+  for (let i = 0; i < 4; i++) {
+    const cx = ((i * width * 0.32 + timeSec * (10 + i * 3)) % (width + 180)) - 90;
+    const cy = height * (0.1 + (i % 2) * 0.08);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 46, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 26, cy - 6, 30, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 24, cy - 4, 26, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Gentle fjord water shimmer lines
+  ctx.strokeStyle = 'rgba(216, 241, 252, 0.22)';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  const rows = 8;
+  for (let r = 0; r < rows; r++) {
+    const y = horizonY + 24 + ((height - horizonY - 36) / rows) * r;
+    const drift = Math.sin(timeSec * 1.1 + r * 1.3) * 28;
+    for (let c = 0; c < 5; c++) {
+      const x = ((c * width) / 4.5 + drift + r * 43) % (width + 80) - 40;
+      const len = 34 + (r % 3) * 14;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+export function drawWoodenPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius = 18,
+): void {
+  ctx.save();
+  // Drop shadow
+  ctx.fillStyle = PALETTE.shadow;
+  ctx.beginPath();
+  ctx.roundRect(x, y + 6, w, h, radius);
+  ctx.fill();
+
+  // Plank body
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, PALETTE.woodBirch);
+  grad.addColorStop(1, PALETTE.woodPine);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+
+  // Subtle horizontal wood grain seams
+  ctx.strokeStyle = 'rgba(94, 53, 27, 0.22)';
+  ctx.lineWidth = 2;
+  const planks = Math.max(2, Math.floor(h / 44));
+  for (let i = 1; i < planks; i++) {
+    const py = y + (h / planks) * i;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, py);
+    ctx.lineTo(x + w - 8, py);
+    ctx.stroke();
+  }
+
+  // Top highlight
+  ctx.strokeStyle = 'rgba(255, 247, 230, 0.35)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x + 3, y + 3, w - 6, h - 6, Math.max(4, radius - 3));
+  ctx.stroke();
+
+  // Crisp Norse outline
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.stroke();
+
+  // Brass corner rivets
+  const inset = Math.min(16, radius * 0.85);
+  const corners = [
+    [x + inset, y + inset],
+    [x + w - inset, y + inset],
+    [x + inset, y + h - inset],
+    [x + w - inset, y + h - inset],
+  ] as const;
+  for (const [rx, ry] of corners) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawWoodenShield(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  primaryColor: string,
+  secondaryColor: string = PALETTE.parchment,
+  rotation = 0,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+
+  // Contact shadow
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.16, r * 1.02, r * 0.96, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.shadow;
+  ctx.fill();
+
+  // Quartered Nordic shield face
+  for (let q = 0; q < 4; q++) {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r, (q * Math.PI) / 2, ((q + 1) * Math.PI) / 2);
+    ctx.closePath();
+    ctx.fillStyle = q % 2 === 0 ? primaryColor : secondaryColor;
+    ctx.fill();
+  }
+
+  // Rim
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.lineWidth = Math.max(3, r * 0.16);
+  ctx.strokeStyle = PALETTE.woodBirch;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r + Math.max(1.5, r * 0.08), 0, Math.PI * 2);
+  ctx.lineWidth = Math.max(2, r * 0.075);
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Center brass boss
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, r * 0.07);
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Specular glint
+  ctx.beginPath();
+  ctx.arc(-r * 0.08, -r * 0.08, r * 0.09, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.goldLight;
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function drawGlacierPlatform(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): void {
+  ctx.save();
+  // Submerged ice shelf edge
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 16, rx * 1.02, ry * 1.02, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#5CA8CC';
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Main glacier top
+  const grad = ctx.createRadialGradient(cx - rx * 0.25, cy - ry * 0.25, rx * 0.1, cx, cy, Math.max(rx, ry));
+  grad.addColorStop(0, PALETTE.snow);
+  grad.addColorStop(0.65, PALETTE.glacierLight);
+  grad.addColorStop(1, PALETTE.glacierIce);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Inner ice ring highlight
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.84, ry * 0.84, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+export type FoodKind = 'apple' | 'cheese' | 'fish' | 'honeycake' | 'berryjuice';
+
+export function drawVikingFood(
+  ctx: CanvasRenderingContext2D,
+  kind: FoodKind,
+  x: number,
+  y: number,
+  size: number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineWidth = Math.max(2, size * 0.09);
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineJoin = 'round';
+
+  switch (kind) {
+    case 'apple': {
+      ctx.beginPath();
+      ctx.arc(0, size * 0.08, size * 0.58, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.apple;
+      ctx.fill();
+      ctx.stroke();
+      // Leaf
+      ctx.beginPath();
+      ctx.ellipse(size * 0.22, -size * 0.52, size * 0.22, size * 0.11, -0.5, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.leafGreen;
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'cheese': {
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.62, size * 0.42);
+      ctx.lineTo(size * 0.66, size * 0.42);
+      ctx.lineTo(size * 0.14, -size * 0.56);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.cheese;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.goldDark;
+      ctx.beginPath();
+      ctx.arc(-size * 0.08, size * 0.14, size * 0.11, 0, Math.PI * 2);
+      ctx.arc(size * 0.22, size * 0.22, size * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'fish': {
+      ctx.beginPath();
+      ctx.ellipse(-size * 0.06, 0, size * 0.56, size * 0.34, 0, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.fishSilver;
+      ctx.fill();
+      ctx.stroke();
+      // Tail
+      ctx.beginPath();
+      ctx.moveTo(size * 0.42, 0);
+      ctx.lineTo(size * 0.78, -size * 0.3);
+      ctx.lineTo(size * 0.78, size * 0.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Eye
+      ctx.beginPath();
+      ctx.arc(-size * 0.32, -size * 0.06, size * 0.07, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.outline;
+      ctx.fill();
+      break;
+    }
+    case 'honeycake': {
+      ctx.beginPath();
+      ctx.roundRect(-size * 0.56, -size * 0.36, size * 1.12, size * 0.76, size * 0.22);
+      ctx.fillStyle = PALETTE.honey;
+      ctx.fill();
+      ctx.stroke();
+      // Cream swirl on top
+      ctx.beginPath();
+      ctx.arc(0, -size * 0.26, size * 0.22, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'berryjuice': {
+      // Friendly wooden goblet of bright purple-red berry juice (4+ non-alcoholic!)
+      ctx.beginPath();
+      ctx.roundRect(-size * 0.4, -size * 0.44, size * 0.8, size * 0.88, size * 0.16);
+      ctx.fillStyle = PALETTE.woodBirch;
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -size * 0.38, size * 0.34, size * 0.14, 0, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.berryPurple;
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+  }
+  ctx.restore();
+}
