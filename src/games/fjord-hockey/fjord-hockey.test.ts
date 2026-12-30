@@ -1,0 +1,225 @@
+import { describe, expect, it } from 'vitest';
+import { getVikingSpec } from '../../art/index.ts';
+import { FIXED_DT } from '../../engine/loop.ts';
+import { createRng } from '../../engine/rng.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  createIdleSeatInput,
+  type BotProfile,
+  type SeatConfig,
+  type SeatInput,
+} from '../types.ts';
+import { fjordHockeyGame } from './index.ts';
+import { PADDLE_R, RINK_LEFT, RINK_RIGHT, TARGET_SCORE, type FjordHockeyState } from './model.ts';
+
+function makeSeats(profiles: readonly [BotProfile, BotProfile]): SeatConfig[] {
+  return profiles.map((botProfile, seatIndex) => {
+    const spec = getVikingSpec(seatIndex);
+    return {
+      seatIndex,
+      isBot: true,
+      botProfile,
+      name: spec.name,
+      color: spec.color,
+      textOnColor: spec.textOnColor,
+      emblemSymbol: spec.emblemSymbol,
+    };
+  });
+}
+
+function runHeadlessMatch(seed: number, profiles: readonly [BotProfile, BotProfile]) {
+  const rng = createRng(seed);
+  const seats = makeSeats(profiles);
+  let state = fjordHockeyGame.createInitialState(
+    {
+      seats,
+      seed,
+      durationSec: fjordHockeyGame.defaultDurationSec,
+      arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+      mode: 'quick',
+    },
+    rng,
+  );
+
+  let finished = false;
+  let ticks = 0;
+  const maxTicks = 60 * 65;
+
+  while (!finished && ticks < maxTicks) {
+    const inputs = seats.map((s) =>
+      fjordHockeyGame.computeBotInput(state, s.seatIndex, s.botProfile, rng),
+    );
+    const res = fjordHockeyGame.step(state, FIXED_DT, inputs, rng);
+    state = res.state;
+    finished = res.finished;
+    ticks++;
+  }
+
+  return {
+    finished,
+    ticks,
+    hud: fjordHockeyGame.getHudState(state),
+    result: fjordHockeyGame.getResults(state),
+  };
+}
+
+describe('Fjord Hockey headless simulation', () => {
+  it('is 100% deterministic for the same seed and finishes cleanly within 60s', () => {
+    const a = runHeadlessMatch(1337, ['casual', 'casual']);
+    const b = runHeadlessMatch(1337, ['casual', 'casual']);
+
+    expect(a.finished).toBe(true);
+    expect(a.result.durationSec).toBeLessThanOrEqual(60);
+    expect(a.ticks).toBe(b.ticks);
+    expect(a.result).toEqual(b.result);
+    expect(a.hud.targetScore).toBe(TARGET_SCORE);
+  });
+
+  it('clamps paddles to their own halves, strikes the puck cleanly, and scores a goal', () => {
+    const rng = createRng(77);
+    const seats = makeSeats(['casual', 'casual']);
+    let state = fjordHockeyGame.createInitialState(
+      {
+        seats,
+        seed: 77,
+        durationSec: 50,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as FjordHockeyState;
+
+    // Place puck cleanly on Seat 0's side lined up with the open right goal
+    state.kickoffTimer = 0;
+    state.puck.x = 420;
+    state.puck.y = ARENA_HEIGHT / 2;
+    state.puck.vx = 0;
+    state.puck.vy = 0;
+
+    // Move Seat 1 out of the center lane
+    const moveP1Away: SeatInput = {
+      ...createIdleSeatInput(1),
+      pointerActive: true,
+      x: 820,
+      y: 120,
+    };
+
+    // Try dragging Seat 0 all the way across center line — must remain clamped inside left half!
+    const dragP0Across: SeatInput = {
+      ...createIdleSeatInput(0),
+      pointerActive: true,
+      x: 900,
+      y: ARENA_HEIGHT / 2,
+    };
+
+    let sawHit = false;
+    let sawGoal = false;
+
+    for (let i = 0; i < 180; i++) {
+      const p0Input: SeatInput = dragP0Across;
+
+      const res = fjordHockeyGame.step(state, FIXED_DT, [p0Input, moveP1Away], rng);
+      state = res.state as FjordHockeyState;
+
+      // Verify strict half clamping for both paddles
+      expect(state.paddles[0].x).toBeLessThanOrEqual(ARENA_WIDTH / 2 - PADDLE_R);
+      expect(state.paddles[0].x).toBeGreaterThanOrEqual(RINK_LEFT + PADDLE_R);
+      expect(state.paddles[1].x).toBeGreaterThanOrEqual(ARENA_WIDTH / 2 + PADDLE_R);
+      expect(state.paddles[1].x).toBeLessThanOrEqual(RINK_RIGHT - PADDLE_R);
+
+      if (res.events.some((e) => e.type === 'hit')) sawHit = true;
+      if (res.events.some((e) => e.type === 'horn' && e.kind === 'goal')) {
+        sawGoal = true;
+        break;
+      }
+    }
+
+    expect(sawHit).toBe(true);
+    expect(sawGoal).toBe(true);
+    expect(state.paddles[0].score).toBe(1);
+    expect(state.kickoffTimer).toBeGreaterThan(0);
+  });
+
+  it('nudges a stalled puck cleanly so matches never soft-lock', () => {
+    const rng = createRng(555);
+    const seats = makeSeats(['casual', 'casual']);
+    let state = fjordHockeyGame.createInitialState(
+      {
+        seats,
+        seed: 555,
+        durationSec: 50,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as FjordHockeyState;
+
+    // Stall the puck intentionally in a corner with near-zero velocity:
+    // anti-stuck nudge must kick it smoothly back toward open ice!
+    state.kickoffTimer = 0;
+    state.puck.x = RINK_LEFT + 34;
+    state.puck.y = 78;
+    state.puck.vx = 0;
+    state.puck.vy = 0;
+
+    let sawWhoosh = false;
+    let moved = false;
+    for (let i = 0; i < 120; i++) {
+      const res = fjordHockeyGame.step(
+        state,
+        FIXED_DT,
+        [createIdleSeatInput(0), createIdleSeatInput(1)],
+        rng,
+      );
+      state = res.state as FjordHockeyState;
+      if (res.events.some((e) => e.type === 'whoosh')) {
+        sawWhoosh = true;
+      }
+      if (Math.hypot(state.puck.vx, state.puck.vy) > 120) {
+        moved = true;
+      }
+    }
+
+    expect(sawWhoosh).toBe(true);
+    expect(moved).toBe(true);
+  });
+
+  it('Monte Carlo balance: expert beats clumsy, clumsy still scores, and identical bots are symmetric', () => {
+    const runs = 40;
+    let expertWins = 0;
+    let expertGoals = 0;
+    let clumsyGoals = 0;
+
+    for (let i = 0; i < runs; i++) {
+      const run = runHeadlessMatch(3000 + i, ['expert', 'clumsy']);
+      expect(run.finished).toBe(true);
+      expect(run.result.durationSec).toBeLessThanOrEqual(50.1);
+      if (run.result.winnerSeatIndices.length === 1 && run.result.winnerSeatIndices[0] === 0) {
+        expertWins++;
+      }
+      expertGoals += run.result.scores[0] ?? 0;
+      clumsyGoals += run.result.scores[1] ?? 0;
+    }
+
+    expect(expertWins).toBeGreaterThanOrEqual(Math.floor(runs * 0.6));
+    expect(expertGoals).toBeGreaterThan(clumsyGoals * 1.6);
+    expect(clumsyGoals / runs).toBeGreaterThan(0.35);
+
+    // Symmetry across identical casual bots (swap sides across 40 matches)
+    const symRuns = 40;
+    let seat0Total = 0;
+    let seat1Total = 0;
+    for (let i = 0; i < symRuns; i++) {
+      const run = runHeadlessMatch(6000 + i, ['casual', 'casual']);
+      expect(run.finished).toBe(true);
+      seat0Total += run.result.scores[0] ?? 0;
+      seat1Total += run.result.scores[1] ?? 0;
+    }
+    const total = seat0Total + seat1Total;
+    expect(total).toBeGreaterThan(symRuns * 2);
+    const share0 = seat0Total / total;
+    expect(share0).toBeGreaterThan(0.38);
+    expect(share0).toBeLessThan(0.62);
+  });
+});

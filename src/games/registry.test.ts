@@ -24,11 +24,20 @@ describe('Game registry & Viking Cup playlist', () => {
     }
   });
 
-  it('shows warmup + all 6 core cards on Hub while core games are stubs', () => {
+  it('shows all 6 core cards on Hub once every core game is implemented (hiding warmup)', () => {
     const hub = getHubGames();
-    expect(hub.length).toBe(7);
-    expect(hub[0]?.id).toBe('warmup');
-    expect(hub[0]?.implemented).toBe(true);
+    const allCoreImplemented = CORE_GAMES.every((g) => g.implemented);
+    if (allCoreImplemented) {
+      expect(hub.length).toBe(6);
+      expect(hub.map((g) => g.id)).toEqual(CORE_GAMES.map((g) => g.id));
+      for (const g of hub) {
+        expect(g.implemented).toBe(true);
+      }
+    } else {
+      expect(hub.length).toBe(7);
+      expect(hub[0]?.id).toBe('warmup');
+      expect(hub[0]?.implemented).toBe(true);
+    }
   });
 
   it('cycles compatible playable games to exact 3-round and 6-round Cup lengths', () => {

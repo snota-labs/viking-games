@@ -1,24 +1,302 @@
 import { PALETTE } from '../../art/index.ts';
+import type { SeededRng } from '../../engine/rng.ts';
 import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
   computeRankings,
   createIdleSeatInput,
   defineMiniGame,
+  type BotProfile,
+  type GameEvent,
+  type GameHudState,
   type RoundConfig,
+  type RoundResult,
+  type SeatInput,
 } from '../types.ts';
+import {
+  BUMPER_R,
+  GOAL_BOTTOM,
+  GOAL_POST_R,
+  GOAL_TOP,
+  MAX_PADDLE_SPEED,
+  MAX_PUCK_SPEED,
+  MIN_HIT_SPEED,
+  PADDLE_R,
+  PUCK_R,
+  RINK_BOTTOM,
+  RINK_CORNER_R,
+  RINK_LEFT,
+  RINK_RIGHT,
+  RINK_TOP,
+  TARGET_SCORE,
+  clampPaddlePosition,
+  type FjordHockeyState,
+  type PaddleEntity,
+  type PuckEntity,
+} from './model.ts';
+import { renderFjordHockey, renderFjordHockeyCardArt } from './render.ts';
 
-interface StubState {
-  scores: number[];
-  durationSec: number;
-}
+const FRENZY_WINDOW_SEC = 10;
+const PHYSICS_SUBSTEPS = 4;
+const OPENING_KICKOFF_SEC = 0.45;
+const GOAL_KICKOFF_SEC = 1.05;
+const MAX_TRAIL_LEN = 12;
 
-function makeStubState(config: RoundConfig): StubState {
+const GOAL_POSTS = [
+  { x: RINK_LEFT, y: GOAL_TOP },
+  { x: RINK_LEFT, y: GOAL_BOTTOM },
+  { x: RINK_RIGHT, y: GOAL_TOP },
+  { x: RINK_RIGHT, y: GOAL_BOTTOM },
+] as const;
+
+const RINK_CORNERS = [
+  { cx: RINK_LEFT + RINK_CORNER_R, cy: RINK_TOP + RINK_CORNER_R, left: true, top: true },
+  { cx: RINK_LEFT + RINK_CORNER_R, cy: RINK_BOTTOM - RINK_CORNER_R, left: true, top: false },
+  { cx: RINK_RIGHT - RINK_CORNER_R, cy: RINK_TOP + RINK_CORNER_R, left: false, top: true },
+  { cx: RINK_RIGHT - RINK_CORNER_R, cy: RINK_BOTTOM - RINK_CORNER_R, left: false, top: false },
+] as const;
+
+function createPaddle(seatIndex: number): PaddleEntity {
   return {
-    scores: config.seats.map(() => 0),
-    durationSec: config.durationSec,
+    seatIndex,
+    x: seatIndex === 0 ? 200 : ARENA_WIDTH - 200,
+    y: ARENA_HEIGHT / 2,
+    vx: 0,
+    vy: 0,
+    score: 0,
+    hits: 0,
+    saves: 0,
+    spin: 0,
+    hitFlash: 0,
   };
 }
 
-export const fjordHockeyGame = defineMiniGame<StubState>({
+function createInitialHockeyState(config: RoundConfig): FjordHockeyState {
+  return {
+    paddles: [createPaddle(0), createPaddle(1)],
+    puck: {
+      x: ARENA_WIDTH / 2,
+      y: ARENA_HEIGHT / 2,
+      vx: 0,
+      vy: 0,
+      spin: 0,
+      lastTouchedBy: null,
+      stuckTimer: 0,
+      trail: [],
+    },
+    bumpers: [
+      { x: ARENA_WIDTH / 2, y: RINK_TOP + 76, r: BUMPER_R, flash: 0 },
+      { x: ARENA_WIDTH / 2, y: RINK_BOTTOM - 76, r: BUMPER_R, flash: 0 },
+    ],
+    kickoffTimer: OPENING_KICKOFF_SEC,
+    kickoffSide: 0,
+    goalFlashTimer: 0,
+    lastGoalSeat: null,
+    elapsedSec: 0,
+    durationSec: config.durationSec,
+    frenzy: false,
+    frenzyTriggered: false,
+    lastCountdownSec: 4,
+    totalGoals: 0,
+    finished: false,
+  };
+}
+
+function clampPuckSpeed(puck: PuckEntity, minSpeed = 0): void {
+  const spd = Math.hypot(puck.vx, puck.vy);
+  if (spd > MAX_PUCK_SPEED) {
+    const scale = MAX_PUCK_SPEED / spd;
+    puck.vx *= scale;
+    puck.vy *= scale;
+  } else if (minSpeed > 0 && spd < minSpeed && spd > 1e-4) {
+    const scale = minSpeed / spd;
+    puck.vx *= scale;
+    puck.vy *= scale;
+  }
+}
+
+function resolveCircleObstacle(
+  puck: PuckEntity,
+  ox: number,
+  oy: number,
+  orad: number,
+  restitution: number,
+): boolean {
+  const dx = puck.x - ox;
+  const dy = puck.y - oy;
+  const dist = Math.hypot(dx, dy);
+  const minDist = PUCK_R + orad;
+  if (dist >= minDist || dist < 1e-5) {
+    return false;
+  }
+  const nx = dx / dist;
+  const ny = dy / dist;
+  puck.x = ox + nx * minDist;
+  puck.y = oy + ny * minDist;
+  const vn = puck.vx * nx + puck.vy * ny;
+  if (vn < 0) {
+    puck.vx -= (1 + restitution) * vn * nx;
+    puck.vy -= (1 + restitution) * vn * ny;
+  }
+  return true;
+}
+
+function predictPuckYAtX(puck: PuckEntity, targetX: number): number {
+  if (Math.abs(puck.vx) < 25) return puck.y;
+  const time = (targetX - puck.x) / puck.vx;
+  if (time <= 0 || time > 1.8) return puck.y;
+
+  const minY = RINK_TOP + PUCK_R;
+  const maxY = RINK_BOTTOM - PUCK_R;
+  const span = maxY - minY;
+  let py = puck.y + puck.vy * time - minY;
+  // Reflect cleanly inside top/bottom ice boards (triangle wave)
+  const period = span * 2;
+  py = ((py % period) + period) % period;
+  if (py > span) {
+    py = period - py;
+  }
+  return minY + py;
+}
+
+function computeHockeyBotInput(
+  state: FjordHockeyState,
+  seatIndex: number,
+  profile: BotProfile,
+  rng: SeededRng,
+): SeatInput {
+  const base = createIdleSeatInput(seatIndex);
+  if (state.finished) return base;
+
+  const paddle = state.paddles[seatIndex];
+  const rival = state.paddles[seatIndex === 0 ? 1 : 0];
+  if (!paddle || !rival) return base;
+
+  const isLeft = seatIndex === 0;
+  const puck = state.puck;
+  const ownGoalX = isLeft ? RINK_LEFT : RINK_RIGHT;
+  const oppGoalX = isLeft ? RINK_RIGHT : RINK_LEFT;
+  const dir = isLeft ? 1 : -1; // +1 attacks right, -1 attacks left
+  const halfCenter = ARENA_WIDTH / 2;
+
+  const puckOnMyHalf = isLeft ? puck.x <= halfCenter + 32 : puck.x >= halfCenter - 32;
+  const puckComingAtMe = isLeft ? puck.vx < -25 : puck.vx > 25;
+
+  // Mirror-symmetric low-frequency human-like drift (zero left/right seat bias!)
+  const driftWave = Math.sin(state.elapsedSec * 1.85) * (isLeft ? 1 : -1);
+  const driftMag = profile === 'expert' ? 26 : profile === 'casual' ? 48 : 78;
+  // Cap per-tick step distance to simulate natural human hand speed per profile
+  const maxStepPx =
+    profile === 'expert'
+      ? puckOnMyHalf
+        ? 27
+        : 20
+      : profile === 'casual'
+        ? 15
+        : 11;
+
+  const defendX = ownGoalX + dir * (profile === 'expert' ? 92 : 106);
+  let targetX: number;
+  let targetY: number;
+
+  if (state.kickoffTimer > 0) {
+    targetX = ownGoalX + dir * 150;
+    targetY = ARENA_HEIGHT / 2 + driftWave * (driftMag * 0.3);
+  } else if (puckOnMyHalf) {
+    const puckBehindPaddle = isLeft
+      ? puck.x < paddle.x - 14
+      : puck.x > paddle.x + 14;
+
+    if (puckBehindPaddle && profile !== 'clumsy') {
+      // Circle smoothly around the open side of the puck to clear safely
+      targetX = ownGoalX + dir * 52;
+      const dodgeOffset = puck.y < ARENA_HEIGHT / 2 ? 84 : -84;
+      targetY = Math.max(RINK_TOP + 58, Math.min(RINK_BOTTOM - 58, puck.y + dodgeOffset));
+    } else {
+      // Aim through the puck toward the opponent's open goal corner
+      const openCornerY =
+        rival.y > ARENA_HEIGHT / 2 ? GOAL_TOP + 30 : GOAL_BOTTOM - 30;
+      const openGoalY =
+        profile === 'expert'
+          ? openCornerY
+          : profile === 'casual'
+            ? ARENA_HEIGHT / 2 + driftWave * 70
+            : ARENA_HEIGHT / 2 + driftWave * 110;
+
+      const leadSec = profile === 'expert' ? 0.08 : profile === 'casual' ? 0.04 : 0;
+      const px = puck.x + puck.vx * leadSec;
+      const py = puck.y + puck.vy * leadSec;
+
+      const shotDx = oppGoalX - px;
+      const shotDy = openGoalY - py;
+      const shotLen = Math.hypot(shotDx, shotDy) || 1;
+      const sx = shotDx / shotLen;
+      const sy = shotDy / shotLen;
+
+      // Strike briskly through the puck so paddle transfers full velocity!
+      const strikeReach = profile === 'expert' ? 95 : profile === 'casual' ? 68 : 48;
+      targetX = px + sx * strikeReach;
+      targetY = py + sy * strikeReach + driftWave * (driftMag * 0.3) + rng.range(-5, 5);
+    }
+  } else {
+    // Puck is on opponent's half: guard goal crease with natural imperfect reaction
+    targetX = defendX + dir * (profile === 'expert' ? 16 : 22);
+    const predictedY = puckComingAtMe
+      ? predictPuckYAtX(puck, targetX)
+      : ARENA_HEIGHT / 2 + (puck.y - ARENA_HEIGHT / 2) * 0.45;
+    const clampedCreaseY = Math.max(GOAL_TOP + 22, Math.min(GOAL_BOTTOM - 22, predictedY));
+    targetY = clampedCreaseY + driftWave * driftMag + rng.range(-8, 8);
+  }
+
+  const dx = targetX - paddle.x;
+  const dy = targetY - paddle.y;
+  const dist = Math.hypot(dx, dy);
+  const stepDist = Math.min(dist, maxStepPx);
+  const nextX = dist > 0.1 ? paddle.x + (dx / dist) * stepDist : paddle.x;
+  const nextY = dist > 0.1 ? paddle.y + (dy / dist) * stepDist : paddle.y;
+  const clamped = clampPaddlePosition(seatIndex, nextX, nextY);
+
+  return {
+    ...base,
+    pointerActive: true,
+    x: clamped.x,
+    y: clamped.y,
+    originX: paddle.x,
+    originY: paddle.y,
+  };
+}
+
+function movePaddleTowardTarget(
+  paddle: PaddleEntity,
+  input: SeatInput | undefined,
+  dt: number,
+): void {
+  const prevX = paddle.x;
+  const prevY = paddle.y;
+
+  if (input && (input.pointerActive || Math.hypot(input.dx, input.dy) > 0.1)) {
+    const desired = clampPaddlePosition(paddle.seatIndex, input.x, input.y);
+    const dx = desired.x - paddle.x;
+    const dy = desired.y - paddle.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.2) {
+      const smoothFrac = 1 - Math.exp(-26 * dt);
+      const stepDist = Math.min(dist * smoothFrac, MAX_PADDLE_SPEED * dt);
+      paddle.x += (dx / dist) * stepDist;
+      paddle.y += (dy / dist) * stepDist;
+    }
+  }
+
+  const clamped = clampPaddlePosition(paddle.seatIndex, paddle.x, paddle.y);
+  paddle.x = clamped.x;
+  paddle.y = clamped.y;
+
+  paddle.vx = dt > 1e-6 ? (paddle.x - prevX) / dt : 0;
+  paddle.vy = dt > 1e-6 ? (paddle.y - prevY) / dt : 0;
+  paddle.spin += Math.hypot(paddle.vx, paddle.vy) * dt * 0.004 * (paddle.seatIndex === 0 ? 1 : -1);
+}
+
+export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
   id: 'fjord-hockey',
   titleKey: 'game_fjord_hockey_name',
   descKey: 'game_fjord_hockey_desc',
@@ -27,47 +305,388 @@ export const fjordHockeyGame = defineMiniGame<StubState>({
   seatCount: () => 2,
   inputMode: 'drag-halves',
   defaultDurationSec: 50,
-  implemented: false,
+  implemented: true,
   accentColor: '#2563EB',
   controlHint: {
     gesture: 'drag-paddle',
     hintKey: 'hintDragPaddle',
   },
-  createInitialState: (config) => makeStubState(config),
-  step: (state) => ({ state, events: [], finished: true }),
-  computeBotInput: (_state, seatIndex) => createIdleSeatInput(seatIndex),
-  getHudState: (state) => ({
-    scores: state.scores,
-    timeLeftSec: state.durationSec,
-    totalDurationSec: state.durationSec,
-    frenzy: false,
-  }),
-  getResults: (state) => ({
-    scores: state.scores,
-    ...computeRankings(state.scores),
-    durationSec: 0,
-  }),
-  render: () => {},
+
+  createInitialState(config) {
+    return createInitialHockeyState(config);
+  },
+
+  step(prev, dt, inputs, rng) {
+    if (prev.finished) {
+      return { state: prev, events: [], finished: true };
+    }
+
+    const events: GameEvent[] = [];
+    const elapsedSec = prev.elapsedSec + dt;
+    const timeLeft = Math.max(0, prev.durationSec - elapsedSec);
+    const frenzy = timeLeft <= FRENZY_WINDOW_SEC;
+    let frenzyTriggered = prev.frenzyTriggered;
+    let lastCountdownSec = prev.lastCountdownSec;
+
+    if (frenzy && !frenzyTriggered) {
+      frenzyTriggered = true;
+      events.push({ type: 'frenzy_start' });
+    }
+
+    const ceilLeft = Math.ceil(timeLeft);
+    if (ceilLeft <= 3 && ceilLeft >= 1 && ceilLeft < lastCountdownSec) {
+      lastCountdownSec = ceilLeft;
+      events.push({ type: 'countdown', secondsLeft: ceilLeft });
+    }
+
+    const paddles: [PaddleEntity, PaddleEntity] = [
+      { ...prev.paddles[0], hitFlash: Math.max(0, prev.paddles[0].hitFlash - dt * 4) },
+      { ...prev.paddles[1], hitFlash: Math.max(0, prev.paddles[1].hitFlash - dt * 4) },
+    ];
+    const puck: PuckEntity = {
+      ...prev.puck,
+      trail: prev.puck.trail.slice(),
+    };
+    const bumpers: [typeof prev.bumpers[0], typeof prev.bumpers[1]] = [
+      { ...prev.bumpers[0], flash: Math.max(0, prev.bumpers[0].flash - dt * 2.8) },
+      { ...prev.bumpers[1], flash: Math.max(0, prev.bumpers[1].flash - dt * 2.8) },
+    ];
+
+    const wasKickoff = prev.kickoffTimer > 0;
+    let kickoffTimer = Math.max(0, prev.kickoffTimer - dt);
+    let kickoffSide = prev.kickoffSide;
+    if (wasKickoff && kickoffTimer <= 0 && kickoffSide === 0 && Math.hypot(puck.vx, puck.vy) < 1) {
+      // Lively symmetric opening face-off glide (coin-flip side)
+      puck.vx = (rng.chance(0.5) ? 1 : -1) * 145;
+      puck.vy = rng.range(-115, 115);
+    }
+    let goalFlashTimer = Math.max(0, prev.goalFlashTimer - dt);
+    let lastGoalSeat = prev.lastGoalSeat;
+    let totalGoals = prev.totalGoals;
+    let hitTarget = false;
+
+    // Move paddles smoothly every step (even during kickoff pause so hands feel responsive)
+    const startPos: [ { x: number; y: number }, { x: number; y: number } ] = [
+      { x: paddles[0].x, y: paddles[0].y },
+      { x: paddles[1].x, y: paddles[1].y },
+    ];
+    movePaddleTowardTarget(paddles[0], inputs[0], dt);
+    movePaddleTowardTarget(paddles[1], inputs[1], dt);
+
+    const endPos: [ { x: number; y: number }, { x: number; y: number } ] = [
+      { x: paddles[0].x, y: paddles[0].y },
+      { x: paddles[1].x, y: paddles[1].y },
+    ];
+
+    if (kickoffTimer <= 0) {
+      const subDt = dt / PHYSICS_SUBSTEPS;
+      let hitEmittedThisTick = false;
+      let scoredSeat: number | null = null;
+
+      for (let sub = 0; sub < PHYSICS_SUBSTEPS; sub++) {
+        const frac = (sub + 1) / PHYSICS_SUBSTEPS;
+        for (let i = 0; i < 2; i++) {
+          const p = paddles[i]!;
+          const sp = startPos[i]!;
+          const ep = endPos[i]!;
+          p.x = sp.x + (ep.x - sp.x) * frac;
+          p.y = sp.y + (ep.y - sp.y) * frac;
+        }
+
+        // Advance puck with light ice glide friction above comfortable pace
+        const speedBefore = Math.hypot(puck.vx, puck.vy);
+        if (speedBefore > 210) {
+          const drag = Math.pow(0.84, subDt);
+          puck.vx *= drag;
+          puck.vy *= drag;
+        }
+        puck.x += puck.vx * subDt;
+        puck.y += puck.vy * subDt;
+        puck.spin += speedBefore * subDt * 0.012;
+
+        // Paddle-puck elastic strikes (symmetric alternating check order prevents any pinch bias)
+        const firstIdx = rng.chance(0.5) ? 0 : 1;
+        const order: [number, number] = firstIdx === 0 ? [0, 1] : [1, 0];
+        for (const i of order) {
+          const pad = paddles[i]!;
+          const dx = puck.x - pad.x;
+          const dy = puck.y - pad.y;
+          const dist = Math.hypot(dx, dy);
+          const minDist = PADDLE_R + PUCK_R;
+
+          if (dist < minDist) {
+            const nx = dist > 1e-4 ? dx / dist : i === 0 ? 1 : -1;
+            const ny = dist > 1e-4 ? dy / dist : 0;
+
+            puck.x = pad.x + nx * (minDist + 0.5);
+            puck.y = pad.y + ny * (minDist + 0.5);
+
+            const rvx = puck.vx - pad.vx;
+            const rvy = puck.vy - pad.vy;
+            const relNorm = rvx * nx + rvy * ny;
+
+            if (relNorm < 0) {
+              const restitution = 0.94;
+              puck.vx -= (1 + restitution) * relNorm * nx;
+              puck.vy -= (1 + restitution) * relNorm * ny;
+            }
+            // Add snappy shield strike impulse
+            puck.vx += pad.vx * 0.72 + nx * 130;
+            puck.vy += pad.vy * 0.72 + ny * 130;
+
+            clampPuckSpeed(puck, MIN_HIT_SPEED);
+
+            // Detect a save when deflecting a fast shot headed toward own goal
+            const wasHeadingToOwnGoal = i === 0 ? rvx < -220 : rvx > 220;
+            if (wasHeadingToOwnGoal) {
+              pad.saves += 1;
+            }
+            pad.hits += 1;
+            pad.hitFlash = 1;
+            puck.lastTouchedBy = i;
+            puck.stuckTimer = 0;
+
+            if (!hitEmittedThisTick) {
+              hitEmittedThisTick = true;
+              const hitSpd = Math.hypot(puck.vx, puck.vy);
+              const intensity = Math.min(1.2, Math.max(0.35, hitSpd / MAX_PUCK_SPEED));
+              events.push({
+                type: 'hit',
+                x: pad.x + nx * PADDLE_R,
+                y: pad.y + ny * PADDLE_R,
+                intensity,
+                color: PALETTE.glacierLight,
+                hitstopSec: hitSpd >= 640 ? 0.015 : 0,
+              });
+              events.push({
+                type: 'snow',
+                x: puck.x,
+                y: puck.y,
+                count: 6,
+              });
+            }
+          }
+        }
+
+        // Center-ice rune bumper stars
+        for (const bumper of bumpers) {
+          if (resolveCircleObstacle(puck, bumper.x, bumper.y, bumper.r, 1.06)) {
+            clampPuckSpeed(puck, 260);
+            bumper.flash = 1;
+            puck.stuckTimer = 0;
+            events.push({ type: 'sparkle', x: bumper.x, y: bumper.y, count: 8, color: PALETTE.gold });
+            events.push({ type: 'bonk', x: bumper.x, y: bumper.y, intensity: 0.45 });
+          }
+        }
+
+        // Goal post bounces
+        for (const post of GOAL_POSTS) {
+          if (resolveCircleObstacle(puck, post.x, post.y, GOAL_POST_R, 0.94)) {
+            clampPuckSpeed(puck, 190);
+            events.push({ type: 'bonk', x: post.x, y: post.y, intensity: 0.5 });
+          }
+        }
+
+        // Rounded corner bounces
+        const maxCornerDist = RINK_CORNER_R - PUCK_R;
+        for (const c of RINK_CORNERS) {
+          const inX = c.left ? puck.x < c.cx : puck.x > c.cx;
+          const inY = c.top ? puck.y < c.cy : puck.y > c.cy;
+          if (inX && inY) {
+            const dx = puck.x - c.cx;
+            const dy = puck.y - c.cy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxCornerDist && dist > 1e-4) {
+              const nx = -dx / dist; // inward normal
+              const ny = -dy / dist;
+              puck.x = c.cx - nx * maxCornerDist;
+              puck.y = c.cy - ny * maxCornerDist;
+              const vn = puck.vx * nx + puck.vy * ny;
+              if (vn < 0) {
+                puck.vx -= 1.92 * vn * nx;
+                puck.vy -= 1.92 * vn * ny;
+              }
+            }
+          }
+        }
+
+        // Top & bottom ice boards
+        if (puck.y < RINK_TOP + PUCK_R) {
+          puck.y = RINK_TOP + PUCK_R;
+          puck.vy = Math.abs(puck.vy) * 0.94;
+        } else if (puck.y > RINK_BOTTOM - PUCK_R) {
+          puck.y = RINK_BOTTOM - PUCK_R;
+          puck.vy = -Math.abs(puck.vy) * 0.94;
+        }
+
+        // Left & right boards outside goal opening
+        const inGoalMouth = puck.y > GOAL_TOP + PUCK_R * 0.35 && puck.y < GOAL_BOTTOM - PUCK_R * 0.35;
+        if (!inGoalMouth) {
+          if (puck.x < RINK_LEFT + PUCK_R) {
+            puck.x = RINK_LEFT + PUCK_R;
+            puck.vx = Math.abs(puck.vx) * 0.94;
+          } else if (puck.x > RINK_RIGHT - PUCK_R) {
+            puck.x = RINK_RIGHT - PUCK_R;
+            puck.vx = -Math.abs(puck.vx) * 0.94;
+          }
+        } else {
+          // Goal scored!
+          if (puck.x < RINK_LEFT - PUCK_R * 0.45) {
+            scoredSeat = 1;
+            break;
+          }
+          if (puck.x > RINK_RIGHT + PUCK_R * 0.45) {
+            scoredSeat = 0;
+            break;
+          }
+        }
+      }
+
+      // Restore exact end-of-tick paddle positions
+      paddles[0].x = endPos[0].x;
+      paddles[0].y = endPos[0].y;
+      paddles[1].x = endPos[1].x;
+      paddles[1].y = endPos[1].y;
+
+      if (scoredSeat !== null) {
+        const goalPts = frenzy ? 2 : 1;
+        const scorer = paddles[scoredSeat]!;
+        scorer.score += goalPts;
+        totalGoals += 1;
+        lastGoalSeat = scoredSeat;
+        goalFlashTimer = 0.95;
+
+        const goalX = scoredSeat === 0 ? RINK_RIGHT - 28 : RINK_LEFT + 28;
+        events.push({ type: 'horn', kind: 'goal' });
+        events.push({
+          type: 'score',
+          seatIndex: scoredSeat,
+          delta: goalPts,
+          x: goalX,
+          y: ARENA_HEIGHT / 2 - 24,
+          streak: scorer.score,
+        });
+        events.push({
+          type: 'sparkle',
+          x: goalX,
+          y: ARENA_HEIGHT / 2,
+          count: 16,
+          color: PALETTE.gold,
+        });
+
+        if (scorer.score >= TARGET_SCORE) {
+          hitTarget = true;
+        } else {
+          // Serve kickoff toward the player who conceded for fair comeback rhythm
+          kickoffSide = scoredSeat === 0 ? 1 : -1;
+          kickoffTimer = GOAL_KICKOFF_SEC;
+          puck.x = ARENA_WIDTH / 2 + kickoffSide * 78;
+          puck.y = ARENA_HEIGHT / 2;
+          puck.vx = 0;
+          puck.vy = 0;
+          puck.stuckTimer = 0;
+          puck.trail = [];
+        }
+      } else {
+        // Anti-stuck puck nudge if puck stalls near a corner or dead center
+        const curSpd = Math.hypot(puck.vx, puck.vy);
+        const nearCorner =
+          (puck.x < RINK_LEFT + 95 || puck.x > RINK_RIGHT - 95) &&
+          (puck.y < RINK_TOP + 95 || puck.y > RINK_BOTTOM - 95);
+
+        if (curSpd < 95 || (nearCorner && curSpd < 165)) {
+          puck.stuckTimer += dt;
+          if (puck.stuckTimer >= 1.05) {
+            puck.stuckTimer = 0;
+            const toCenterX = ARENA_WIDTH / 2 - puck.x;
+            const toCenterY = ARENA_HEIGHT / 2 - puck.y;
+            const len = Math.hypot(toCenterX, toCenterY);
+            if (len > 20) {
+              puck.vx = (toCenterX / len) * 260 + rng.range(-45, 45);
+              puck.vy = (toCenterY / len) * 260 + rng.range(-45, 45);
+            } else {
+              // Stalled at center ice: gentle serve toward random side
+              const dir = rng.chance(0.5) ? 1 : -1;
+              puck.vx = dir * 240;
+              puck.vy = rng.range(-120, 120);
+            }
+            events.push({ type: 'whoosh', pitch: 1.1 });
+            events.push({ type: 'sparkle', x: puck.x, y: puck.y, count: 6, color: PALETTE.glacierLight });
+          }
+        } else {
+          puck.stuckTimer = Math.max(0, puck.stuckTimer - dt * 2);
+        }
+
+        // Record smooth icy trail
+        puck.trail.push({ x: puck.x, y: puck.y });
+        if (puck.trail.length > MAX_TRAIL_LEN) {
+          puck.trail.shift();
+        }
+      }
+    }
+
+    const finished = hitTarget || elapsedSec >= prev.durationSec;
+    if (finished) {
+      events.push({ type: 'horn', kind: 'finish' });
+    }
+
+    return {
+      state: {
+        paddles,
+        puck,
+        bumpers,
+        kickoffTimer,
+        kickoffSide,
+        goalFlashTimer,
+        lastGoalSeat,
+        elapsedSec: Math.min(prev.durationSec, elapsedSec),
+        durationSec: prev.durationSec,
+        frenzy,
+        frenzyTriggered,
+        lastCountdownSec,
+        totalGoals,
+        finished,
+      },
+      events,
+      finished,
+    };
+  },
+
+  computeBotInput(state, seatIndex, profile, rng) {
+    return computeHockeyBotInput(state, seatIndex, profile, rng);
+  },
+
+  getHudState(state): GameHudState {
+    return {
+      scores: [state.paddles[0].score, state.paddles[1].score],
+      timeLeftSec: Math.max(0, state.durationSec - state.elapsedSec),
+      totalDurationSec: state.durationSec,
+      frenzy: state.frenzy,
+      targetScore: TARGET_SCORE,
+    };
+  },
+
+  getResults(state): RoundResult {
+    const scores = [state.paddles[0].score, state.paddles[1].score];
+    const { rankings, winnerSeatIndices } = computeRankings(scores);
+    return {
+      scores,
+      rankings,
+      winnerSeatIndices,
+      durationSec: state.elapsedSec,
+      stats: {
+        totalGoals: state.totalGoals,
+        totalHits: state.paddles[0].hits + state.paddles[1].hits,
+        totalSaves: state.paddles[0].saves + state.paddles[1].saves,
+      },
+    };
+  },
+
+  render(ctx, state, view, art) {
+    renderFjordHockey(ctx, state, view, art);
+  },
+
   renderCardArt(ctx, w, h, art) {
-    ctx.fillStyle = PALETTE.glacierLight;
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = PALETTE.skyTop;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(w / 2, 0);
-    ctx.lineTo(w / 2, h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.22, 0, Math.PI * 2);
-    ctx.stroke();
-    art.drawWoodenShield(ctx, w * 0.25, h * 0.56, 20, '#E5484D');
-    art.drawWoodenShield(ctx, w * 0.75, h * 0.44, 20, '#2563EB');
-    ctx.beginPath();
-    ctx.arc(w * 0.52, h * 0.5, 11, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.gold;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
+    renderFjordHockeyCardArt(ctx, w, h, art);
   },
 });
