@@ -5,7 +5,7 @@
 - Web: https://snotalabs.com/viking-games/ (preview: https://preview.snotalabs.com/viking-games/)
 - Legal: https://snotalabs.com/viking-games/support/ and https://snotalabs.com/viking-games/privacy/
 - Workflows: `.github/workflows/`
-- Ops docs: `ops/invariants.md`, `ops/kickoff_prompt.md` and `ops/DEPLOY.md`
+- Ops docs: `AGENTS.md`, `ops/kickoff_prompt.md` and `ops/DEPLOY.md`
 
 ## Feedback API
 

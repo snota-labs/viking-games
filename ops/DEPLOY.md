@@ -19,17 +19,17 @@ Run from the repo checkout on the target host after merging to `main`.
 
 3. Create runtime directories with least-privilege modes:
    ```bash
-   sudo install -d -m 0755 -o root -g root /opt/viking-ops
+   sudo install -d -m 0750 -o root -g viking-collector /opt/viking-ops
    sudo install -d -m 0700 -o root -g root /var/lib/viking-loop
    sudo install -d -m 0750 -o root -g "$(id -gn)" /var/log/viking-bot
    sudo install -d -m 2770 -o root -g viking-inbox /var/lib/viking-inbox /var/lib/viking-inbox/pending /var/lib/viking-inbox/done /var/lib/viking-inbox/failed
    ```
 
-4. Install ops scripts and invariants with explicit modes:
+4. Install ops scripts with explicit modes (invariants live in owner-locked repo-root `AGENTS.md`, restored from `origin/main` before every scheduled run):
    ```bash
+   sudo rm -f /opt/viking-ops/invariants.md
    sudo install -m 0700 -o root -g root ops/viking-loop.py /opt/viking-ops/viking-loop.py
    sudo install -m 0750 -o root -g viking-collector ops/collector.py /opt/viking-ops/collector.py
-   sudo install -m 0644 -o root -g root ops/invariants.md /opt/viking-ops/invariants.md
    ```
 
 5. Prepare web and legal directories, install legal pages and configure Caddy:
@@ -43,16 +43,7 @@ Run from the repo checkout on the target host after merging to `main`.
    ```
    Apply `ops/caddy/viking-games.caddy` into `/etc/caddy/Caddyfile`, run `sudo caddy validate --config /etc/caddy/Caddyfile` and reload Caddy.
 
-6. Symlink immutable invariants into `viking-bot` and lock `rules/`:
-   ```bash
-   sudo -u viking-bot mkdir -p /home/viking-bot/.gemini/config
-   sudo chattr -i /home/viking-bot/.gemini/config/rules 2>/dev/null || true
-   sudo install -d -m 0750 -o root -g viking-bot /home/viking-bot/.gemini/config/rules
-   sudo ln -sfn /opt/viking-ops/invariants.md /home/viking-bot/.gemini/config/rules/invariants.md
-   sudo chattr +i /home/viking-bot/.gemini/config/rules
-   ```
-
-7. Install and start the systemd units (the loop starts disarmed):
+6. Install and start the systemd units (the loop starts disarmed):
    ```bash
    sudo install -m 0644 -o root -g root ops/systemd/viking-feedback.service /etc/systemd/system/viking-feedback.service
    sudo install -m 0644 -o root -g root ops/systemd/viking-loop.service /etc/systemd/system/viking-loop.service
