@@ -55,6 +55,18 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag commit is merged into origin/main
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --no-tags origin refs/heads/main
+          TAG_COMMIT=$(git rev-parse --verify "${GITHUB_SHA}^{commit}")
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" FETCH_HEAD; then
+            echo "ERROR: Tag $GITHUB_REF ($TAG_COMMIT) is not merged into origin/main" >&2
+            exit 1
+          fi
 
       - name: Detect Capacitor iOS project
         id: detect
