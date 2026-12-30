@@ -1,0 +1,1 @@
+Run a proactive improvement pass on Viking Games. Pick one high-impact improvement (polishing an existing game, improving UX or balance, addressing backlog ideas, building a new mini-game or anything else that improves the game now or in the future), verify builds, tests and screenshots, then ship cleanly.

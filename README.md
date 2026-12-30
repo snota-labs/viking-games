@@ -4,5 +4,14 @@
 
 - Web: https://snotalabs.com/viking-games/ (preview: https://preview.snotalabs.com/viking-games/)
 - Legal: https://snotalabs.com/viking-games/support/ and https://snotalabs.com/viking-games/privacy/
-- CI and iOS release workflows: `.github/workflows/`
-- Ops and autonomous loop: `snota-labs/viking-games-ops`
+- Workflows: `.github/workflows/`
+- Ops docs: `ops/BOT.md`, `ops/prompts/` and `ops/DEPLOY.md`
+
+## Feedback API
+
+`POST /viking-games/api/feedback` accepts JSON up to `750 KB`:
+
+- `category`: required string in `bug`, `difficulty`, `controls`, `visuals`, `idea` or `other`
+- `message`: optional string up to `300` chars
+- `context`: optional free-form JSON up to `4 KB` serialized
+- `screenshot_png_b64`: optional base64 PNG up to `500 KB` decoded

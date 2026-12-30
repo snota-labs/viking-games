@@ -2,7 +2,6 @@ name: iOS Build, TestFlight & App Store
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -40,7 +39,7 @@ jobs:
       - name: Assert allowed ref
         run: |
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ "$GITHUB_REF" != "refs/heads/main" ] && [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
               echo "ERROR: Disallowed push ref: $GITHUB_REF" >&2
               exit 1
             fi
@@ -56,6 +55,18 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag commit is merged into origin/main
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --no-tags origin refs/heads/main
+          TAG_COMMIT=$(git rev-parse --verify "${GITHUB_SHA}^{commit}")
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" FETCH_HEAD; then
+            echo "ERROR: Tag $GITHUB_REF ($TAG_COMMIT) is not merged into origin/main" >&2
+            exit 1
+          fi
 
       - name: Detect Capacitor iOS project
         id: detect
@@ -318,7 +329,7 @@ jobs:
     permissions: {}
     if: |
       needs.build-ios.outputs.has_ios == 'true' && (
-        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.upload_testflight == true || inputs.submit_appstore == true))
       )
     env:
@@ -330,7 +341,7 @@ jobs:
       - name: Assert allowed ref and team ID
         run: |
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            if [ "$GITHUB_REF" != "refs/heads/main" ] && [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
               echo "ERROR: Disallowed push ref: $GITHUB_REF" >&2
               exit 1
             fi
@@ -657,8 +668,8 @@ jobs:
 
       - name: Idempotent TestFlight upload
         if: |
-          github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true)
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload_testflight == true)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID_V3 }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
@@ -741,7 +752,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID_V3 }}
           BUILD_NUM: ${{ steps.archive.outputs.build_num }}
           SHORT_VER: ${{ steps.archive.outputs.short_version }}
-          DID_UPLOAD_TESTFLIGHT: ${{ github.event_name == 'push' || inputs.upload_testflight == true }}
+          DID_UPLOAD_TESTFLIGHT: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload_testflight == true) }}
         run: |
           PYTHONPATH="$RUNNER_TEMP" python3 - <<'PY'
           import datetime
