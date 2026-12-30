@@ -27,7 +27,6 @@ Run from the repo checkout on the target host after merging to `main`.
 
 4. Install ops scripts with explicit modes (invariants live in owner-locked repo-root `AGENTS.md`, restored from `origin/main` before every scheduled run):
    ```bash
-   sudo rm -f /opt/viking-ops/invariants.md
    sudo install -m 0700 -o root -g root ops/viking-loop.py /opt/viking-ops/viking-loop.py
    sudo install -m 0750 -o root -g viking-collector ops/collector.py /opt/viking-ops/collector.py
    ```

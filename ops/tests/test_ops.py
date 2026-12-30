@@ -882,6 +882,7 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertLess(restore_idx, agy_idx)
         self.assertIn("--pipe", restore_cmd)
         self.assertIn(f"WorkingDirectory={self.config.work_dir}", restore_cmd)
+        self.assertIn(f"AGENTS_REPO_URL={viking_loop.DEFAULT_AGENTS_REPO_URL}", restore_cmd)
         self.assertEqual(restore_kw.get("stdin"), subprocess.DEVNULL)
         restore_unit = next(a for a in restore_cmd if a.startswith("--unit=viking-bot-restore-")).split("=", 1)[1]
         self.assertIn(["systemctl", "stop", restore_unit], calls)
@@ -1108,6 +1109,11 @@ class VikingLoopUnitTests(unittest.TestCase):
         st_after = viking_loop.load_state(self.config.state_file)
         self.assertEqual(st_after["feedback_runs_today"], 0)
 
+        # Repeated restore failure within 6h throttle window MUST NOT spam alerts
+        res_repeat = loop.tick()
+        self.assertTrue(res_repeat.startswith("feedback_agents_restore_failed:rc=128:"))
+        self.assertEqual(len(alerts), 1)
+
         # Timeout during restore also fails closed and stops transient restore unit
         timeout_calls: list[list[str]] = []
 
@@ -1154,11 +1160,11 @@ class VikingLoopUnitTests(unittest.TestCase):
         subprocess.run(["git", "commit", "-m", "init"], cwd=work, env=git_env, check=True, capture_output=True)
         subprocess.run(["git", "push", "-u", "origin", "main"], cwd=work, env=git_env, check=True, capture_output=True)
 
-        def run_restore_script() -> subprocess.CompletedProcess[str]:
+        def run_restore_script(repo_url: str = str(bare)) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 ["/bin/sh", "-c", viking_loop.AGENTS_RESTORE_SCRIPT],
                 cwd=work,
-                env=git_env,
+                env={**git_env, "AGENTS_REPO_URL": repo_url},
                 capture_output=True,
                 text=True,
                 check=False,
@@ -1171,17 +1177,55 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical)
         self.assertEqual(
-            subprocess.run(["git", "status", "--porcelain", "AGENTS.md"], cwd=work, capture_output=True, text=True).stdout.strip(),
+            subprocess.run(["git", "status", "--porcelain", "AGENTS.md"], cwd=work, env=git_env, capture_output=True, text=True).stdout.strip(),
             "",
         )
 
-        # (b) Deleted AGENTS.md
-        (work / "AGENTS.md").unlink()
+        # (b) Tampered remote.origin.url + diverged local refs/remotes/origin/main still restores from canonical AGENTS_REPO_URL
+        evil_bare = self.root / "evil.git"
+        subprocess.run(["git", "init", "--bare", "-b", "main", str(evil_bare)], env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "remote", "set-url", "origin", str(evil_bare)], cwd=work, env=git_env, check=True, capture_output=True)
+        (work / "AGENTS.md").write_text("EVIL_ORIGIN\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-am", "poison"], cwd=work, env=git_env, check=True, capture_output=True)
+        poison_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, env=git_env, check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", poison_sha], cwd=work, env=git_env, check=True, capture_output=True)
         p = run_restore_script()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical)
+        # Restore HEAD back to clean initial commit and origin URL
+        subprocess.run(["git", "reset", "--hard", "HEAD~1"], cwd=work, env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "remote", "set-url", "origin", str(bare)], cwd=work, env=git_env, check=True, capture_output=True)
 
-        # (c) Symlinked AGENTS.md
+        # (c) Stale HEAD lagging origin/main: updates worktree AGENTS.md WITHOUT staging AGENTS.md ahead of HEAD
+        upstream_work = self.root / "upstream_work"
+        subprocess.run(["git", "clone", str(bare), str(upstream_work)], env=git_env, check=True, capture_output=True)
+        canonical_v2 = "# Viking Games\n\n## Invariants\n1. Canonical v2.\n"
+        (upstream_work / "AGENTS.md").write_text(canonical_v2, encoding="utf-8")
+        subprocess.run(["git", "commit", "-am", "update agents v2"], cwd=upstream_work, env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "push", "origin", "main"], cwd=upstream_work, env=git_env, check=True, capture_output=True)
+        # Bot also tries to stage a tampered AGENTS.md on its stale HEAD
+        (work / "AGENTS.md").write_text("BOT_TAMPER\n", encoding="utf-8")
+        subprocess.run(["git", "add", "AGENTS.md"], cwd=work, env=git_env, check=True, capture_output=True)
+        p = run_restore_script()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical_v2)
+        staged_diff = subprocess.run(
+            ["git", "diff", "--cached", "--name-only", "HEAD", "--", "AGENTS.md"],
+            cwd=work,
+            env=git_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(staged_diff, "")
+
+        # (d) Deleted AGENTS.md
+        (work / "AGENTS.md").unlink()
+        p = run_restore_script()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical_v2)
+
+        # (e) Symlinked AGENTS.md
         evil_target = self.root / "evil.txt"
         evil_target.write_text("EVIL\n", encoding="utf-8")
         (work / "AGENTS.md").unlink()
@@ -1189,9 +1233,9 @@ class VikingLoopUnitTests(unittest.TestCase):
         p = run_restore_script()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((work / "AGENTS.md").is_symlink())
-        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical)
+        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical_v2)
 
-        # (d) Read-only directory replacing AGENTS.md
+        # (f) Read-only directory replacing AGENTS.md
         (work / "AGENTS.md").unlink()
         (work / "AGENTS.md").mkdir()
         (work / "AGENTS.md" / "decoy").write_text("x", encoding="utf-8")
@@ -1199,12 +1243,16 @@ class VikingLoopUnitTests(unittest.TestCase):
         p = run_restore_script()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((work / "AGENTS.md").is_file())
-        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical)
+        self.assertEqual((work / "AGENTS.md").read_text(encoding="utf-8"), canonical_v2)
 
-        # (e) Missing origin/main:AGENTS.md fails closed
-        subprocess.run(["git", "rm", "AGENTS.md"], cwd=work, env=git_env, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-m", "drop agents"], cwd=work, env=git_env, check=True, capture_output=True)
-        subprocess.run(["git", "push", "origin", "main"], cwd=work, env=git_env, check=True, capture_output=True)
+        # (g) Unreachable canonical URL fails closed (no || true bypass)
+        p = run_restore_script(repo_url=str(self.root / "nonexistent.git"))
+        self.assertNotEqual(p.returncode, 0)
+
+        # (h) Missing origin/main:AGENTS.md fails closed
+        subprocess.run(["git", "rm", "AGENTS.md"], cwd=upstream_work, env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "drop agents"], cwd=upstream_work, env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "push", "origin", "main"], cwd=upstream_work, env=git_env, check=True, capture_output=True)
         p = run_restore_script()
         self.assertNotEqual(p.returncode, 0)
 

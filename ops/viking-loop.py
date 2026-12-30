@@ -27,6 +27,7 @@ DEFAULT_STATE_DIR = Path("/var/lib/viking-loop")
 DEFAULT_LOG_DIR = Path("/var/log/viking-bot")
 DEFAULT_INBOX_DIR = Path("/var/lib/viking-inbox")
 DEFAULT_WORK_DIR = Path("/home/viking-bot/src/viking-games")
+DEFAULT_AGENTS_REPO_URL = "https://github.com/snota-labs/viking-games.git"
 DEFAULT_AGY_BIN = Path("/usr/local/bin/agy")
 DEFAULT_DREAM_SCRIPT = Path(
     "/home/viking-bot/.gemini/config/plugins/common-memory/scripts/dream.sh"
@@ -70,19 +71,25 @@ RESTORE_TIMEOUT_SEC = 60
 
 AGENTS_RESTORE_SCRIPT = (
     "set -eu\n"
+    "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= "
+    'fetch --no-tags "$AGENTS_REPO_URL" +refs/heads/main:refs/remotes/origin/main\n'
+    "EXPECTED_OID=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
+    "rev-parse --verify FETCH_HEAD:AGENTS.md)\n"
+    "rm -rf -- .AGENTS.md.tmp\n"
     "git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
-    "fetch --no-tags origin refs/heads/main:refs/remotes/origin/main || true\n"
-    "git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
-    "rev-parse --verify origin/main:AGENTS.md >/dev/null\n"
+    'cat-file blob "$EXPECTED_OID" > .AGENTS.md.tmp\n'
+    "test -s .AGENTS.md.tmp\n"
     "if [ -e AGENTS.md ] || [ -L AGENTS.md ]; then "
     "chmod -R u+w -- AGENTS.md 2>/dev/null || true; rm -rf -- AGENTS.md; fi\n"
-    "git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
-    "restore --source=origin/main --staged --worktree -- AGENTS.md\n"
+    "mv -f -- .AGENTS.md.tmp AGENTS.md\n"
     "test ! -L AGENTS.md && test -f AGENTS.md && test -s AGENTS.md\n"
+    "ACTUAL_OID=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
+    "hash-object --no-filters -- AGENTS.md)\n"
+    'test "$ACTUAL_OID" = "$EXPECTED_OID"\n'
     "git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
-    "diff --quiet origin/main -- AGENTS.md\n"
-    "git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
-    "diff --cached --quiet origin/main -- AGENTS.md\n"
+    "reset -q HEAD -- AGENTS.md\n"
+    "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c diff.external= "
+    "diff --cached --no-ext-diff --quiet HEAD -- AGENTS.md\n"
 )
 
 STATIC_TRIGGERS: dict[str, str] = {
@@ -128,6 +135,7 @@ class LoopConfig:
     log_dir: Path = DEFAULT_LOG_DIR
     inbox_dir: Path = DEFAULT_INBOX_DIR
     work_dir: Path = DEFAULT_WORK_DIR
+    agents_repo_url: str = DEFAULT_AGENTS_REPO_URL
     agy_bin: Path = DEFAULT_AGY_BIN
     dream_script: Path = DEFAULT_DREAM_SCRIPT
     alert_webhook_url: str | None = None
@@ -161,6 +169,9 @@ class LoopConfig:
             log_dir=Path(os.environ.get("VIKING_LOG_DIR", str(DEFAULT_LOG_DIR))),
             inbox_dir=Path(os.environ.get("VIKING_INBOX_DIR", str(DEFAULT_INBOX_DIR))),
             work_dir=Path(os.environ.get("VIKING_WORK_DIR", str(DEFAULT_WORK_DIR))),
+            agents_repo_url=os.environ.get(
+                "VIKING_AGENTS_REPO_URL", DEFAULT_AGENTS_REPO_URL
+            ),
             agy_bin=Path(os.environ.get("VIKING_AGY_BIN", str(DEFAULT_AGY_BIN))),
             dream_script=Path(
                 os.environ.get("VIKING_DREAM_SCRIPT", str(DEFAULT_DREAM_SCRIPT))
@@ -186,6 +197,7 @@ def default_state() -> dict[str, Any]:
         "last_dream_day": None,
         "attempts": {},
         "last_quota_alert_at": {},
+        "last_restore_alert_at": {},
     }
 
 
@@ -203,6 +215,8 @@ def load_state(state_file: Path) -> dict[str, Any]:
         state["attempts"] = {}
     if not isinstance(state.get("last_quota_alert_at"), dict):
         state["last_quota_alert_at"] = {}
+    if not isinstance(state.get("last_restore_alert_at"), dict):
+        state["last_restore_alert_at"] = {}
     return state
 
 
@@ -411,6 +425,7 @@ def build_agents_restore_cmd(config: LoopConfig, *, unit_name: str) -> list[str]
         runtime_max_sec=RESTORE_TIMEOUT_SEC,
         memory_max="512M",
         include_inbox_group=False,
+        extra_env={"AGENTS_REPO_URL": config.agents_repo_url},
         pipe=True,
     )
 
@@ -606,6 +621,23 @@ class VikingLoop:
             event="quota_floor_hit",
             mode=mode,
             detail=reason,
+            now=now,
+        )
+
+    def _maybe_alert_restore_failed(
+        self, state: dict[str, Any], mode: str, reason: str, now: dt.datetime
+    ) -> None:
+        last_map = state.setdefault("last_restore_alert_at", {})
+        last_ts = last_map.get(mode)
+        now_ts = now.timestamp()
+        if isinstance(last_ts, (int, float)) and (now_ts - last_ts) < QUOTA_ALERT_THROTTLE_SEC:
+            return
+        last_map[mode] = now_ts
+        self.alert_fn(
+            self.config,
+            event="agents_restore_failed",
+            mode=mode,
+            detail=f"Failed restoring AGENTS.md from {self.config.agents_repo_url}: {reason}",
             now=now,
         )
 
@@ -815,13 +847,7 @@ class VikingLoop:
 
                 restored, restore_reason = self._restore_agents_md(ts_label)
                 if not restored:
-                    self.alert_fn(
-                        self.config,
-                        event="agents_restore_failed",
-                        mode=mode,
-                        detail=f"Failed restoring AGENTS.md from origin/main: {restore_reason}",
-                        now=now,
-                    )
+                    self._maybe_alert_restore_failed(state, mode, restore_reason, now)
                     save_state(self.config.state_file, state)
                     return f"{mode}_agents_restore_failed:{restore_reason}"
 
