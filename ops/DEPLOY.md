@@ -20,15 +20,19 @@ Run from the repo checkout on the target host after merging to `main`.
 3. Create runtime directories with least-privilege modes:
    ```bash
    sudo install -d -m 0750 -o root -g viking-collector /opt/viking-ops
+   sudo install -d -m 0700 -o root -g root /opt/viking-ops/prompts
    sudo install -d -m 0700 -o root -g root /var/lib/viking-loop
    sudo install -d -m 0750 -o root -g "$(id -gn)" /var/log/viking-bot
    sudo install -d -m 2770 -o root -g viking-inbox /var/lib/viking-inbox /var/lib/viking-inbox/pending /var/lib/viking-inbox/done /var/lib/viking-inbox/failed
    ```
 
-4. Install ops scripts and immutable bot rules with explicit modes:
+4. Install ops scripts, loop prompts and immutable bot rules with explicit modes:
    ```bash
    sudo install -m 0700 -o root -g root ops/viking-loop.py /opt/viking-ops/viking-loop.py
    sudo install -m 0750 -o root -g viking-collector ops/collector.py /opt/viking-ops/collector.py
+   sudo install -m 0600 -o root -g root ops/prompts/feedback.md /opt/viking-ops/prompts/feedback.md
+   sudo install -m 0600 -o root -g root ops/prompts/improve.md /opt/viking-ops/prompts/improve.md
+   sudo install -m 0600 -o root -g root ops/prompts/meta.md /opt/viking-ops/prompts/meta.md
    sudo -u viking-bot mkdir -p /home/viking-bot/.gemini
    sudo chattr -i /home/viking-bot/.gemini/GEMINI.md 2>/dev/null || true
    sudo install -m 0444 -o root -g root ops/BOT.md /home/viking-bot/.gemini/GEMINI.md

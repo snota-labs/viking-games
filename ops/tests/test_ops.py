@@ -707,6 +707,7 @@ class VikingLoopUnitTests(unittest.TestCase):
             log_dir=self.log_dir,
             inbox_dir=self.inbox_dir,
             work_dir=Path("/home/viking-bot/src/viking-games"),
+            prompts_dir=REPO_ROOT / "prompts",
             agy_bin=Path("/usr/local/bin/agy"),
             dream_script=self.dream_script,
             xdg_runtime_dir=None,
@@ -743,14 +744,16 @@ class VikingLoopUnitTests(unittest.TestCase):
         return p
 
     def test_arm_disarm_defaults(self) -> None:
-        for mode, prompt in viking_loop.STATIC_TRIGGERS.items():
+        prompts = {mode: viking_loop.load_prompt(self.config, mode) for mode in viking_loop.PROMPT_FILES}
+        for mode, prompt in prompts.items():
             self.assertNotIn("PLAYBOOK.md", prompt, f"Unexpected PLAYBOOK.md in {mode}")
             self.assertNotIn("AGENTS.md", prompt, f"Unexpected AGENTS.md in {mode}")
             self.assertIn("your global rules", prompt, f"Missing global rules ref in {mode}")
             self.assertIn("your memory", prompt, f"Missing memory ref in {mode}")
-        self.assertIn("fixed, deferred or declined", viking_loop.STATIC_TRIGGERS["feedback"])
-        self.assertIn("proactive improvement pass", viking_loop.STATIC_TRIGGERS["idle"])
-        self.assertIn("meta self-review pass", viking_loop.STATIC_TRIGGERS["meta"])
+        self.assertIn("fixed, deferred or declined", prompts["feedback"])
+        self.assertIn("proactive improvement pass", prompts["idle"])
+        self.assertIn("building a new mini-game", prompts["idle"])
+        self.assertIn("meta self-review pass", prompts["meta"])
         loop = viking_loop.VikingLoop(self.config, now_fn=lambda: self.now)
         self.assertEqual(loop.tick(), "disarmed")
         state = loop.set_armed(True)
@@ -1051,6 +1054,64 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertEqual(len(remaining), 30)
         self.assertNotIn("20261228T000000Z_idle.log", remaining)
         self.assertIn("20261228T000034Z_idle.log", remaining)
+
+    def test_load_prompt_fail_closed_and_throttled_alert(self) -> None:
+        bad_prompts = self.root / "bad_prompts"
+        bad_prompts.mkdir()
+
+        # 1. Missing prompt file fails closed without running agy and throttles repeat alerts
+        missing_cfg = dataclasses.replace(self.config, prompts_dir=bad_prompts)
+        with self.assertRaises(ValueError):
+            viking_loop.load_prompt(missing_cfg, "feedback")
+
+        alerts: list[dict] = []
+
+        def fail_if_called(cmd, **kwargs):
+            raise AssertionError(f"Should not execute {cmd} when prompt load fails")
+
+        loop = viking_loop.VikingLoop(
+            missing_cfg,
+            run_fn=fail_if_called,
+            now_fn=lambda: self.now,
+            alert_fn=lambda cfg, **kw: alerts.append(kw),
+        )
+        loop.set_armed(True)
+        st = viking_loop.load_state(missing_cfg.state_file)
+        st["last_run_at"] = self.now.timestamp() - 3600
+        st["last_dream_day"] = self.now.date().isoformat()
+        viking_loop.save_state(missing_cfg.state_file, st)
+        self._add_ticket("t1.json", age_sec=20 * 60)
+
+        res1 = loop.tick()
+        self.assertTrue(res1.startswith("feedback_prompt_error:"))
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["event"], "prompt_load_failed")
+        self.assertEqual(viking_loop.load_state(missing_cfg.state_file)["feedback_runs_today"], 0)
+
+        # Second tick within 6h throttle window does NOT fire duplicate alert
+        res2 = loop.tick()
+        self.assertTrue(res2.startswith("feedback_prompt_error:"))
+        self.assertEqual(len(alerts), 1)
+
+        # 2. Empty/whitespace-only prompt file fails closed
+        (bad_prompts / "feedback.md").write_text("   \n\t\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            viking_loop.load_prompt(missing_cfg, "feedback")
+
+        # 3. Symlinked prompt file fails closed
+        real_target = self.root / "target.md"
+        real_target.write_text("Valid text", encoding="utf-8")
+        (bad_prompts / "feedback.md").unlink()
+        (bad_prompts / "feedback.md").symlink_to(real_target)
+        with self.assertRaises(ValueError):
+            viking_loop.load_prompt(missing_cfg, "feedback")
+
+        # 4. Symlinked prompts_dir fails closed
+        symlink_dir = self.root / "symlink_prompts"
+        symlink_dir.symlink_to(REPO_ROOT / "prompts")
+        sym_cfg = dataclasses.replace(self.config, prompts_dir=symlink_dir)
+        with self.assertRaises(ValueError):
+            viking_loop.load_prompt(sym_cfg, "feedback")
 
 
 if __name__ == "__main__":
