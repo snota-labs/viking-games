@@ -380,7 +380,7 @@ function drawSerpentHeadCrest(
   ctx.lineCap = 'round';
 
   if (spec.helmet === 'horns') {
-    // Astrid: curved Nordic horns on sides of head
+    // Seat 0: curved Nordic horns on sides of head
     for (const side of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(-r * 0.15, side * r * 0.72);
@@ -392,7 +392,7 @@ function drawSerpentHeadCrest(
       ctx.stroke();
     }
   } else if (spec.helmet === 'wings') {
-    // Bjorn: feathered white Viking wing crests
+    // Seat 1: feathered white Viking wing crests
     for (const side of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(r * 0.1, side * r * 0.72);
@@ -406,14 +406,14 @@ function drawSerpentHeadCrest(
       ctx.stroke();
     }
   } else if (spec.helmet === 'beanie') {
-    // Freja: cozy cream pom-pom tuft on crown + cuff stripe
+    // Seat 2: cozy cream pom-pom tuft on crown + cuff stripe
     ctx.beginPath();
     ctx.arc(-r * 0.72, 0, r * 0.4, 0, Math.PI * 2);
     ctx.fillStyle = PALETTE.parchment;
     ctx.fill();
     ctx.stroke();
   } else {
-    // Olaf: cute wooden antler crest
+    // Seat 3: cute wooden antler crest
     ctx.strokeStyle = PALETTE.woodPine;
     ctx.lineWidth = 3.4;
     for (const side of [-1, 1]) {
@@ -529,7 +529,7 @@ function drawSerpent(
   ctx.save();
   ctx.translate(serpent.x, serpent.y);
 
-  // Player 0 subtle golden tracking halo so kids always spot Astrid instantly
+  // Player 0 subtle golden tracking halo so kids always spot P1 instantly
   if (serpent.seatIndex === 0) {
     ctx.beginPath();
     ctx.arc(0, 0, HEAD_RADIUS + 8, 0, Math.PI * 2);
@@ -671,7 +671,7 @@ export function renderSeaSerpent(
     drawCollectible(ctx, item, view.timeSec, art, view.rotatedArena);
   }
 
-  // Draw AI serpents first, Player 0 (Astrid) on top so player always stays clearly visible
+  // Draw AI serpents first, Player 0 (P1) on top so player always stays clearly visible
   for (let i = state.serpents.length - 1; i >= 0; i--) {
     drawSerpent(ctx, state.serpents[i]!, view.timeSec, art);
   }

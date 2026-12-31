@@ -1,20 +1,9 @@
 import {
   buildFeedbackPayload,
-  FEEDBACK_CATEGORIES,
   MAX_MESSAGE_CHARS,
   submitFeedback,
-  type FeedbackCategory,
 } from '../app/feedback.ts';
-import type { I18n, I18nKey } from '../i18n/index.ts';
-
-const CATEGORY_KEYS: Record<FeedbackCategory, I18nKey> = {
-  bug: 'feedbackCat_bug',
-  difficulty: 'feedbackCat_difficulty',
-  controls: 'feedbackCat_controls',
-  visuals: 'feedbackCat_visuals',
-  idea: 'feedbackCat_idea',
-  other: 'feedbackCat_other',
-};
+import type { I18n } from '../i18n/index.ts';
 
 export interface FeedbackModalOptions {
   context: Record<string, unknown>;
@@ -29,7 +18,7 @@ export function renderFeedbackModal(
   opts: FeedbackModalOptions,
 ): HTMLElement {
   const { i18n } = opts;
-  let selectedCategory: FeedbackCategory = 'idea';
+  const hasScreenshot = opts.screenshotPngB64.length > 0;
   let submitting = false;
 
   const overlay = document.createElement('div');
@@ -64,37 +53,13 @@ export function renderFeedbackModal(
   sub.className = 'vg-modal-sub';
   sub.textContent = i18n.t('feedbackSubtitle');
 
-  // 1-tap category chips
-  const chips = document.createElement('div');
-  chips.className = 'vg-chip-grid';
-  const chipButtons: HTMLButtonElement[] = [];
-
-  for (const cat of FEEDBACK_CATEGORIES) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `vg-chip${cat === selectedCategory ? ' is-selected' : ''}`;
-    chip.dataset.category = cat;
-    chip.setAttribute('aria-pressed', String(cat === selectedCategory));
-    chip.textContent = i18n.t(CATEGORY_KEYS[cat]);
-    chip.addEventListener('click', () => {
-      selectedCategory = cat;
-      for (const b of chipButtons) {
-        const active = b.dataset.category === selectedCategory;
-        b.classList.toggle('is-selected', active);
-        b.setAttribute('aria-pressed', String(active));
-      }
-    });
-    chipButtons.push(chip);
-    chips.appendChild(chip);
-  }
-
-  // Optional short note (<= 300 chars)
+  // Direct free-text input (<= 300 chars), zero category friction
   const noteWrap = document.createElement('div');
   noteWrap.className = 'vg-note-wrap';
 
   const textarea = document.createElement('textarea');
   textarea.className = 'vg-textarea';
-  textarea.rows = 3;
+  textarea.rows = 4;
   textarea.maxLength = MAX_MESSAGE_CHARS;
   textarea.placeholder = i18n.t('feedbackPlaceholder');
   textarea.setAttribute('aria-label', i18n.t('feedbackPlaceholder'));
@@ -103,22 +68,12 @@ export function renderFeedbackModal(
   counter.className = 'vg-char-count';
   counter.textContent = `0 / ${MAX_MESSAGE_CHARS}`;
 
-  textarea.addEventListener('input', () => {
-    if (textarea.value.length > MAX_MESSAGE_CHARS) {
-      textarea.value = textarea.value.slice(0, MAX_MESSAGE_CHARS);
-    }
-    counter.textContent = `${textarea.value.length} / ${MAX_MESSAGE_CHARS}`;
-  });
-  textarea.addEventListener('blur', () => {
-    window.scrollTo(0, 0);
-  });
-
   noteWrap.append(textarea, counter);
 
   // Snapshot status badge
   const snapBadge = document.createElement('div');
   snapBadge.className = 'vg-snap-badge';
-  snapBadge.hidden = !opts.screenshotPngB64;
+  snapBadge.hidden = !hasScreenshot;
   snapBadge.textContent = `📷 ${i18n.t('feedbackScreenshotReady')}`;
 
   // Status banner
@@ -137,6 +92,22 @@ export function renderFeedbackModal(
   sendBtn.dataset.action = 'submit-feedback';
   sendBtn.textContent = i18n.t('feedbackSend');
 
+  const syncSendDisabled = (): void => {
+    sendBtn.disabled = submitting || (!hasScreenshot && textarea.value.trim().length === 0);
+  };
+  syncSendDisabled();
+
+  textarea.addEventListener('input', () => {
+    if (textarea.value.length > MAX_MESSAGE_CHARS) {
+      textarea.value = textarea.value.slice(0, MAX_MESSAGE_CHARS);
+    }
+    counter.textContent = `${textarea.value.length} / ${MAX_MESSAGE_CHARS}`;
+    syncSendDisabled();
+  });
+  textarea.addEventListener('blur', () => {
+    window.scrollTo(0, 0);
+  });
+
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'vg-btn vg-btn-ghost';
@@ -145,14 +116,14 @@ export function renderFeedbackModal(
   cancelBtn.addEventListener('click', handleClose);
 
   sendBtn.addEventListener('click', () => {
-    if (submitting) return;
+    if (submitting || sendBtn.disabled) return;
     submitting = true;
     sendBtn.disabled = true;
     sendBtn.textContent = i18n.t('feedbackSending');
     statusEl.hidden = true;
 
     const payload = buildFeedbackPayload({
-      category: selectedCategory,
+      category: 'other',
       message: textarea.value,
       context: opts.context,
       screenshotPngB64: opts.screenshotPngB64,
@@ -165,8 +136,8 @@ export function renderFeedbackModal(
           handleClose();
         } else {
           submitting = false;
-          sendBtn.disabled = false;
           sendBtn.textContent = i18n.t('feedbackSend');
+          syncSendDisabled();
           statusEl.textContent = i18n.t('feedbackError');
           statusEl.className = 'vg-feedback-status is-error';
           statusEl.hidden = false;
@@ -174,8 +145,8 @@ export function renderFeedbackModal(
       })
       .catch(() => {
         submitting = false;
-        sendBtn.disabled = false;
         sendBtn.textContent = i18n.t('feedbackSend');
+        syncSendDisabled();
         statusEl.textContent = i18n.t('feedbackError');
         statusEl.className = 'vg-feedback-status is-error';
         statusEl.hidden = false;
@@ -183,7 +154,7 @@ export function renderFeedbackModal(
   });
 
   footer.append(sendBtn, cancelBtn);
-  card.append(header, sub, chips, noteWrap, snapBadge, statusEl, footer);
+  card.append(header, sub, noteWrap, snapBadge, statusEl, footer);
   overlay.appendChild(card);
   container.appendChild(overlay);
   return overlay;

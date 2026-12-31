@@ -129,29 +129,6 @@ export function drawVikingAvatar(ctx: CanvasRenderingContext2D, opts: DrawViking
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
 
-  // Braids / beard character flair
-  if (spec.helmet === 'horns') {
-    // Astrid's blonde braids
-    ctx.fillStyle = spec.hairColor;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.lineWidth = lineW * 0.85;
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(side * r * 0.62, r * 0.26, r * 0.16, r * 0.34, side * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-  } else if (spec.helmet === 'wings') {
-    // Bjorn's cheerful ginger beard tuft
-    ctx.beginPath();
-    ctx.arc(0, r * 0.32, r * 0.44, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.fillStyle = spec.hairColor;
-    ctx.fill();
-    ctx.lineWidth = lineW * 0.85;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-  }
-
   // Helmet / Hat silhouette (distinct per seat!)
   ctx.save();
   ctx.lineWidth = lineW;
@@ -220,7 +197,7 @@ export function drawVikingAvatar(ctx: CanvasRenderingContext2D, opts: DrawViking
     ctx.fill();
     ctx.stroke();
   } else {
-    // Olaf's cute reindeer antler cap
+    // Seat 3 cute reindeer antler cap
     for (const side of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(side * r * 0.42, -r * 0.56);

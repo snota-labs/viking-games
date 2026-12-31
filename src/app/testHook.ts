@@ -30,6 +30,7 @@ export interface VikingTestHook {
   getState(): TestStateSnapshot;
   setSeed(seed: number): void;
   skipHint(): void;
+  setLocale(locale: Locale): void;
 }
 
 declare global {

@@ -125,8 +125,8 @@ export class CanvasStage {
         topPad = layout === 'portrait' ? 148 : 88;
         bottomPad = layout === 'portrait' ? 132 : 108;
       } else if (this.humanCount === 2) {
-        topPad = layout === 'portrait' ? 128 : 74;
-        bottomPad = layout === 'portrait' ? 132 : 104;
+        topPad = layout === 'portrait' ? 148 : 74;
+        bottomPad = layout === 'portrait' ? 104 : 104;
       } else {
         topPad = 72;
         bottomPad = layout === 'portrait' ? 120 : 88;

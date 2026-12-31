@@ -39,7 +39,6 @@ export interface VikingCharacterSpec {
   readonly color: string;
   readonly accent: string;
   readonly textOnColor: string;
-  readonly hairColor: string;
   readonly helmet: VikingHelmetStyle;
   readonly emblem: VikingEmblem;
   readonly emblemSymbol: string;
@@ -48,44 +47,40 @@ export interface VikingCharacterSpec {
 export const VIKING_CHARACTERS: readonly VikingCharacterSpec[] = [
   {
     seatIndex: 0,
-    name: 'Astrid',
+    name: 'P1',
     color: '#E5484D',
     accent: '#FCA5A5',
     textOnColor: '#FFF7E6',
-    hairColor: '#F6C343',
     helmet: 'horns',
     emblem: 'star',
     emblemSymbol: '★',
   },
   {
     seatIndex: 1,
-    name: 'Bjorn',
+    name: 'P2',
     color: '#2563EB',
     accent: '#93C5FD',
     textOnColor: '#FFF7E6',
-    hairColor: '#D97706',
     helmet: 'wings',
     emblem: 'triangle',
     emblemSymbol: '▲',
   },
   {
     seatIndex: 2,
-    name: 'Freja',
+    name: 'P3',
     color: '#EAB308',
     accent: '#FEF08A',
     textOnColor: '#2C2230',
-    hairColor: '#8B4513',
     helmet: 'beanie',
     emblem: 'diamond',
     emblemSymbol: '◆',
   },
   {
     seatIndex: 3,
-    name: 'Olaf',
+    name: 'P4',
     color: '#0D9488',
     accent: '#5EEAD4',
     textOnColor: '#FFF7E6',
-    hairColor: '#3E2C27',
     helmet: 'antlers',
     emblem: 'circle',
     emblemSymbol: '●',

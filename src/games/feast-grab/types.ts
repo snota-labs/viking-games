@@ -69,10 +69,10 @@ export const FEAST_PLATTER_CX = 500;
 export const FEAST_PLATTER_CY = 315;
 
 export const FEAST_SEAT_POSITIONS: readonly { readonly x: number; readonly y: number }[] = [
-  { x: 185, y: 485 }, // Seat 0: Astrid (bottom-left)
-  { x: 815, y: 485 }, // Seat 1: Bjorn (bottom-right)
-  { x: 185, y: 140 }, // Seat 2: Freja (top-left)
-  { x: 815, y: 140 }, // Seat 3: Olaf (top-right)
+  { x: 185, y: 485 }, // Seat 0 (bottom-left)
+  { x: 815, y: 485 }, // Seat 1 (bottom-right)
+  { x: 185, y: 140 }, // Seat 2 (top-left)
+  { x: 815, y: 140 }, // Seat 3 (top-right)
 ] as const;
 
 export const GOOD_ITEM_POINTS: Readonly<Record<FeastGoodKind, number>> = {

@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { Device } from '@capacitor/device';
 import { de } from './de.ts';
 import { en, type I18nKey } from './en.ts';
 import { nb } from './nb.ts';
@@ -7,62 +9,108 @@ export type { I18nKey };
 
 export const SUPPORTED_LOCALES: readonly Locale[] = ['en', 'nb', 'de'] as const;
 
-export const LOCALE_LABELS: Record<Locale, string> = {
-  en: 'EN',
-  nb: 'NO',
-  de: 'DE',
-};
-
 const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = {
   en,
   nb,
   de,
 };
 
-const STORAGE_KEY = 'viking_games_locale_v1';
-
-export function normalizeLocale(raw: string | null | undefined): Locale {
-  if (!raw) return 'en';
+/** Maps a BCP-47 language tag to a supported locale, or null if unsupported. */
+export function matchSupportedLocale(raw: string | null | undefined): Locale | null {
+  if (!raw) return null;
   const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
   if (lower.startsWith('nb') || lower.startsWith('nn') || lower.startsWith('no')) {
     return 'nb';
   }
   if (lower.startsWith('de')) {
     return 'de';
   }
+  if (lower.startsWith('en')) {
+    return 'en';
+  }
+  return null;
+}
+
+export function normalizeLocale(raw: string | null | undefined): Locale {
+  return matchSupportedLocale(raw) ?? 'en';
+}
+
+export function getExplicitUrlLocale(search?: string): Locale | null {
+  const rawSearch =
+    search ?? (typeof window !== 'undefined' && window.location ? window.location.search : '');
+  if (!rawSearch) return null;
+  try {
+    const params = new URLSearchParams(rawSearch);
+    return matchSupportedLocale(params.get('lang'));
+  } catch {
+    return null;
+  }
+}
+
+export function detectDeviceLocale(opts?: {
+  languages?: readonly string[];
+  language?: string;
+  intlLocale?: string;
+}): Locale {
+  const candidates: string[] = [];
+
+  if (opts) {
+    if (opts.languages && opts.languages.length > 0) {
+      candidates.push(...opts.languages);
+    }
+    if (opts.language) {
+      candidates.push(opts.language);
+    }
+    if (opts.intlLocale) {
+      candidates.push(opts.intlLocale);
+    }
+  } else {
+    if (typeof navigator !== 'undefined') {
+      if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+        candidates.push(...navigator.languages);
+      }
+      if (navigator.language) {
+        candidates.push(navigator.language);
+      }
+    }
+    try {
+      const resolved = Intl.DateTimeFormat().resolvedOptions().locale;
+      if (resolved) candidates.push(resolved);
+    } catch {
+      // Ignore Intl errors in minimal environments.
+    }
+  }
+
+  for (const tag of candidates) {
+    const match = matchSupportedLocale(tag);
+    if (match) return match;
+  }
   return 'en';
 }
 
 export function detectInitialLocale(): Locale {
-  try {
-    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
-    if (saved === 'en' || saved === 'nb' || saved === 'de') {
-      return saved;
-    }
-  } catch {
-    // Ignore restricted storage environments.
-  }
+  return getExplicitUrlLocale() ?? detectDeviceLocale();
+}
 
-  if (typeof navigator !== 'undefined') {
-    const langs =
-      Array.isArray(navigator.languages) && navigator.languages.length > 0
-        ? navigator.languages
-        : [navigator.language];
-    for (const lang of langs) {
-      if (!lang) continue;
-      const lower = lang.trim().toLowerCase();
-      if (lower.startsWith('nb') || lower.startsWith('nn') || lower.startsWith('no')) {
-        return 'nb';
-      }
-      if (lower.startsWith('de')) {
-        return 'de';
-      }
-      if (lower.startsWith('en')) {
-        return 'en';
-      }
+/**
+ * Queries native iOS/Android preferred system language via Capacitor Device plugin
+ * so native builds respect device language even when WKWebView defaults to English.
+ */
+export async function detectNativeDeviceLocale(): Promise<Locale | null> {
+  try {
+    if (!Capacitor.isNativePlatform()) {
+      return null;
     }
+    const tagRes = await Device.getLanguageTag();
+    const tagMatch = matchSupportedLocale(tagRes?.value);
+    if (tagMatch) return tagMatch;
+
+    const codeRes = await Device.getLanguageCode();
+    return matchSupportedLocale(codeRes?.value);
+  } catch {
+    return null;
   }
-  return 'en';
 }
 
 export class I18n {
@@ -80,13 +128,6 @@ export class I18n {
   setLocale(next: Locale): void {
     if (this.locale === next) return;
     this.locale = next;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, next);
-      }
-    } catch {
-      // Ignore storage errors.
-    }
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next;
     }
