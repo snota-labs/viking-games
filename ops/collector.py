@@ -608,8 +608,9 @@ def call_gemini_quarantine(
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "temperature": 0.0,
-            "maxOutputTokens": 512,
+            "maxOutputTokens": 2048,
             "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
         },
     }
     url = f"{config.gemini_api_base.rstrip('/')}/{config.model}:generateContent"
@@ -633,13 +634,19 @@ def call_gemini_quarantine(
             candidates = parsed.get("candidates")
             if not isinstance(candidates, list) or not candidates:
                 raise ValueError("gemini_empty_candidates")
-            content = candidates[0].get("content", {})
-            resp_parts = content.get("parts", [])
+            candidate0 = candidates[0] if isinstance(candidates[0], dict) else {}
+            finish_reason = str(candidate0.get("finishReason") or "UNKNOWN")
+            content = candidate0.get("content", {})
+            resp_parts = content.get("parts", []) if isinstance(content, dict) else []
             if not isinstance(resp_parts, list) or not resp_parts:
-                raise ValueError("gemini_empty_parts")
+                raise ValueError(f"gemini_empty_parts:{finish_reason}")
             text_out = "".join(
-                str(p.get("text", "")) for p in resp_parts if isinstance(p, dict)
+                str(p.get("text") or "")
+                for p in resp_parts
+                if isinstance(p, dict) and not p.get("thought")
             ).strip()
+            if not text_out:
+                raise ValueError(f"gemini_empty_text:{finish_reason}")
             result = json.loads(text_out)
             if not isinstance(result, dict):
                 raise ValueError("gemini_non_object_json")

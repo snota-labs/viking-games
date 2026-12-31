@@ -561,6 +561,10 @@ class CollectorUnitTests(unittest.TestCase):
             call_count[0] += 1
             self.assertIn("gemini-4-helium:generateContent", req.full_url)
             self.assertEqual(req.get_header("X-goog-api-key"), "cred-secret-key")
+            sent = json.loads(req.data.decode("utf-8"))
+            gen_cfg = sent["generationConfig"]
+            self.assertEqual(gen_cfg["maxOutputTokens"], 2048)
+            self.assertEqual(gen_cfg["thinkingConfig"], {"thinkingBudget": 0})
             if call_count[0] == 1:
                 raise urllib.error.HTTPError(
                     req.full_url, 503, "Unavailable", {}, io.BytesIO(b"busy")
@@ -569,8 +573,13 @@ class CollectorUnitTests(unittest.TestCase):
                 {
                     "candidates": [
                         {
+                            "finishReason": "STOP",
                             "content": {
                                 "parts": [
+                                    {
+                                        "thought": True,
+                                        "text": "internal thought should be ignored",
+                                    },
                                     {
                                         "text": json.dumps(
                                             {
@@ -581,9 +590,9 @@ class CollectorUnitTests(unittest.TestCase):
                                                 "context_notes": "iOS Capacitor app",
                                             }
                                         )
-                                    }
+                                    },
                                 ]
-                            }
+                            },
                         }
                     ]
                 }
@@ -603,6 +612,37 @@ class CollectorUnitTests(unittest.TestCase):
         self.assertTrue(res["safe"])
         self.assertEqual(call_count[0], 2)
         self.assertEqual(sleeps, [0.25])
+
+        # Empty text with MAX_TOKENS surfaces finishReason clearly instead of JSONDecodeError
+        def fake_max_tokens(req, timeout=30):
+            body = json.dumps(
+                {
+                    "candidates": [
+                        {
+                            "finishReason": "MAX_TOKENS",
+                            "content": {
+                                "parts": [
+                                    {"thought": True, "text": "used all tokens thinking"},
+                                    {"text": ""},
+                                ]
+                            },
+                        }
+                    ]
+                }
+            ).encode()
+            return _FakeResp(body)
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_max_tokens):
+            with self.assertRaises(ValueError) as ctx:
+                collector.call_gemini_quarantine(
+                    retry_cfg,
+                    category="bug",
+                    raw_message="truncated test",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        self.assertEqual(str(ctx.exception), "gemini_empty_text:MAX_TOKENS")
 
     def test_post_filter_accepts_all_game_names_and_rejects_injections(self) -> None:
         # Ensure zero false positives on all 6 Viking Games names, semicolons and game rules feedback
