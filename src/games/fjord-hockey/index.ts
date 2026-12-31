@@ -18,6 +18,7 @@ import {
   GOAL_BOTTOM,
   GOAL_POST_R,
   GOAL_TOP,
+  HOCKEY_RELATIVE_TOUCH_GAIN,
   MAX_PADDLE_SPEED,
   MAX_PUCK_SPEED,
   MIN_HIT_SPEED,
@@ -57,10 +58,14 @@ const RINK_CORNERS = [
 ] as const;
 
 function createPaddle(seatIndex: number): PaddleEntity {
+  const startX = seatIndex === 0 ? 200 : ARENA_WIDTH - 200;
+  const startY = ARENA_HEIGHT / 2;
   return {
     seatIndex,
-    x: seatIndex === 0 ? 200 : ARENA_WIDTH - 200,
-    y: ARENA_HEIGHT / 2,
+    x: startX,
+    y: startY,
+    targetX: startX,
+    targetY: startY,
     vx: 0,
     vy: 0,
     score: 0,
@@ -275,17 +280,34 @@ function movePaddleTowardTarget(
   const prevX = paddle.x;
   const prevY = paddle.y;
 
-  if (input && (input.pointerActive || Math.hypot(input.dx, input.dy) > 0.1)) {
-    const desired = clampPaddlePosition(paddle.seatIndex, input.x, input.y);
-    const dx = desired.x - paddle.x;
-    const dy = desired.y - paddle.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 0.2) {
-      const smoothFrac = 1 - Math.exp(-26 * dt);
-      const stepDist = Math.min(dist * smoothFrac, MAX_PADDLE_SPEED * dt);
-      paddle.x += (dx / dist) * stepDist;
-      paddle.y += (dy / dist) * stepDist;
+  if (input?.relativeDrag) {
+    if (input.justPressed) {
+      paddle.targetX = paddle.x;
+      paddle.targetY = paddle.y;
     }
+    if (Math.abs(input.dx) > 1e-4 || Math.abs(input.dy) > 1e-4) {
+      const nextTarget = clampPaddlePosition(
+        paddle.seatIndex,
+        paddle.targetX + input.dx * HOCKEY_RELATIVE_TOUCH_GAIN,
+        paddle.targetY + input.dy * HOCKEY_RELATIVE_TOUCH_GAIN,
+      );
+      paddle.targetX = nextTarget.x;
+      paddle.targetY = nextTarget.y;
+    }
+  } else if (input && (input.pointerActive || Math.hypot(input.dx, input.dy) > 0.1)) {
+    const desired = clampPaddlePosition(paddle.seatIndex, input.x, input.y);
+    paddle.targetX = desired.x;
+    paddle.targetY = desired.y;
+  }
+
+  const dx = paddle.targetX - paddle.x;
+  const dy = paddle.targetY - paddle.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 0.2) {
+    const smoothFrac = 1 - Math.exp(-26 * dt);
+    const stepDist = Math.min(dist * smoothFrac, MAX_PADDLE_SPEED * dt);
+    paddle.x += (dx / dist) * stepDist;
+    paddle.y += (dy / dist) * stepDist;
   }
 
   const clamped = clampPaddlePosition(paddle.seatIndex, paddle.x, paddle.y);

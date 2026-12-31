@@ -8,8 +8,6 @@ import type { CanvasStage } from './stage.ts';
 
 const PRESS_BUFFER_SEC = 0.11;
 const VIRTUAL_KEY_DRAG_SPEED = 560; // canonical arena px/sec
-/** Touch-only forward visibility offset in Fjord Hockey so the player's shield stays visible ahead of/above their thumb. */
-export const HOCKEY_TOUCH_OFFSET_ARENA_PX = 64;
 /** Fixed-center joystick virtual travel in canonical arena px (kept below JOY_MAX_RADIUS so anchor stays locked to pad center). */
 const JOYSTICK_PAD_ARENA_RADIUS = 36;
 
@@ -27,6 +25,7 @@ interface SeatTracker {
   originY: number;
   accumDx: number;
   accumDy: number;
+  relativeDrag: boolean;
 }
 
 const ONE_BUTTON_KEYS: readonly (readonly string[])[] = [
@@ -79,6 +78,7 @@ export class InputManager {
       originY: ARENA_HEIGHT / 2,
       accumDx: 0,
       accumDy: 0,
+      relativeDrag: false,
     };
   }
 
@@ -117,6 +117,7 @@ export class InputManager {
       s.activeKeys.clear();
       s.accumDx = 0;
       s.accumDy = 0;
+      s.relativeDrag = false;
       if (this.inputMode === 'drag-halves') {
         s.x = i === 0 ? ARENA_WIDTH * 0.2 : ARENA_WIDTH * 0.8;
         s.y = ARENA_HEIGHT / 2;
@@ -323,8 +324,9 @@ export class InputManager {
       }
       const pType = e.pointerType || 'mouse';
       this.pointerTypeMap.set(e.pointerId, pType);
-      const pt = this.applyDragTouchOffset(seatIndex, rawPt, pType);
-      this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
+      const s = this.seats[seatIndex]!;
+      s.relativeDrag = this.inputMode === 'drag-halves' && pType === 'touch';
+      this.pointerDownForSeat(seatIndex, e.pointerId, rawPt.x, rawPt.y);
     };
 
     const onCanvasPointerMove = (e: PointerEvent): void => {
@@ -333,13 +335,11 @@ export class InputManager {
       if (seatIndex === undefined) return;
       e.preventDefault();
       const rawPt = this.mapCanvasPointer(e.clientX, e.clientY);
-      const pType = this.pointerTypeMap.get(e.pointerId) ?? e.pointerType ?? 'mouse';
-      const pt = this.applyDragTouchOffset(seatIndex, rawPt, pType);
       const s = this.seats[seatIndex]!;
-      s.accumDx += pt.x - s.x;
-      s.accumDy += pt.y - s.y;
-      s.x = pt.x;
-      s.y = pt.y;
+      s.accumDx += rawPt.x - s.x;
+      s.accumDy += rawPt.y - s.y;
+      s.x = rawPt.x;
+      s.y = rawPt.y;
     };
 
     const onCanvasPointerEnd = (e: PointerEvent): void => {
@@ -442,18 +442,6 @@ export class InputManager {
       return this.stage.clientToArenaUnclamped(clientX, clientY);
     }
     return this.stage.clientToArena(clientX, clientY);
-  }
-
-  private applyDragTouchOffset(
-    seatIndex: number,
-    pt: { x: number; y: number },
-    pointerType: string,
-  ): { x: number; y: number } {
-    if (this.inputMode === 'drag-halves' && pointerType === 'touch') {
-      const offsetX = seatIndex === 0 ? HOCKEY_TOUCH_OFFSET_ARENA_PX : -HOCKEY_TOUCH_OFFSET_ARENA_PX;
-      return { x: pt.x + offsetX, y: pt.y };
-    }
-    return pt;
   }
 
   private resolveCanvasSeat(arenaX: number, arenaY: number): number | null {
@@ -577,6 +565,7 @@ export class InputManager {
         originY: s.originY,
         dx,
         dy,
+        relativeDrag: s.relativeDrag,
       };
 
       // Clear latched edges & per-step deltas ONLY upon fixed-step consumption
@@ -584,6 +573,9 @@ export class InputManager {
       s.latchedJustReleased = false;
       s.accumDx = 0;
       s.accumDy = 0;
+      if (s.activePointerIds.size === 0) {
+        s.relativeDrag = false;
+      }
       if (s.bufferTimer > 0) {
         s.bufferTimer = Math.max(0, s.bufferTimer - dt);
       }

@@ -56,6 +56,8 @@ export interface SeatInput {
   readonly dx: number;
   /** Per-60Hz-step delta Y (cleared when consumed by a simulation step). */
   readonly dy: number;
+  /** True when touch drag should apply relative deltas (dx/dy) instead of absolute (x/y) targeting. */
+  readonly relativeDrag?: boolean;
 }
 
 export function createIdleSeatInput(seatIndex: number): SeatInput {

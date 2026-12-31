@@ -9,7 +9,6 @@ import {
   buildCupPlaylist,
   getCompatiblePlayableGames,
   getGameById,
-  getHubGames,
 } from '../games/registry.ts';
 import {
   ARENA_HEIGHT,
@@ -321,8 +320,8 @@ export class AppController {
     this.audio.setPaused(false);
     this.fx.clear();
 
-    const games = getHubGames();
-    const canStartCup = getCompatiblePlayableGames(this.selectedHumans).length > 0;
+    const games = getCompatiblePlayableGames(this.selectedHumans);
+    const canStartCup = games.length > 0;
 
     renderHubView(
       this.uiLayer,

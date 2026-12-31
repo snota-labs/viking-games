@@ -172,11 +172,13 @@ export function renderHubView(
   setupRow.append(seatCard, cupCard);
   root.appendChild(setupRow);
 
-  // Games Grid (6 playable Viking Games cards in a symmetrical 3x2 / 2x3 grid)
+  // Games Grid (shows only mini-games compatible with the selected player count)
+  const visibleGames = state.games.filter((g) => state.selectedHumans <= g.maxHumanPlayers);
   const grid = document.createElement('section');
   grid.className = 'vg-game-grid';
+  grid.dataset.count = String(visibleGames.length);
 
-  for (const game of state.games) {
+  for (const game of visibleGames) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `vg-game-card${game.implemented ? ' is-playable' : ' is-coming-soon'}`;
