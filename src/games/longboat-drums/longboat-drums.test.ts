@@ -239,6 +239,46 @@ describe('Longboat Drums mini-game', () => {
     expect(state.boats[0]!.wobbleTimer).toBe(0);
   });
 
+  it('forgiving floor: tapping rhythmically on even beats scores Good hits without penalties', () => {
+    const rng = createRng(305);
+    const config = makeConfig(305);
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+
+    // Seat 0 taps cleanly on beat 1 (odd) and taps again cleanly on beat 2 (even) with 4-tick (~67ms) quick lifts
+    let holdRemaining = 0;
+    for (let t = 0; t < 120; t++) {
+      const b0 = state.boats[0]!;
+      const nextK = Math.max(1, b0.lastHitBeatIndex + 1);
+      const distSec = Math.abs(nextK - b0.beatCursor) * b0.beatIntervalSec;
+      let inp0 = createIdleSeatInput(0);
+
+      if (holdRemaining === 0 && nextK <= 2 && distSec <= 0.025) {
+        holdRemaining = 4;
+        inp0 = { ...inp0, pressed: true, justPressed: true };
+      } else if (holdRemaining > 1) {
+        holdRemaining -= 1;
+        inp0 = { ...inp0, pressed: true, holdSec: (5 - holdRemaining) * FIXED_DT };
+      } else if (holdRemaining === 1) {
+        holdRemaining = 0;
+        inp0 = { ...inp0, pressed: false, justReleased: true };
+      }
+
+      const res = longboatDrumsGame.step(
+        state,
+        FIXED_DT,
+        [inp0, createIdleSeatInput(1), createIdleSeatInput(2), createIdleSeatInput(3)],
+        rng,
+      );
+      state = res.state as LongboatDrumsState;
+      if (state.boats[0]!.lastHitBeatIndex >= 2 && holdRemaining === 0) break;
+    }
+
+    expect(state.boats[0]!.rightHits).toBe(1);
+    expect(state.boats[0]!.leftHits).toBe(1);
+    expect(state.boats[0]!.misses).toBe(0);
+    expect(state.boats[0]!.streak).toBe(2);
+  });
+
   it(
     'Monte Carlo balance: expert beats casual & clumsy, clumsy progresses well, and 4 identical seats are fair',
     () => {

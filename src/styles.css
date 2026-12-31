@@ -885,6 +885,39 @@ body {
   color: #991B1B;
 }
 
+.vg-toast {
+  position: fixed;
+  top: calc(14px + var(--vg-safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  pointer-events: none;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 2.5px solid var(--vg-outline);
+  background: #DCFCE7;
+  color: #166534;
+  font-size: 0.9rem;
+  font-weight: 900;
+  box-shadow: 0 4px 0 var(--vg-outline), 0 8px 18px var(--vg-shadow);
+  white-space: nowrap;
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: vg-toast-in 0.18s ease-out;
+}
+
+@keyframes vg-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
 /* ================= RESPONSIVE (iPhone Portrait 390x844 / 430x932) ================= */
 @media (max-width: 720px) {
   .vg-hub {
@@ -937,6 +970,25 @@ body {
   }
 }
 
+@media (max-width: 520px) {
+  .vg-hud-scores {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .vg-score-chip {
+    padding: 3px 6px;
+    gap: 3px;
+    font-size: 0.78rem;
+  }
+
+  .vg-icon-btn {
+    padding: 6px 9px;
+    min-height: 38px;
+    font-size: 0.8rem;
+  }
+}
+
 @media (max-width: 420px) {
   .vg-seat-pills {
     grid-template-columns: 1fr 1fr;
@@ -946,14 +998,5 @@ body {
   .vg-seat-pill {
     padding: 5px 6px;
     font-size: 0.72rem;
-  }
-
-  .vg-hud-scores {
-    gap: 4px;
-  }
-
-  .vg-score-chip {
-    padding: 3px 7px;
-    font-size: 0.8rem;
   }
 }

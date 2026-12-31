@@ -31,7 +31,7 @@ export const de: Record<I18nKey, string> = {
   hintDrag: 'Ziehen zum Steuern',
   hintDragPaddle: 'Auf deiner Seite ziehen',
   hintHoldRelease: 'Halten & loslassen!',
-  hintPressRelease: 'Drücken = Rechts, Loslassen = Links',
+  hintPressRelease: 'Drücken bei ↓, loslassen bei ↑ im Takt!',
   hintTap: 'Tippe deine Ecke!',
   tapAnywhere: 'Tippe irgendwo!',
   game_sea_serpent_name: 'Seeschlange',

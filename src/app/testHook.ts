@@ -6,7 +6,7 @@ export type AppScreen = 'hub' | 'hint' | 'playing' | 'paused' | 'podium';
 export interface TestStateSnapshot {
   readonly screen: AppScreen;
   readonly feedbackOpen: boolean;
-  readonly feedbackOrigin: 'paused' | 'podium' | null;
+  readonly feedbackOrigin: 'hub' | 'paused' | 'podium' | null;
   readonly locale: Locale;
   readonly muted: boolean;
   readonly selectedHumans: number;

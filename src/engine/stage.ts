@@ -110,7 +110,9 @@ export class CanvasStage {
 
   private computeMetrics(cssWidth: number, cssHeight: number, dpr = 1): StageMetrics {
     const layout: 'landscape' | 'portrait' = cssWidth >= cssHeight ? 'landscape' : 'portrait';
-    const rotatedArena = this.inputMode === 'drag-halves' && layout === 'portrait';
+    const rotatedArena =
+      (this.inputMode === 'drag-halves' || this.inputMode === 'drag-free') &&
+      layout === 'portrait';
 
     // Reserve non-overlapping space for HUD & corner pads
     let topPad: number;
@@ -198,8 +200,8 @@ export class CanvasStage {
     this.ctx.restore();
   }
 
-  /** Maps viewport client coordinates into canonical 1000x620 arena coordinates. */
-  clientToArena(clientX: number, clientY: number): { x: number; y: number } {
+  /** Maps viewport client coordinates into canonical 1000x620 arena coordinates without clamping to arena edges. */
+  clientToArenaUnclamped(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
@@ -218,9 +220,15 @@ export class CanvasStage {
       ay = (localY - arenaRect.y) / arenaRect.scale;
     }
 
+    return { x: ax, y: ay };
+  }
+
+  /** Maps viewport client coordinates into canonical 1000x620 arena coordinates (clamped inside arena bounds). */
+  clientToArena(clientX: number, clientY: number): { x: number; y: number } {
+    const pt = this.clientToArenaUnclamped(clientX, clientY);
     return {
-      x: Math.max(0, Math.min(ARENA_WIDTH, ax)),
-      y: Math.max(0, Math.min(ARENA_HEIGHT, ay)),
+      x: Math.max(0, Math.min(ARENA_WIDTH, pt.x)),
+      y: Math.max(0, Math.min(ARENA_HEIGHT, pt.y)),
     };
   }
 }

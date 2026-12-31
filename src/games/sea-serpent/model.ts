@@ -16,8 +16,8 @@ export const MAX_SEGMENTS = 30;
 export const BASE_SPEED = 178;
 export const FRENZY_SPEED = 198;
 export const BOOST_SPEED_BONUS = 24;
-export const MAX_TURN_RATE = 5.4;
-export const JOY_MAX_RADIUS = 48;
+export const MAX_TURN_RATE = 6.8;
+export const JOY_MAX_RADIUS = 40;
 
 export interface IsletSpec {
   readonly x: number;

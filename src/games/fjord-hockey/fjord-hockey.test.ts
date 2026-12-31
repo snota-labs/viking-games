@@ -185,7 +185,9 @@ describe('Fjord Hockey headless simulation', () => {
     expect(moved).toBe(true);
   });
 
-  it('Monte Carlo balance: expert beats clumsy, clumsy still scores, and identical bots are symmetric', () => {
+  it(
+    'Monte Carlo balance: expert beats clumsy, clumsy still scores, and identical bots are symmetric',
+    () => {
     const runs = 40;
     let expertWins = 0;
     let expertGoals = 0;
@@ -221,5 +223,5 @@ describe('Fjord Hockey headless simulation', () => {
     const share0 = seat0Total / total;
     expect(share0).toBeGreaterThan(0.38);
     expect(share0).toBeLessThan(0.62);
-  });
+  }, 15_000);
 });

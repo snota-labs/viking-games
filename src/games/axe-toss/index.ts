@@ -537,8 +537,8 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
     const dx = Math.cos(seat.aimAngle);
     const dy = Math.sin(seat.aimAngle);
 
-    const leadFactor = profile === 'expert' ? 0.94 : profile === 'casual' ? 0.45 : 0.0;
-    const toleranceScale = profile === 'expert' ? 0.78 : profile === 'casual' ? 1.15 : 1.75;
+    const leadFactor = profile === 'expert' ? 0.94 : profile === 'casual' ? 0.18 : 0.0;
+    const toleranceScale = profile === 'expert' ? 0.78 : profile === 'casual' ? 1.35 : 1.9;
 
     let bestTargetValue = 0;
 
@@ -560,14 +560,14 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
     }
 
     if (bestTargetValue > 0) {
-      // Expert prioritizes high-value bullseye/golden targets and shoots accurately on lock-on
+      // Expert prioritizes high-value bullseye/golden targets; casual/clumsy throw at realistic human cadence
       let fireProb: number;
       if (profile === 'expert') {
         fireProb = bestTargetValue >= 2 ? 0.92 : 0.38;
       } else if (profile === 'casual') {
-        fireProb = bestTargetValue >= 2 ? 0.44 : 0.28;
+        fireProb = bestTargetValue >= 2 ? 0.085 : 0.065;
       } else {
-        fireProb = 0.2;
+        fireProb = 0.042;
       }
       if (rng.chance(fireProb)) {
         return { ...base, pressed: true, justPressed: true, bufferedPress: true };
@@ -576,7 +576,7 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
     }
 
     // Impatient occasional off-target throws for casual/clumsy bots
-    const wildProb = profile === 'expert' ? 0.0 : profile === 'casual' ? 0.005 : 0.015;
+    const wildProb = profile === 'expert' ? 0.0 : profile === 'casual' ? 0.012 : 0.022;
     if (rng.chance(wildProb)) {
       return { ...base, pressed: true, justPressed: true, bufferedPress: true };
     }

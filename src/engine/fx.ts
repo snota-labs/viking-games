@@ -197,7 +197,7 @@ export class FxSystem {
     }
   }
 
-  render(ctx: CanvasRenderingContext2D): void {
+  render(ctx: CanvasRenderingContext2D, rotatedArena = false): void {
     ctx.save();
     for (const p of this.particles) {
       const t = Math.max(0, Math.min(1, p.life / p.maxLife));
@@ -236,11 +236,15 @@ export class FxSystem {
       const t = Math.max(0, Math.min(1, pop.life / pop.maxLife));
       ctx.save();
       ctx.globalAlpha = t;
+      ctx.translate(pop.x, pop.y);
+      if (rotatedArena) {
+        ctx.rotate(Math.PI / 2);
+      }
       ctx.lineWidth = 5;
       ctx.strokeStyle = PALETTE.outline;
-      ctx.strokeText(pop.text, pop.x, pop.y);
+      ctx.strokeText(pop.text, 0, 0);
       ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.fillText(pop.text, 0, 0);
       ctx.restore();
     }
     ctx.restore();

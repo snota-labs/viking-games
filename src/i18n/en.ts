@@ -29,7 +29,7 @@ export const en = {
   hintDrag: 'Drag to steer',
   hintDragPaddle: 'Drag your side',
   hintHoldRelease: 'Hold & release!',
-  hintPressRelease: 'Press = Right, Release = Left',
+  hintPressRelease: 'Hold on ↓, release on ↑ in rhythm!',
   hintTap: 'Tap your corner!',
   tapAnywhere: 'Tap anywhere!',
   game_sea_serpent_name: 'Sea Serpent',

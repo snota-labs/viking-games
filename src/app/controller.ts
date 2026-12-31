@@ -61,7 +61,9 @@ export class AppController {
   private activeHud: ActiveHudHandles | null = null;
   private activeOverlay: HTMLElement | null = null;
   private feedbackEl: HTMLElement | null = null;
-  private feedbackOrigin: 'paused' | 'podium' | null = null;
+  private feedbackOrigin: 'hub' | 'paused' | 'podium' | null = null;
+  private toastEl: HTMLElement | null = null;
+  private toastTimerId: number | null = null;
   private capturedSnapshot = '';
   private hintTimer = 0;
   private roundRng: SeededRng = createRng(1337);
@@ -156,12 +158,25 @@ export class AppController {
 
   private buildSeats(totalSeats: number, humanCount: number): SeatConfig[] {
     const seats: SeatConfig[] = [];
+    // Friendly, varied bot lineup so solo & family players face playful + casual opponents (never a wall of 3 identical sharpshooters)
+    const botCount = Math.max(0, totalSeats - humanCount);
+    const botProfiles: readonly ('clumsy' | 'casual')[] =
+      botCount >= 3
+        ? ['clumsy', 'casual', 'clumsy']
+        : botCount === 2
+          ? ['clumsy', 'casual']
+          : totalSeats === 2
+            ? ['casual']
+            : ['clumsy'];
+    let botIdx = 0;
     for (let i = 0; i < totalSeats; i++) {
       const spec = getVikingSpec(i);
+      const isBot = i >= humanCount;
+      const botProfile = isBot ? (botProfiles[botIdx++] ?? 'clumsy') : 'casual';
       seats.push({
         seatIndex: i,
-        isBot: i >= humanCount,
-        botProfile: 'casual',
+        isBot,
+        botProfile,
         name: spec.name,
         color: spec.color,
         textOnColor: spec.textOnColor,
@@ -169,6 +184,32 @@ export class AppController {
       });
     }
     return seats;
+  }
+
+  private clearToast(): void {
+    this.toastEl?.remove();
+    this.toastEl = null;
+    if (this.toastTimerId !== null) {
+      window.clearTimeout(this.toastTimerId);
+      this.toastTimerId = null;
+    }
+  }
+
+  private showToast(message: string): void {
+    this.clearToast();
+    const toast = document.createElement('div');
+    toast.className = 'vg-toast';
+    toast.setAttribute('role', 'status');
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    this.toastEl = toast;
+    this.toastTimerId = window.setTimeout(() => {
+      toast.remove();
+      if (this.toastEl === toast) {
+        this.toastEl = null;
+      }
+      this.toastTimerId = null;
+    }, 2400);
   }
 
   showHub(): void {
@@ -225,6 +266,11 @@ export class AppController {
           this.audio.toggleMute();
           this.showHub();
         },
+        onOpenFeedback: () => {
+          this.audio.unlock();
+          this.audio.playUiTap();
+          this.openFeedbackModal('hub');
+        },
       },
     );
   }
@@ -252,6 +298,7 @@ export class AppController {
 
     this.clearActiveOverlays();
     this.clearHud();
+    this.clearToast();
     this.uiLayer.innerHTML = '';
 
     // Clamp active humans for this match WITHOUT mutating the user's Hub selectedHumans
@@ -295,6 +342,7 @@ export class AppController {
       seats,
       humanCount: clampedHumans,
       inputMode: game.inputMode,
+      controlHint: game.controlHint,
       muted: this.audio.isMuted(),
       onMuteChange: (fn) => this.audio.onMuteChange(fn),
       cupBanner,
@@ -476,18 +524,21 @@ export class AppController {
     });
   }
 
-  private openFeedbackModal(origin: 'paused' | 'podium'): void {
+  private openFeedbackModal(origin: 'hub' | 'paused' | 'podium'): void {
     if (this.feedbackEl) return;
     this.feedbackOrigin = origin;
-    this.activeOverlay?.setAttribute('hidden', 'true');
+    if (origin !== 'hub') {
+      this.activeOverlay?.setAttribute('hidden', 'true');
+    }
 
     const metrics = this.stage.getMetrics();
+    const isHub = origin === 'hub';
     const context: Record<string, unknown> = {
       screen: origin,
-      gameId: this.activeGame?.id ?? 'hub',
+      gameId: isHub ? 'hub' : (this.activeGame?.id ?? 'hub'),
       locale: this.i18n.getLocale(),
-      players: this.activeHumans,
-      seats: this.activeSeats.length,
+      players: isHub ? this.selectedHumans : this.activeHumans,
+      seats: isHub ? 4 : this.activeSeats.length,
       cupActive: Boolean(this.cup),
       viewport: `${metrics.cssWidth}x${metrics.cssHeight}`,
       layout: metrics.layout,
@@ -496,14 +547,17 @@ export class AppController {
 
     this.feedbackEl = renderFeedbackModal(this.uiLayer, {
       context,
-      screenshotPngB64: this.capturedSnapshot,
+      screenshotPngB64: isHub ? '' : this.capturedSnapshot,
       i18n: this.i18n,
+      onSubmitted: () => {
+        this.showToast(`✓ ${this.i18n.t('feedbackThanks')}`);
+      },
       onClose: () => {
         const returnTo = this.feedbackOrigin;
         this.feedbackEl?.remove();
         this.feedbackEl = null;
         this.feedbackOrigin = null;
-        // Return strictly to the exact overlay that opened Feedback (never unpause mid-action)
+        // Return strictly to the exact overlay/screen that opened Feedback (never unpause mid-action)
         if (returnTo === 'paused' || returnTo === 'podium') {
           this.activeOverlay?.removeAttribute('hidden');
         }
@@ -585,7 +639,7 @@ export class AppController {
         },
         NORSE_ART,
       );
-      this.fx.render(ctx);
+      this.fx.render(ctx, metrics.rotatedArena);
       this.stage.endArena();
     }
 

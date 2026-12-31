@@ -20,6 +20,7 @@ export interface FeedbackModalOptions {
   context: Record<string, unknown>;
   screenshotPngB64: string;
   i18n: I18n;
+  onSubmitted?(): void;
   onClose(): void;
 }
 
@@ -160,12 +161,8 @@ export function renderFeedbackModal(
     void submitFeedback(payload)
       .then((res) => {
         if (res.ok) {
-          statusEl.textContent = `✓ ${i18n.t('feedbackThanks')}`;
-          statusEl.className = 'vg-feedback-status is-ok';
-          statusEl.hidden = false;
-          sendBtn.hidden = true;
-          textarea.disabled = true;
-          for (const b of chipButtons) b.disabled = true;
+          opts.onSubmitted?.();
+          handleClose();
         } else {
           submitting = false;
           sendBtn.disabled = false;

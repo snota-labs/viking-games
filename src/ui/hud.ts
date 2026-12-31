@@ -1,6 +1,6 @@
 import { getVikingSpec } from '../art/index.ts';
 import type { InputManager } from '../engine/input.ts';
-import type { GameHudState, InputMode, SeatConfig } from '../games/types.ts';
+import type { ControlHintSpec, GameHudState, InputMode, SeatConfig } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
 
 export interface ActiveHudHandles {
@@ -14,6 +14,7 @@ export function mountGameHud(
     seats: readonly SeatConfig[];
     humanCount: number;
     inputMode: InputMode;
+    controlHint?: ControlHintSpec;
     muted: boolean;
     onMuteChange(fn: (muted: boolean) => void): () => void;
     cupBanner?: string;
@@ -136,7 +137,14 @@ export function mountGameHud(
 
       const label = document.createElement('span');
       label.className = 'vg-pad-label';
-      label.textContent = humanCount === 1 ? i18n.t('tapAnywhere') : `P${i + 1}`;
+      if (humanCount === 1) {
+        label.textContent =
+          opts.controlHint && opts.controlHint.gesture !== 'tap'
+            ? i18n.t(opts.controlHint.hintKey)
+            : i18n.t('tapAnywhere');
+      } else {
+        label.textContent = `P${i + 1}`;
+      }
 
       pad.append(sym, label);
       root.appendChild(pad);

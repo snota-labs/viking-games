@@ -184,7 +184,7 @@ function computeHockeyBotInput(
 
   // Mirror-symmetric low-frequency human-like drift (zero left/right seat bias!)
   const driftWave = Math.sin(state.elapsedSec * 1.85) * (isLeft ? 1 : -1);
-  const driftMag = profile === 'expert' ? 26 : profile === 'casual' ? 48 : 78;
+  const driftMag = profile === 'expert' ? 26 : profile === 'casual' ? 60 : 78;
   // Cap per-tick step distance to simulate natural human hand speed per profile
   const maxStepPx =
     profile === 'expert'
@@ -192,7 +192,7 @@ function computeHockeyBotInput(
         ? 27
         : 20
       : profile === 'casual'
-        ? 15
+        ? 12.5
         : 11;
 
   const defendX = ownGoalX + dir * (profile === 'expert' ? 92 : 106);
@@ -223,7 +223,7 @@ function computeHockeyBotInput(
             ? ARENA_HEIGHT / 2 + driftWave * 70
             : ARENA_HEIGHT / 2 + driftWave * 110;
 
-      const leadSec = profile === 'expert' ? 0.08 : profile === 'casual' ? 0.04 : 0;
+      const leadSec = profile === 'expert' ? 0.08 : profile === 'casual' ? 0.02 : 0;
       const px = puck.x + puck.vx * leadSec;
       const py = puck.y + puck.vy * leadSec;
 
@@ -234,16 +234,17 @@ function computeHockeyBotInput(
       const sy = shotDy / shotLen;
 
       // Strike briskly through the puck so paddle transfers full velocity!
-      const strikeReach = profile === 'expert' ? 95 : profile === 'casual' ? 68 : 48;
+      const strikeReach = profile === 'expert' ? 95 : profile === 'casual' ? 58 : 48;
       targetX = px + sx * strikeReach;
       targetY = py + sy * strikeReach + driftWave * (driftMag * 0.3) + rng.range(-5, 5);
     }
   } else {
     // Puck is on opponent's half: guard goal crease with natural imperfect reaction
     targetX = defendX + dir * (profile === 'expert' ? 16 : 22);
-    const predictedY = puckComingAtMe
-      ? predictPuckYAtX(puck, targetX)
-      : ARENA_HEIGHT / 2 + (puck.y - ARENA_HEIGHT / 2) * 0.45;
+    const predictedY =
+      puckComingAtMe && profile === 'expert'
+        ? predictPuckYAtX(puck, targetX)
+        : ARENA_HEIGHT / 2 + (puck.y - ARENA_HEIGHT / 2) * (puckComingAtMe ? 0.65 : 0.45);
     const clampedCreaseY = Math.max(GOAL_TOP + 22, Math.min(GOAL_BOTTOM - 22, predictedY));
     targetY = clampedCreaseY + driftWave * driftMag + rng.range(-8, 8);
   }
