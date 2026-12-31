@@ -680,6 +680,273 @@ class CollectorUnitTests(unittest.TestCase):
         self.assertEqual(row["error_reason"], "gemini_error:gemini_empty_text:MAX_TOKENS")
         self.assertIsNone(row["raw_png"])
 
+    def test_gemini_model_fallback_and_config_env(self) -> None:
+        class _FakeResp:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        ok_body = json.dumps(
+            {
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "safe": True,
+                                            "category": "bug",
+                                            "summary": "Fallback sanitized ticket.",
+                                            "visual_notes": "",
+                                            "context_notes": "",
+                                        }
+                                    )
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        ).encode()
+
+        cfg = dataclasses.replace(self.config, gemini_backoff_base_sec=0.25)
+        self.assertEqual(cfg.model, "gemini-4-helium")
+        self.assertEqual(cfg.fallback_model, "gemini-3.5-flash-lite")
+
+        # 1. Immediate fallback on primary HTTP 429 (zero primary retries/sleeps)
+        seen_urls: list[str] = []
+        sleeps: list[float] = []
+
+        def primary_429_fallback_ok(req, timeout=30):
+            seen_urls.append(req.full_url)
+            if "gemini-4-helium:generateContent" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"quota")
+                )
+            return _FakeResp(ok_body)
+
+        with mock.patch("urllib.request.urlopen", side_effect=primary_429_fallback_ok):
+            with self.assertLogs("viking-collector", level="WARNING") as logs:
+                res = collector.call_gemini_quarantine(
+                    cfg,
+                    category="bug",
+                    raw_message="secret player message",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        self.assertTrue(res["safe"])
+        self.assertEqual(len(seen_urls), 2)
+        self.assertIn("gemini-4-helium:generateContent", seen_urls[0])
+        self.assertIn("gemini-3.5-flash-lite:generateContent", seen_urls[1])
+        self.assertEqual(sleeps, [])
+        self.assertTrue(any("gemini-4-helium" in m and "429" in m and "gemini-3.5-flash-lite" in m for m in logs.output))
+        self.assertFalse(any("secret player message" in m or "cred-secret-key" in m for m in logs.output))
+
+        # 2. Fallback on primary HTTP 503 after primary retries exhaust
+        seen_urls.clear()
+        sleeps.clear()
+
+        def primary_503_fallback_ok(req, timeout=30):
+            seen_urls.append(req.full_url)
+            if "gemini-4-helium:generateContent" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url, 503, "Unavailable", {}, io.BytesIO(b"down")
+                )
+            return _FakeResp(ok_body)
+
+        with mock.patch("urllib.request.urlopen", side_effect=primary_503_fallback_ok):
+            with self.assertLogs("viking-collector", level="WARNING") as logs:
+                res = collector.call_gemini_quarantine(
+                    cfg,
+                    category="bug",
+                    raw_message="test 503",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        self.assertTrue(res["safe"])
+        self.assertEqual(len(seen_urls), 4)
+        self.assertTrue(all("gemini-4-helium:generateContent" in u for u in seen_urls[:3]))
+        self.assertIn("gemini-3.5-flash-lite:generateContent", seen_urls[3])
+        self.assertEqual(sleeps, [0.25, 0.5])
+        self.assertTrue(any("503" in m and "gemini-3.5-flash-lite" in m for m in logs.output))
+
+        # 3. Non-transient primary HTTP 400 and ValueError fail closed without calling fallback
+        seen_urls.clear()
+
+        def primary_400(req, timeout=30):
+            seen_urls.append(req.full_url)
+            raise urllib.error.HTTPError(
+                req.full_url, 400, "Bad Request", {}, io.BytesIO(b"bad")
+            )
+
+        with mock.patch("urllib.request.urlopen", side_effect=primary_400):
+            with self.assertRaises(urllib.error.HTTPError) as ctx_400:
+                collector.call_gemini_quarantine(
+                    cfg,
+                    category="bug",
+                    raw_message="test 400",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        ctx_400.exception.close()
+        self.assertEqual(ctx_400.exception.code, 400)
+        self.assertEqual(len(seen_urls), 1)
+        self.assertIn("gemini-4-helium:generateContent", seen_urls[0])
+
+        seen_urls.clear()
+
+        def primary_empty_text(req, timeout=30):
+            seen_urls.append(req.full_url)
+            return _FakeResp(
+                json.dumps(
+                    {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": ""}]}}]}
+                ).encode()
+            )
+
+        with mock.patch("urllib.request.urlopen", side_effect=primary_empty_text):
+            with self.assertRaises(ValueError) as ctx_val:
+                collector.call_gemini_quarantine(
+                    cfg,
+                    category="bug",
+                    raw_message="test empty",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        self.assertEqual(str(ctx_val.exception), "gemini_empty_text:MAX_TOKENS")
+        self.assertEqual(len(seen_urls), 1)
+
+        # 4. Both primary and fallback failing transiently raises HTTPError (handled by worker outage backoff)
+        seen_urls.clear()
+
+        def both_429(req, timeout=30):
+            seen_urls.append(req.full_url)
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"quota")
+            )
+
+        with mock.patch("urllib.request.urlopen", side_effect=both_429):
+            with self.assertLogs("viking-collector", level="WARNING"):
+                with self.assertRaises(urllib.error.HTTPError) as ctx_both:
+                    collector.call_gemini_quarantine(
+                        cfg,
+                        category="bug",
+                        raw_message="both 429",
+                        raw_context="{}",
+                        clean_png=None,
+                        sleep_fn=sleeps.append,
+                    )
+        ctx_both.exception.close()
+        self.assertEqual(ctx_both.exception.code, 429)
+        self.assertEqual(len(seen_urls), 2)
+
+        # 5. COLLECTOR_FALLBACK_MODEL="" disables fallback
+        with mock.patch.dict(os.environ, {"COLLECTOR_FALLBACK_MODEL": ""}, clear=False):
+            env_cfg_disabled = collector.CollectorConfig.from_env()
+        self.assertIsNone(env_cfg_disabled.fallback_model)
+
+        with mock.patch.dict(os.environ, {"COLLECTOR_FALLBACK_MODEL": "   "}, clear=False):
+            env_cfg_ws = collector.CollectorConfig.from_env()
+        self.assertIsNone(env_cfg_ws.fallback_model)
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("COLLECTOR_FALLBACK_MODEL", None)
+            env_cfg_default = collector.CollectorConfig.from_env()
+        self.assertEqual(env_cfg_default.fallback_model, collector.DEFAULT_FALLBACK_MODEL)
+
+        no_fb_cfg = dataclasses.replace(cfg, fallback_model=None)
+        seen_urls.clear()
+        with mock.patch("urllib.request.urlopen", side_effect=both_429):
+            with self.assertRaises(urllib.error.HTTPError) as ctx_nofb:
+                collector.call_gemini_quarantine(
+                    no_fb_cfg,
+                    category="bug",
+                    raw_message="no fallback",
+                    raw_context="{}",
+                    clean_png=None,
+                    sleep_fn=sleeps.append,
+                )
+        ctx_nofb.exception.close()
+        self.assertEqual(len(seen_urls), 1)
+        self.assertIn("gemini-4-helium:generateContent", seen_urls[0])
+
+        # 6. Primary 429 + fallback non-transient 400/404 preserves primary 429 so process_next() retries instead of wiping ticket
+        for fb_code in (400, 404):
+            seen_urls.clear()
+
+            def primary_429_fallback_non_transient(req, timeout=30, code=fb_code):
+                seen_urls.append(req.full_url)
+                if "gemini-4-helium:generateContent" in req.full_url:
+                    raise urllib.error.HTTPError(
+                        req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"quota")
+                    )
+                raise urllib.error.HTTPError(
+                    req.full_url, code, "Fallback Error", {}, io.BytesIO(b"err")
+                )
+
+            with mock.patch("urllib.request.urlopen", side_effect=primary_429_fallback_non_transient):
+                with self.assertLogs("viking-collector", level="WARNING") as logs:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_preserve:
+                        collector.call_gemini_quarantine(
+                            cfg,
+                            category="bug",
+                            raw_message="preserve me",
+                            raw_context="{}",
+                            clean_png=None,
+                            sleep_fn=sleeps.append,
+                        )
+            self.assertEqual(ctx_preserve.exception.code, 429)
+            self.assertEqual(len(seen_urls), 2)
+            self.assertTrue(any(f"HTTP {fb_code}" in m and "preserving primary transient failure" in m for m in logs.output))
+
+        # End-to-end via process_next(): primary 429 + fallback 404 schedules transient backoff (status='raw', not failed!)
+        svc_cfg = dataclasses.replace(
+            cfg,
+            state_dir=self.root / "fallback_preserve_state",
+            pending_dir=self.root / "fallback_preserve_pending",
+        )
+        service = collector.QuarantineService(
+            svc_cfg,
+            gemini_fn=collector.call_gemini_quarantine,
+            now_fn=lambda: self.now,
+        )
+        service.ingest(
+            json.dumps(
+                {
+                    "category": "bug",
+                    "message": "Keep during fallback 404",
+                    "screenshot_png_b64": base64.b64encode(make_png_bytes()).decode(),
+                }
+            ).encode(),
+            client_ip="198.51.100.77",
+            is_preview=False,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=primary_429_fallback_non_transient):
+            with self.assertLogs("viking-collector", level="WARNING"):
+                self.assertFalse(service.process_next())
+        db = collector.open_db(svc_cfg.db_path)
+        row = db.execute(
+            "SELECT status, transient_retries, next_attempt_at, archived_png_path FROM feedback"
+        ).fetchone()
+        db.close()
+        self.assertEqual(row["status"], "raw")
+        self.assertEqual(row["transient_retries"], 1)
+        self.assertIsNotNone(row["next_attempt_at"])
+        self.assertIsNotNone(row["archived_png_path"])
+
     def test_post_filter_accepts_all_game_names_and_rejects_injections(self) -> None:
         # Ensure zero false positives on all 6 Viking Games names, semicolons and game rules feedback
         for summary in (

@@ -87,6 +87,7 @@ MAX_CONTEXT_NOTES_LEN = 200
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8084
 DEFAULT_MODEL = "gemini-4-helium"
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 FORBIDDEN_UNICODE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
@@ -161,6 +162,7 @@ class CollectorConfig:
     state_dir: Path = Path("/var/lib/viking-collector")
     pending_dir: Path = Path("/var/lib/viking-inbox/pending")
     model: str = DEFAULT_MODEL
+    fallback_model: str | None = DEFAULT_FALLBACK_MODEL
     gemini_api_base: str = DEFAULT_GEMINI_API_BASE
     credentials_dir: Path | None = None
     gemini_api_key_env: str | None = None
@@ -193,6 +195,12 @@ class CollectorConfig:
         else:
             state_dir = Path("/var/lib/viking-collector")
         creds_str = os.environ.get("CREDENTIALS_DIRECTORY")
+        fallback_env = os.environ.get("COLLECTOR_FALLBACK_MODEL")
+        fallback_model: str | None
+        if fallback_env is None:
+            fallback_model = DEFAULT_FALLBACK_MODEL
+        else:
+            fallback_model = fallback_env.strip() or None
         return cls(
             host=os.environ.get("COLLECTOR_HOST", DEFAULT_HOST),
             port=int(os.environ.get("COLLECTOR_PORT", str(DEFAULT_PORT))),
@@ -201,6 +209,7 @@ class CollectorConfig:
                 os.environ.get("COLLECTOR_PENDING_DIR", "/var/lib/viking-inbox/pending")
             ),
             model=os.environ.get("COLLECTOR_MODEL", DEFAULT_MODEL),
+            fallback_model=fallback_model,
             gemini_api_base=os.environ.get(
                 "COLLECTOR_GEMINI_API_BASE", DEFAULT_GEMINI_API_BASE
             ),
@@ -613,63 +622,112 @@ def call_gemini_quarantine(
             "thinkingConfig": {"thinkingBudget": 256},
         },
     }
-    url = f"{config.gemini_api_base.rstrip('/')}/{config.model}:generateContent"
     data = json.dumps(body).encode("utf-8")
+    api_base = config.gemini_api_base.rstrip("/")
+
+    models: list[str] = [config.model]
+    fallback = (config.fallback_model or "").strip() or None
+    if fallback and fallback != config.model:
+        models.append(fallback)
 
     last_exc: Exception | None = None
-    for attempt in range(config.gemini_max_retries):
-        req = urllib.request.Request(
-            url,
-            data=data,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=config.gemini_timeout_sec) as resp:
-                resp_body = resp.read().decode("utf-8")
-            parsed = json.loads(resp_body)
-            candidates = parsed.get("candidates")
-            if not isinstance(candidates, list) or not candidates:
-                prompt_fb = parsed.get("promptFeedback")
-                block_reason = (
-                    str(prompt_fb.get("blockReason") or "NONE")
-                    if isinstance(prompt_fb, dict)
-                    else "NONE"
-                )
-                raise ValueError(f"gemini_empty_candidates:{block_reason}")
-            candidate0 = candidates[0] if isinstance(candidates[0], dict) else {}
-            finish_reason = str(candidate0.get("finishReason") or "UNKNOWN")
-            content = candidate0.get("content", {})
-            resp_parts = content.get("parts", []) if isinstance(content, dict) else []
-            if not isinstance(resp_parts, list) or not resp_parts:
-                raise ValueError(f"gemini_empty_parts:{finish_reason}")
-            text_out = "".join(
-                str(p.get("text") or "")
-                for p in resp_parts
-                if isinstance(p, dict) and not p.get("thought")
-            ).strip()
-            if not text_out:
-                raise ValueError(f"gemini_empty_text:{finish_reason}")
-            result = json.loads(text_out)
-            if not isinstance(result, dict):
-                raise ValueError("gemini_non_object_json")
-            return result
-        except urllib.error.HTTPError as exc:
-            last_exc = exc
-            if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < config.gemini_max_retries:
-                exc.close()
-                sleep_fn(config.gemini_backoff_base_sec * (2**attempt))
-                continue
-            raise
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt + 1 < config.gemini_max_retries:
-                sleep_fn(config.gemini_backoff_base_sec * (2**attempt))
-                continue
-            raise
+    primary_transient_exc: Exception | None = None
+    for model_idx, model_name in enumerate(models):
+        url = f"{api_base}/{model_name}:generateContent"
+        has_next_model = model_idx + 1 < len(models)
+        for attempt in range(config.gemini_max_retries):
+            req = urllib.request.Request(
+                url,
+                data=data,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=config.gemini_timeout_sec) as resp:
+                    resp_body = resp.read().decode("utf-8")
+                parsed = json.loads(resp_body)
+                candidates = parsed.get("candidates")
+                if not isinstance(candidates, list) or not candidates:
+                    prompt_fb = parsed.get("promptFeedback")
+                    block_reason = (
+                        str(prompt_fb.get("blockReason") or "NONE")
+                        if isinstance(prompt_fb, dict)
+                        else "NONE"
+                    )
+                    raise ValueError(f"gemini_empty_candidates:{block_reason}")
+                candidate0 = candidates[0] if isinstance(candidates[0], dict) else {}
+                finish_reason = str(candidate0.get("finishReason") or "UNKNOWN")
+                content = candidate0.get("content", {})
+                resp_parts = content.get("parts", []) if isinstance(content, dict) else []
+                if not isinstance(resp_parts, list) or not resp_parts:
+                    raise ValueError(f"gemini_empty_parts:{finish_reason}")
+                text_out = "".join(
+                    str(p.get("text") or "")
+                    for p in resp_parts
+                    if isinstance(p, dict) and not p.get("thought")
+                ).strip()
+                if not text_out:
+                    raise ValueError(f"gemini_empty_text:{finish_reason}")
+                result = json.loads(text_out)
+                if not isinstance(result, dict):
+                    raise ValueError("gemini_non_object_json")
+                return result
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code == 429:
+                    if has_next_model:
+                        exc.close()
+                        primary_transient_exc = exc
+                        LOGGER.warning(
+                            "Gemini model %s failed with HTTP 429; falling back to %s",
+                            model_name,
+                            models[model_idx + 1],
+                        )
+                        break
+                    raise
+                if exc.code in (500, 502, 503, 504):
+                    if attempt + 1 < config.gemini_max_retries:
+                        exc.close()
+                        sleep_fn(config.gemini_backoff_base_sec * (2**attempt))
+                        continue
+                    if has_next_model:
+                        exc.close()
+                        primary_transient_exc = exc
+                        LOGGER.warning(
+                            "Gemini model %s failed with HTTP %d; falling back to %s",
+                            model_name,
+                            exc.code,
+                            models[model_idx + 1],
+                        )
+                        break
+                    raise
+                if primary_transient_exc is not None:
+                    exc.close()
+                    LOGGER.warning(
+                        "Gemini fallback model %s failed with HTTP %d; preserving primary transient failure",
+                        model_name,
+                        exc.code,
+                    )
+                    raise primary_transient_exc from None
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                if attempt + 1 < config.gemini_max_retries:
+                    sleep_fn(config.gemini_backoff_base_sec * (2**attempt))
+                    continue
+                if has_next_model:
+                    primary_transient_exc = exc
+                    LOGGER.warning(
+                        "Gemini model %s failed with %s; falling back to %s",
+                        model_name,
+                        type(exc).__name__,
+                        models[model_idx + 1],
+                    )
+                    break
+                raise
     assert last_exc is not None
     raise last_exc
 
