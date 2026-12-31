@@ -763,7 +763,7 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertFalse(state["armed"])
         self.assertEqual(loop.tick(), "disarmed")
 
-    def test_agy_usage_parsing_ansi_and_dual_bucket_floors(self) -> None:
+    def test_agy_usage_parsing_ansi_and_gemini_only_floors(self) -> None:
         raw = self._usage_output(gem_w=73, gem_5h=86, claude_w=68, claude_5h=93, with_ansi=True)
         parsed = viking_loop.parse_agy_usage(raw)
         self.assertEqual(parsed["gemini"]["weekly"], 73)
@@ -772,11 +772,21 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertEqual(parsed["claude_gpt"]["five_hour"], 93)
         self.assertTrue(viking_loop.quota_meets_floor(parsed, 40)[0])
 
-        # Claude below floor must fail even if Gemini is high
-        low_claude = viking_loop.parse_agy_usage(self._usage_output(gem_w=90, gem_5h=90, claude_w=35, claude_5h=90))
-        ok, reason = viking_loop.quota_meets_floor(low_claude, 40)
-        self.assertFalse(ok)
-        self.assertIn("claude_gpt_weekly", reason)
+        # Claude at 0% STILL passes when Gemini meets floor
+        zero_claude = viking_loop.parse_agy_usage(self._usage_output(gem_w=90, gem_5h=90, claude_w=0, claude_5h=0))
+        self.assertEqual(zero_claude["claude_gpt"]["weekly"], 0)
+        self.assertEqual(viking_loop.quota_meets_floor(zero_claude, 40), (True, "ok"))
+
+        # Claude disabled / N/A STILL passes when Gemini meets floor
+        disabled_claude = viking_loop.parse_agy_usage(
+            "Gemini Models\tWeekly Limit Remaining\t80%\t2027-01-01T00:00:00Z\n"
+            "Claude and GPT models\tWeekly Limit Remaining\tdisabled\n"
+        )
+        self.assertEqual(viking_loop.quota_meets_floor(disabled_claude, 40), (True, "ok"))
+
+        # Claude absent still passes if Gemini meets floor
+        gem_only = viking_loop.parse_agy_usage(self._usage_output(gem_w=50, gem_5h=50, claude_w=None, claude_5h=None))
+        self.assertEqual(viking_loop.quota_meets_floor(gem_only, 40), (True, "ok"))
 
         # Missing Gemini Weekly fails closed
         no_gem = viking_loop.parse_agy_usage("Claude and GPT models\tWeekly Limit Remaining\t99%\t2027-01-01T00:00:00Z\n")
@@ -784,16 +794,17 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "gemini_weekly_missing")
 
-        # Claude absent still passes if Gemini meets floor
-        gem_only = viking_loop.parse_agy_usage(self._usage_output(gem_w=50, gem_5h=50, claude_w=None, claude_5h=None))
-        self.assertTrue(viking_loop.quota_meets_floor(gem_only, 40)[0])
+        # Gemini Weekly below floor fails closed
+        low_gem_w = viking_loop.parse_agy_usage(self._usage_output(gem_w=39, gem_5h=90, claude_w=99, claude_5h=99))
+        ok, reason = viking_loop.quota_meets_floor(low_gem_w, 40)
+        self.assertFalse(ok)
+        self.assertIn("gemini_weekly", reason)
 
-        # Unparseable Claude line fails closed
-        bad_claude = viking_loop.parse_agy_usage(
-            "Gemini Models\tWeekly Limit Remaining\t80%\t2027-01-01T00:00:00Z\n"
-            "Claude and GPT models\tWeekly Limit Remaining\tN/A\n"
-        )
-        self.assertFalse(viking_loop.quota_meets_floor(bad_claude, 15)[0])
+        # Gemini 5h below floor (when present) fails closed even if Weekly is healthy
+        low_gem_5h = viking_loop.parse_agy_usage(self._usage_output(gem_w=90, gem_5h=20, claude_w=99, claude_5h=99))
+        ok, reason = viking_loop.quota_meets_floor(low_gem_5h, 40)
+        self.assertFalse(ok)
+        self.assertIn("gemini_five_hour", reason)
 
     def test_feedback_cadence_debounce_antistarvation_cap_cooldown_and_systemd_cmd(self) -> None:
         calls: list[list[str]] = []
