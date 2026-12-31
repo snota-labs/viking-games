@@ -631,6 +631,7 @@ def call_gemini_quarantine(
         models.append(fallback)
 
     last_exc: Exception | None = None
+    primary_transient_exc: Exception | None = None
     for model_idx, model_name in enumerate(models):
         url = f"{api_base}/{model_name}:generateContent"
         has_next_model = model_idx + 1 < len(models)
@@ -679,6 +680,7 @@ def call_gemini_quarantine(
                 if exc.code == 429:
                     if has_next_model:
                         exc.close()
+                        primary_transient_exc = exc
                         LOGGER.warning(
                             "Gemini model %s failed with HTTP 429; falling back to %s",
                             model_name,
@@ -693,6 +695,7 @@ def call_gemini_quarantine(
                         continue
                     if has_next_model:
                         exc.close()
+                        primary_transient_exc = exc
                         LOGGER.warning(
                             "Gemini model %s failed with HTTP %d; falling back to %s",
                             model_name,
@@ -700,6 +703,15 @@ def call_gemini_quarantine(
                             models[model_idx + 1],
                         )
                         break
+                    raise
+                if primary_transient_exc is not None:
+                    exc.close()
+                    LOGGER.warning(
+                        "Gemini fallback model %s failed with HTTP %d; preserving primary transient failure",
+                        model_name,
+                        exc.code,
+                    )
+                    raise primary_transient_exc from None
                 raise
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_exc = exc
@@ -707,6 +719,7 @@ def call_gemini_quarantine(
                     sleep_fn(config.gemini_backoff_base_sec * (2**attempt))
                     continue
                 if has_next_model:
+                    primary_transient_exc = exc
                     LOGGER.warning(
                         "Gemini model %s failed with %s; falling back to %s",
                         model_name,

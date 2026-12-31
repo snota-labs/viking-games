@@ -883,6 +883,70 @@ class CollectorUnitTests(unittest.TestCase):
         self.assertEqual(len(seen_urls), 1)
         self.assertIn("gemini-4-helium:generateContent", seen_urls[0])
 
+        # 6. Primary 429 + fallback non-transient 400/404 preserves primary 429 so process_next() retries instead of wiping ticket
+        for fb_code in (400, 404):
+            seen_urls.clear()
+
+            def primary_429_fallback_non_transient(req, timeout=30, code=fb_code):
+                seen_urls.append(req.full_url)
+                if "gemini-4-helium:generateContent" in req.full_url:
+                    raise urllib.error.HTTPError(
+                        req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"quota")
+                    )
+                raise urllib.error.HTTPError(
+                    req.full_url, code, "Fallback Error", {}, io.BytesIO(b"err")
+                )
+
+            with mock.patch("urllib.request.urlopen", side_effect=primary_429_fallback_non_transient):
+                with self.assertLogs("viking-collector", level="WARNING") as logs:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_preserve:
+                        collector.call_gemini_quarantine(
+                            cfg,
+                            category="bug",
+                            raw_message="preserve me",
+                            raw_context="{}",
+                            clean_png=None,
+                            sleep_fn=sleeps.append,
+                        )
+            self.assertEqual(ctx_preserve.exception.code, 429)
+            self.assertEqual(len(seen_urls), 2)
+            self.assertTrue(any(f"HTTP {fb_code}" in m and "preserving primary transient failure" in m for m in logs.output))
+
+        # End-to-end via process_next(): primary 429 + fallback 404 schedules transient backoff (status='raw', not failed!)
+        svc_cfg = dataclasses.replace(
+            cfg,
+            state_dir=self.root / "fallback_preserve_state",
+            pending_dir=self.root / "fallback_preserve_pending",
+        )
+        service = collector.QuarantineService(
+            svc_cfg,
+            gemini_fn=collector.call_gemini_quarantine,
+            now_fn=lambda: self.now,
+        )
+        service.ingest(
+            json.dumps(
+                {
+                    "category": "bug",
+                    "message": "Keep during fallback 404",
+                    "screenshot_png_b64": base64.b64encode(make_png_bytes()).decode(),
+                }
+            ).encode(),
+            client_ip="198.51.100.77",
+            is_preview=False,
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=primary_429_fallback_non_transient):
+            with self.assertLogs("viking-collector", level="WARNING"):
+                self.assertFalse(service.process_next())
+        db = collector.open_db(svc_cfg.db_path)
+        row = db.execute(
+            "SELECT status, transient_retries, next_attempt_at, archived_png_path FROM feedback"
+        ).fetchone()
+        db.close()
+        self.assertEqual(row["status"], "raw")
+        self.assertEqual(row["transient_retries"], 1)
+        self.assertIsNotNone(row["next_attempt_at"])
+        self.assertIsNotNone(row["archived_png_path"])
+
     def test_post_filter_accepts_all_game_names_and_rejects_injections(self) -> None:
         # Ensure zero false positives on all 6 Viking Games names, semicolons and game rules feedback
         for summary in (
