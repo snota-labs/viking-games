@@ -125,7 +125,16 @@ jobs:
       - name: Select latest Xcode 27+
         if: steps.detect.outputs.has_ios == 'true'
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$({
+            shopt -s nullglob
+            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
+              case "$app" in *[Bb]eta*) continue ;; esac
+              printf '%s\n' "$app"
+            done
+          } | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
+            XCODE_APP=/Applications/Xcode.app
+          fi
           if [ -z "$XCODE_APP" ]; then
             echo "ERROR: No Xcode 27+ installation found" >&2
             exit 1
@@ -587,7 +596,16 @@ jobs:
 
       - name: Select latest Xcode 27+
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$({
+            shopt -s nullglob
+            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
+              case "$app" in *[Bb]eta*) continue ;; esac
+              printf '%s\n' "$app"
+            done
+          } | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
+            XCODE_APP=/Applications/Xcode.app
+          fi
           if [ -z "$XCODE_APP" ]; then
             echo "ERROR: No Xcode 27+ installation found" >&2
             exit 1
