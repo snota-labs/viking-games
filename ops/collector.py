@@ -633,7 +633,13 @@ def call_gemini_quarantine(
             parsed = json.loads(resp_body)
             candidates = parsed.get("candidates")
             if not isinstance(candidates, list) or not candidates:
-                raise ValueError("gemini_empty_candidates")
+                prompt_fb = parsed.get("promptFeedback")
+                block_reason = (
+                    str(prompt_fb.get("blockReason") or "NONE")
+                    if isinstance(prompt_fb, dict)
+                    else "NONE"
+                )
+                raise ValueError(f"gemini_empty_candidates:{block_reason}")
             candidate0 = candidates[0] if isinstance(candidates[0], dict) else {}
             finish_reason = str(candidate0.get("finishReason") or "UNKNOWN")
             content = candidate0.get("content", {})
@@ -931,10 +937,17 @@ class QuarantineService:
                     clear_raw_png=True,
                 )
                 return True
+            err_detail = type(exc).__name__
+            if type(exc) is ValueError and str(exc).startswith("gemini_"):
+                safe_code = re.sub(r"[^A-Za-z0-9_:-]", "_", str(exc))[:64]
+                if safe_code:
+                    err_detail = safe_code
+            error_reason = f"gemini_error:{err_detail}"
+            LOGGER.warning("Gemini quarantine failed for %s: %s", ticket_id, error_reason)
             self._mark_row(
                 row_id,
                 status="failed",
-                error_reason=f"gemini_error:{type(exc).__name__}",
+                error_reason=error_reason,
                 clear_raw_png=True,
             )
             return True
