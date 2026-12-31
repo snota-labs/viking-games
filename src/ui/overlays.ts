@@ -234,8 +234,8 @@ export function renderPodiumOverlay(
     const nameEl = document.createElement('span');
     nameEl.className = 'vg-podium-name';
     nameEl.textContent = seat.isBot
-      ? `${spec.name} (${i18n.t('botSeat')})`
-      : `${spec.name} (P${seatIdx + 1})`;
+      ? `${i18n.t('botSeat')} ${seatIdx + 1}`
+      : `${i18n.t('humanSeat')} ${seatIdx + 1}`;
 
     const scoreEl = document.createElement('span');
     scoreEl.className = 'vg-podium-score';

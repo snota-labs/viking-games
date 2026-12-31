@@ -20,7 +20,13 @@ import {
   type RoundResult,
   type SeatConfig,
 } from '../games/types.ts';
-import { I18n, type Locale } from '../i18n/index.ts';
+import {
+  detectDeviceLocale,
+  detectNativeDeviceLocale,
+  getExplicitUrlLocale,
+  I18n,
+  type Locale,
+} from '../i18n/index.ts';
 import { renderFeedbackModal } from '../ui/feedbackModal.ts';
 import { renderHubView } from '../ui/hub.ts';
 import { mountGameHud, type ActiveHudHandles } from '../ui/hud.ts';
@@ -79,6 +85,7 @@ export class AppController {
     frenzy: false,
   };
   private backdropTimeSec = 0;
+  private manualTestLocale = false;
 
   constructor(canvas: HTMLCanvasElement, uiLayer: HTMLElement) {
     this.stage = new CanvasStage(canvas);
@@ -105,7 +112,15 @@ export class AppController {
     document.documentElement.lang = this.i18n.getLocale();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
+    window.addEventListener('languagechange', this.handleLanguageSync);
+    document.addEventListener('visibilitychange', this.handleVisibilityLanguageSync);
     document.addEventListener('pointerdown', this.handleGlobalGesture, { passive: true });
+
+    this.i18n.onChange(() => {
+      if (this.screen === 'hub') {
+        this.showHub();
+      }
+    });
 
     installTestHook({
       getState: () => this.getTestSnapshot(),
@@ -119,15 +134,42 @@ export class AppController {
           this.enterPlaying();
         }
       },
+      setLocale: (locale: Locale) => {
+        this.manualTestLocale = true;
+        this.i18n.setLocale(locale);
+      },
     });
 
     this.showHub();
+    void this.syncDeviceLocale();
     this.loop.start();
   }
 
   private readonly handleResize = (): void => {
-    this.stage.resize();
+    const metrics = this.stage.resize();
+    this.activeHud?.setLayout(metrics.layout);
   };
+
+  private readonly handleLanguageSync = (): void => {
+    void this.syncDeviceLocale();
+  };
+
+  private readonly handleVisibilityLanguageSync = (): void => {
+    if (!document.hidden) {
+      void this.syncDeviceLocale();
+    }
+  };
+
+  private async syncDeviceLocale(): Promise<void> {
+    if (this.manualTestLocale || getExplicitUrlLocale() !== null) return;
+    const nativeLocale = await detectNativeDeviceLocale();
+    if (this.manualTestLocale || getExplicitUrlLocale() !== null) return;
+    if (nativeLocale) {
+      this.i18n.setLocale(nativeLocale);
+      return;
+    }
+    this.i18n.setLocale(detectDeviceLocale());
+  }
 
   private readonly handleGlobalGesture = (): void => {
     this.audio.unlock();
@@ -233,7 +275,6 @@ export class AppController {
         games,
         selectedHumans: this.selectedHumans,
         muted: this.audio.isMuted(),
-        locale: this.i18n.getLocale(),
         canStartCup,
       },
       this.i18n,
@@ -254,12 +295,6 @@ export class AppController {
           this.audio.unlock();
           this.audio.playUiTap();
           this.startCup(rounds);
-        },
-        onSetLocale: (locale: Locale) => {
-          this.audio.unlock();
-          this.audio.playUiTap();
-          this.i18n.setLocale(locale);
-          this.showHub();
         },
         onToggleMute: () => {
           this.audio.unlock();
@@ -342,6 +377,7 @@ export class AppController {
       seats,
       humanCount: clampedHumans,
       inputMode: game.inputMode,
+      layout: this.stage.getMetrics().layout,
       controlHint: game.controlHint,
       muted: this.audio.isMuted(),
       onMuteChange: (fn) => this.audio.onMuteChange(fn),

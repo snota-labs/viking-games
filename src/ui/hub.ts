@@ -1,17 +1,11 @@
 import { NORSE_ART, VIKING_CHARACTERS } from '../art/index.ts';
 import type { AnyMiniGame, GameId } from '../games/types.ts';
-import {
-  LOCALE_LABELS,
-  SUPPORTED_LOCALES,
-  type I18n,
-  type Locale,
-} from '../i18n/index.ts';
+import type { I18n } from '../i18n/index.ts';
 
 export interface HubViewState {
   games: readonly AnyMiniGame[];
   selectedHumans: number;
   muted: boolean;
-  locale: Locale;
   canStartCup: boolean;
 }
 
@@ -19,7 +13,6 @@ export interface HubHandlers {
   onSelectHumans(count: number): void;
   onLaunchGame(gameId: GameId): void;
   onStartCup(rounds: 3 | 6): void;
-  onSetLocale(locale: Locale): void;
   onToggleMute(): void;
   onOpenFeedback(): void;
 }
@@ -53,22 +46,6 @@ export function renderHubView(
   const controls = document.createElement('div');
   controls.className = 'vg-top-controls';
 
-  // Language switcher (en / nb / de)
-  const langGroup = document.createElement('div');
-  langGroup.className = 'vg-segmented';
-  langGroup.setAttribute('role', 'group');
-  langGroup.setAttribute('aria-label', 'Language');
-  for (const loc of SUPPORTED_LOCALES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `vg-seg-btn${state.locale === loc ? ' is-active' : ''}`;
-    btn.dataset.locale = loc;
-    btn.textContent = LOCALE_LABELS[loc];
-    btn.setAttribute('aria-pressed', String(state.locale === loc));
-    btn.addEventListener('click', () => handlers.onSetLocale(loc));
-    langGroup.appendChild(btn);
-  }
-
   // Audio mute button
   const muteBtn = document.createElement('button');
   muteBtn.type = 'button';
@@ -86,7 +63,7 @@ export function renderHubView(
   feedbackBtn.textContent = `💬 ${i18n.t('feedbackButton')}`;
   feedbackBtn.addEventListener('click', () => handlers.onOpenFeedback());
 
-  controls.append(langGroup, muteBtn, feedbackBtn);
+  controls.append(muteBtn, feedbackBtn);
   header.append(brand, controls);
   root.appendChild(header);
 
@@ -133,8 +110,8 @@ export function renderHubView(
     const info = document.createElement('span');
     info.className = 'vg-seat-role';
     info.textContent = isHuman
-      ? `${spec.name} · ${i18n.t('humanSeat')} ${i + 1}`
-      : `${spec.name} · ${i18n.t('botSeat')}`;
+      ? `${i18n.t('humanSeat')} ${i + 1}`
+      : `${i18n.t('botSeat')} ${i + 1}`;
     pill.append(badge, info);
     seatPills.appendChild(pill);
   }

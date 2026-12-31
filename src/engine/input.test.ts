@@ -266,4 +266,79 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       g.document = prevDoc;
     }
   });
+
+  it('routes 2P one-button canvas taps to opposite short ends in portrait and left/right in landscape', () => {
+    const mockCanvas = createMockEventTarget();
+    const mockWindow = createMockEventTarget();
+    const mockDocument = {
+      ...createMockEventTarget(),
+      hidden: false,
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWin = g.window;
+    const prevDoc = g.document;
+    g.window = mockWindow;
+    g.document = mockDocument;
+
+    let currentLayout: 'portrait' | 'landscape' = 'portrait';
+
+    try {
+      const mockStage = {
+        canvas: mockCanvas,
+        getMetrics: () => ({
+          cssWidth: currentLayout === 'portrait' ? 440 : 1024,
+          cssHeight: currentLayout === 'portrait' ? 956 : 768,
+          dpr: 1,
+          layout: currentLayout,
+          rotatedArena: false,
+          arenaRect: { x: 0, y: 0, width: 1000, height: 620, scale: 1 },
+        }),
+        clientToArena: (cx: number, cy: number) => ({ x: cx, y: cy }),
+      } as unknown as CanvasStage;
+
+      const input = new InputManager(mockStage);
+      input.configure('one-button', 2, true);
+
+      // Portrait: bottom half -> Seat 0 (P1), top half -> Seat 1 (P2)
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 21,
+        clientX: 500,
+        clientY: 500,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 22,
+        clientX: 500,
+        clientY: 120,
+        preventDefault() {},
+      });
+      const portraitStep = input.consumeStepInputs(2, 1 / 60);
+      expect(portraitStep[0]?.justPressed).toBe(true);
+      expect(portraitStep[1]?.justPressed).toBe(true);
+      mockCanvas.dispatch('pointerup', { pointerId: 21, clientX: 500, clientY: 500, preventDefault() {} });
+      mockCanvas.dispatch('pointerup', { pointerId: 22, clientX: 500, clientY: 120, preventDefault() {} });
+      input.consumeStepInputs(2, 1 / 60);
+
+      // Landscape: left half -> Seat 0 (P1), right half -> Seat 1 (P2)
+      currentLayout = 'landscape';
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 23,
+        clientX: 200,
+        clientY: 120,
+        preventDefault() {},
+      });
+      const landStep = input.consumeStepInputs(2, 1 / 60);
+      expect(landStep[0]?.justPressed).toBe(true);
+      expect(landStep[1]?.justPressed).toBe(false);
+
+      input.destroy();
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+    }
+  });
 });

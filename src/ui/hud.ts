@@ -5,6 +5,7 @@ import type { I18n } from '../i18n/index.ts';
 
 export interface ActiveHudHandles {
   update(hud: GameHudState): void;
+  setLayout(layout: 'landscape' | 'portrait'): void;
   destroy(): void;
 }
 
@@ -14,6 +15,7 @@ export function mountGameHud(
     seats: readonly SeatConfig[];
     humanCount: number;
     inputMode: InputMode;
+    layout: 'landscape' | 'portrait';
     controlHint?: ControlHintSpec;
     muted: boolean;
     onMuteChange(fn: (muted: boolean) => void): () => void;
@@ -29,6 +31,8 @@ export function mountGameHud(
 
   const root = document.createElement('div');
   root.className = 'vg-hud-root';
+  root.dataset.layout = opts.layout;
+  root.dataset.humans = String(humanCount);
 
   // Top HUD bar
   const topBar = document.createElement('div');
@@ -112,13 +116,13 @@ export function mountGameHud(
   topBar.append(scoreRow, timerWrap, actionRow);
   root.appendChild(topBar);
 
-  // Dedicated corner multi-touch pads for one-button games
+  // Dedicated touch pads for one-button games (2P switches to opposite short ends in portrait)
   if (inputMode === 'one-button') {
     const cornerClasses =
       humanCount === 1
         ? ['vg-pad-bottom-center']
         : humanCount === 2
-          ? ['vg-pad-bottom-left', 'vg-pad-bottom-right']
+          ? ['vg-pad-2p-p1', 'vg-pad-2p-p2']
           : ['vg-pad-bottom-left', 'vg-pad-bottom-right', 'vg-pad-top-left', 'vg-pad-top-right'];
 
     for (let i = 0; i < humanCount; i++) {
@@ -129,7 +133,7 @@ export function mountGameHud(
       pad.dataset.seatPad = String(i);
       pad.style.setProperty('--seat-color', spec.color);
       pad.style.setProperty('--seat-text', spec.textOnColor);
-      pad.setAttribute('aria-label', `${spec.name} P${i + 1}`);
+      pad.setAttribute('aria-label', `${i18n.t('humanSeat')} ${i + 1}`);
 
       const sym = document.createElement('span');
       sym.className = 'vg-pad-symbol';
@@ -166,6 +170,9 @@ export function mountGameHud(
       timerEl.textContent = `${secs}s`;
       timerEl.classList.toggle('is-urgent', secs <= 5);
       frenzyEl.hidden = !hud.frenzy;
+    },
+    setLayout(layout: 'landscape' | 'portrait'): void {
+      root.dataset.layout = layout;
     },
     destroy(): void {
       for (const fn of cleanups) fn();
