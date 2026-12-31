@@ -120,6 +120,9 @@ export class CanvasStage {
     let leftPad = 16;
     let rightPad = 16;
     let centerInViewportY = false;
+    // Canonical visible board box (excludes empty air outside wooden rims so side margins match controllers)
+    let canonicalContentW = ARENA_WIDTH;
+    let canonicalContentH = ARENA_HEIGHT;
 
     if (this.inputMode === 'one-button') {
       if (this.humanCount >= 3) {
@@ -135,21 +138,26 @@ export class CanvasStage {
     } else if (this.inputMode === 'drag-halves') {
       topPad = 62;
       bottomPad = 16;
-      leftPad = 14;
-      rightPad = 14;
+      leftPad = layout === 'portrait' ? 12 : 16;
+      rightPad = layout === 'portrait' ? 12 : 16;
+      canonicalContentW = 960;
+      canonicalContentH = 572;
       // Full-rink play without external pads: center vertically in the open viewport
       // while strictly clearing the top HUD bar and bottom safe area.
       centerInViewportY = true;
     } else {
       // drag-free (Sea Serpent): reserve clean space for visible 360° joystick pad(s)
-      leftPad = layout === 'portrait' ? 14 : 16;
-      rightPad = layout === 'portrait' ? 14 : 16;
+      // and match side margins to the 12px controller zones in portrait.
+      leftPad = layout === 'portrait' ? 12 : 16;
+      rightPad = layout === 'portrait' ? 12 : 16;
+      canonicalContentW = 916;
+      canonicalContentH = 612;
       if (this.humanCount >= 2 && layout === 'portrait') {
-        topPad = 164;
-        bottomPad = 114;
+        topPad = 149;
+        bottomPad = 99;
       } else if (layout === 'portrait') {
         topPad = 62;
-        bottomPad = 118;
+        bottomPad = 114;
       } else {
         topPad = 62;
         bottomPad = 112;
@@ -169,20 +177,29 @@ export class CanvasStage {
 
     const logicalW = rotatedArena ? ARENA_HEIGHT : ARENA_WIDTH;
     const logicalH = rotatedArena ? ARENA_WIDTH : ARENA_HEIGHT;
+    const fitW = rotatedArena ? canonicalContentH : canonicalContentW;
+    const fitH = rotatedArena ? canonicalContentW : canonicalContentH;
 
-    const scale = Math.min(availW / logicalW, availH / logicalH);
+    const scale = Math.min(availW / fitW, availH / fitH);
     const drawW = logicalW * scale;
     const drawH = logicalH * scale;
-    const x = this.insets.left + (availW - drawW) / 2;
-    let y: number;
+    const contentDrawW = fitW * scale;
+    const contentDrawH = fitH * scale;
+    const padX = (drawW - contentDrawW) / 2;
+    const padY = (drawH - contentDrawH) / 2;
+
+    const contentX = this.insets.left + (availW - contentDrawW) / 2;
+    let contentY: number;
     if (centerInViewportY) {
       const minY = this.insets.top;
-      const maxY = Math.max(minY, cssHeight - this.insets.bottom - drawH);
-      const idealY = (cssHeight - drawH) / 2;
-      y = Math.max(minY, Math.min(maxY, idealY));
+      const maxY = Math.max(minY, cssHeight - this.insets.bottom - contentDrawH);
+      const idealY = (cssHeight - contentDrawH) / 2;
+      contentY = Math.max(minY, Math.min(maxY, idealY));
     } else {
-      y = this.insets.top + (availH - drawH) / 2;
+      contentY = this.insets.top + (availH - contentDrawH) / 2;
     }
+    const x = contentX - padX;
+    const y = contentY - padY;
 
     return {
       cssWidth,

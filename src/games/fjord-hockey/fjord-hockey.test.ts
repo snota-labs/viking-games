@@ -141,6 +141,89 @@ describe('Fjord Hockey headless simulation', () => {
     expect(state.kickoffTimer).toBeGreaterThan(0);
   });
 
+  it('supports relative touch dragging anywhere on a half without jumping and reverses immediately off walls', () => {
+    const rng = createRng(88);
+    const seats = makeSeats(['casual', 'casual']);
+    let state = fjordHockeyGame.createInitialState(
+      {
+        seats,
+        seed: 88,
+        durationSec: 50,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as FjordHockeyState;
+
+    const startX = state.paddles[0].x;
+    const startY = state.paddles[0].y;
+
+    // Touching down far away (e.g. bottom corner of half) must NOT jump the shield
+    const touchDownFar: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      justPressed: true,
+      pointerActive: true,
+      relativeDrag: true,
+      x: 40,
+      y: 590,
+      originX: 40,
+      originY: 590,
+      dx: 0,
+      dy: 0,
+    };
+    let res = fjordHockeyGame.step(state, FIXED_DT, [touchDownFar, createIdleSeatInput(1)], rng);
+    state = res.state as FjordHockeyState;
+    expect(state.paddles[0].x).toBeCloseTo(startX, 3);
+    expect(state.paddles[0].y).toBeCloseTo(startY, 3);
+
+    // Relative slide moves shield smoothly in the drag direction
+    for (let i = 0; i < 12; i++) {
+      const slideInput: SeatInput = {
+        ...createIdleSeatInput(0),
+        pressed: true,
+        pointerActive: true,
+        relativeDrag: true,
+        x: 40 + (i + 1) * 8,
+        y: 590 - (i + 1) * 6,
+        dx: 8,
+        dy: -6,
+      };
+      res = fjordHockeyGame.step(state, FIXED_DT, [slideInput, createIdleSeatInput(1)], rng);
+      state = res.state as FjordHockeyState;
+    }
+    expect(state.paddles[0].x).toBeGreaterThan(startX + 70);
+    expect(state.paddles[0].y).toBeLessThan(startY - 50);
+
+    // Push past center line wall, then immediately reverse: must move back on the very first tick (zero dead-zone lag)
+    for (let i = 0; i < 20; i++) {
+      const pushWall: SeatInput = {
+        ...createIdleSeatInput(0),
+        pressed: true,
+        pointerActive: true,
+        relativeDrag: true,
+        dx: 30,
+        dy: 0,
+      };
+      res = fjordHockeyGame.step(state, FIXED_DT, [pushWall, createIdleSeatInput(1)], rng);
+      state = res.state as FjordHockeyState;
+    }
+    const atWallX = state.paddles[0].x;
+    expect(atWallX).toBeLessThanOrEqual(ARENA_WIDTH / 2 - PADDLE_R);
+
+    const pullBack: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      relativeDrag: true,
+      dx: -24,
+      dy: 0,
+    };
+    res = fjordHockeyGame.step(state, FIXED_DT, [pullBack, createIdleSeatInput(1)], rng);
+    state = res.state as FjordHockeyState;
+    expect(state.paddles[0].x).toBeLessThan(atWallX - 5);
+  });
+
   it('nudges a stalled puck cleanly so matches never soft-lock', () => {
     const rng = createRng(555);
     const seats = makeSeats(['casual', 'casual']);

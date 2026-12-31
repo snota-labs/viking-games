@@ -1,9 +1,9 @@
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../types.ts';
 
-export const WATER_LEFT = 36;
-export const WATER_RIGHT = ARENA_WIDTH - 36;
-export const WATER_TOP = 36;
-export const WATER_BOTTOM = ARENA_HEIGHT - 36;
+export const WATER_LEFT = 56;
+export const WATER_RIGHT = ARENA_WIDTH - 56;
+export const WATER_TOP = 18;
+export const WATER_BOTTOM = ARENA_HEIGHT - 18;
 export const WATER_CORNER_R = 46;
 
 export const HEAD_RADIUS = 15.5;

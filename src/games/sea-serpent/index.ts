@@ -56,18 +56,18 @@ interface SpawnPoint {
 }
 
 const INITIAL_SPAWNS: readonly SpawnPoint[] = [
-  { x: 165, y: 155, angle: 0.35 },
-  { x: ARENA_WIDTH - 165, y: 155, angle: Math.PI - 0.35 },
-  { x: 165, y: ARENA_HEIGHT - 155, angle: -0.35 },
-  { x: ARENA_WIDTH - 165, y: ARENA_HEIGHT - 155, angle: -Math.PI + 0.35 },
+  { x: 185, y: 155, angle: 0.35 },
+  { x: ARENA_WIDTH - 185, y: 155, angle: Math.PI - 0.35 },
+  { x: 185, y: ARENA_HEIGHT - 155, angle: -0.35 },
+  { x: ARENA_WIDTH - 185, y: ARENA_HEIGHT - 155, angle: -Math.PI + 0.35 },
 ] as const;
 
 const RESPAWN_CANDIDATES: readonly SpawnPoint[] = [
   ...INITIAL_SPAWNS,
   { x: ARENA_WIDTH / 2, y: 130, angle: Math.PI / 2 },
   { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT - 130, angle: -Math.PI / 2 },
-  { x: 145, y: ARENA_HEIGHT / 2, angle: 0 },
-  { x: ARENA_WIDTH - 145, y: ARENA_HEIGHT / 2, angle: Math.PI },
+  { x: 165, y: ARENA_HEIGHT / 2, angle: 0 },
+  { x: ARENA_WIDTH - 165, y: ARENA_HEIGHT / 2, angle: Math.PI },
 ] as const;
 
 function normalizeAngle(a: number): number {

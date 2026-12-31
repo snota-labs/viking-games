@@ -689,10 +689,10 @@ export function renderSeaSerpent(
     const pulse = 1 + Math.sin(view.timeSec * 8) * 0.08;
     ctx.save();
     if (view.rotatedArena) {
-      ctx.translate(ARENA_WIDTH - 66, ARENA_HEIGHT - 86);
+      ctx.translate(WATER_RIGHT - 48, WATER_BOTTOM - 56);
       ctx.rotate(Math.PI / 2);
     } else {
-      ctx.translate(ARENA_WIDTH - 86, 74);
+      ctx.translate(WATER_RIGHT - 56, WATER_TOP + 40);
     }
     ctx.scale(pulse, pulse);
     ctx.fillStyle = PALETTE.gold;

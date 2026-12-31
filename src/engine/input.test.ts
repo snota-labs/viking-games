@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOCKEY_TOUCH_OFFSET_ARENA_PX, InputManager } from './input.ts';
+import { InputManager } from './input.ts';
 import type { CanvasStage } from './stage.ts';
 
 function createMockEventTarget() {
@@ -171,7 +171,7 @@ describe('InputManager 60Hz latching & delta consumption', () => {
     }
   });
 
-  it('tracks unclamped off-arena drag in drag-free and applies touch visibility offset in drag-halves', () => {
+  it('tracks unclamped off-arena drag in drag-free and uses relative touch dragging in drag-halves', () => {
     const mockCanvas = createMockEventTarget();
     const mockWindow = createMockEventTarget();
     const mockDocument = {
@@ -229,25 +229,52 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       expect(offArena[0]?.y).toBe(700);
       expect(offArena[0]?.dy).toBe(-40);
 
-      // Fjord Hockey: touch shifts shield forward (+64 seat 0, -64 seat 1); mouse stays 1:1
+      // Fjord Hockey: touch uses relative dragging (relativeDrag=true, raw dx/dy without jump); mouse stays 1:1 absolute
       input.configure('drag-halves', 2, true);
       mockCanvas.dispatch('pointerdown', {
         pointerId: 2,
         pointerType: 'touch',
-        clientX: 200,
-        clientY: 300,
+        clientX: 120,
+        clientY: 500,
         preventDefault() {},
       });
       mockCanvas.dispatch('pointerdown', {
         pointerId: 3,
         pointerType: 'touch',
-        clientX: 800,
-        clientY: 310,
+        clientX: 880,
+        clientY: 120,
         preventDefault() {},
       });
-      const hockeyTouch = input.consumeStepInputs(2, 1 / 60);
-      expect(hockeyTouch[0]?.x).toBe(200 + HOCKEY_TOUCH_OFFSET_ARENA_PX);
-      expect(hockeyTouch[1]?.x).toBe(800 - HOCKEY_TOUCH_OFFSET_ARENA_PX);
+      const hockeyTouchDown = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyTouchDown[0]?.relativeDrag).toBe(true);
+      expect(hockeyTouchDown[0]?.justPressed).toBe(true);
+      expect(hockeyTouchDown[0]?.dx).toBe(0);
+      expect(hockeyTouchDown[0]?.dy).toBe(0);
+      expect(hockeyTouchDown[1]?.relativeDrag).toBe(true);
+
+      // Flick + release in the same tick keeps relativeDrag=true for that consumed step so the shield never jumps
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 2,
+        pointerType: 'touch',
+        clientX: 165,
+        clientY: 470,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerup', {
+        pointerId: 2,
+        pointerType: 'touch',
+        clientX: 165,
+        clientY: 470,
+        preventDefault() {},
+      });
+      const hockeyTouchFlick = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyTouchFlick[0]?.relativeDrag).toBe(true);
+      expect(hockeyTouchFlick[0]?.dx).toBe(45);
+      expect(hockeyTouchFlick[0]?.dy).toBe(-30);
+      expect(hockeyTouchFlick[0]?.justReleased).toBe(true);
+
+      const hockeyTouchAfter = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyTouchAfter[0]?.relativeDrag).toBe(false);
 
       input.configure('drag-halves', 1, true);
       mockCanvas.dispatch('pointerdown', {
@@ -258,6 +285,7 @@ describe('InputManager 60Hz latching & delta consumption', () => {
         preventDefault() {},
       });
       const hockeyMouse = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyMouse[0]?.relativeDrag).toBe(false);
       expect(hockeyMouse[0]?.x).toBe(220);
 
       input.destroy();

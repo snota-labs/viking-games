@@ -253,11 +253,11 @@ function drawIceRink(
     ctx.fill();
   }
 
-  // Clear seat emblem watermarks on each player's colored half
+  // Clear seat emblem watermarks on each player's colored half (offset ahead of initial shield spawn)
   ctx.save();
   ctx.globalAlpha = 0.28;
-  art.drawEmblem(ctx, s0.emblem, RINK_LEFT + 170, cy, 26, s0.color, PALETTE.outline);
-  art.drawEmblem(ctx, s1.emblem, RINK_RIGHT - 170, cy, 26, s1.color, PALETTE.outline);
+  art.drawEmblem(ctx, s0.emblem, RINK_LEFT + 280, cy, 26, s0.color, PALETTE.outline);
+  art.drawEmblem(ctx, s1.emblem, RINK_RIGHT - 280, cy, 26, s1.color, PALETTE.outline);
   ctx.restore();
 
   // Frenzy golden inner rink shimmer

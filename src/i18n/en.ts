@@ -27,7 +27,7 @@ export const en = {
   close: 'Close',
   readyGo: 'Ready!',
   hintDrag: 'Steer 360° with the joystick!',
-  hintDragPaddle: 'Slide your shield on your colored half!',
+  hintDragPaddle: 'Slide anywhere on your half to move your shield!',
   hintHoldRelease: 'Hold & release!',
   hintPressRelease: 'Hold on ↓, release on ↑ in rhythm!',
   hintTap: 'Tap your button!',

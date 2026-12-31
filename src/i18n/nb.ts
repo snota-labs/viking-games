@@ -29,7 +29,7 @@ export const nb: Record<I18nKey, string> = {
   close: 'Lukk',
   readyGo: 'Klar!',
   hintDrag: 'Styr i alle retninger med spaken!',
-  hintDragPaddle: 'Skyv skjoldet på din fargede halvdel!',
+  hintDragPaddle: 'Dra hvor som helst på din halvdel for å styre skjoldet!',
   hintHoldRelease: 'Hold og slipp!',
   hintPressRelease: 'Trykk på ↓, slipp på ↑ i takt!',
   hintTap: 'Trykk på knappen din!',

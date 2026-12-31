@@ -20,6 +20,8 @@ export const TARGET_SCORE = 5;
 export const MAX_PADDLE_SPEED = 1120;
 export const MAX_PUCK_SPEED = 840;
 export const MIN_HIT_SPEED = 340;
+/** Multiplier on relative touch drag deltas so comfortable thumb swipes reach across the entire half without obscuring the shield. */
+export const HOCKEY_RELATIVE_TOUCH_GAIN = 1.25;
 
 export interface BumperStar {
   readonly x: number;
@@ -32,6 +34,8 @@ export interface PaddleEntity {
   readonly seatIndex: number;
   x: number;
   y: number;
+  targetX: number;
+  targetY: number;
   vx: number;
   vy: number;
   score: number;

@@ -29,7 +29,7 @@ export const de: Record<I18nKey, string> = {
   close: 'Schließen',
   readyGo: 'Bereit!',
   hintDrag: 'Steuere mit dem Joystick in alle Richtungen!',
-  hintDragPaddle: 'Schiebe deinen Schild auf deiner farbigen Hälfte!',
+  hintDragPaddle: 'Wische irgendwo auf deiner Hälfte für deinen Schild!',
   hintHoldRelease: 'Halten & loslassen!',
   hintPressRelease: 'Drücken bei ↓, loslassen bei ↑ im Takt!',
   hintTap: 'Tippe deinen Knopf!',
