@@ -13,7 +13,7 @@ export type RealGameId =
   | 'feast-grab'
   | 'axe-toss';
 
-export type GameId = 'warmup' | RealGameId;
+export type GameId = RealGameId;
 
 export type InputMode = 'drag-free' | 'drag-halves' | 'one-button';
 
@@ -168,7 +168,6 @@ export interface MiniGameDefinition<TState> {
   readonly inputMode: InputMode;
   readonly defaultDurationSec: number;
   readonly implemented: boolean;
-  readonly isWarmup?: boolean;
   readonly accentColor: string;
   readonly controlHint: ControlHintSpec;
   readonly strings?: Readonly<Partial<Record<Locale, Readonly<Record<string, string>>>>>;
@@ -219,7 +218,6 @@ export function defineMiniGame<TState>(
     inputMode: def.inputMode,
     defaultDurationSec: def.defaultDurationSec,
     implemented: def.implemented,
-    isWarmup: def.isWarmup,
     accentColor: def.accentColor,
     controlHint: def.controlHint,
     strings: def.strings,

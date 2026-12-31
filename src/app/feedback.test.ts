@@ -16,7 +16,7 @@ describe('Feedback API contract (ops/collector.py)', () => {
       message: `  ${longMsg}  `,
       context: {
         screen: 'paused',
-        gameId: 'warmup',
+        gameId: 'shield-bash',
         badNan: Number.NaN,
         badInf: Number.POSITIVE_INFINITY,
         okNum: 42,
@@ -34,13 +34,13 @@ describe('Feedback API contract (ops/collector.py)', () => {
     expect(payload.screenshot_png_b64).toBe('iVBORw0KGgo=');
     expect(payload.context).toEqual({
       screen: 'paused',
-      gameId: 'warmup',
+      gameId: 'shield-bash',
       okNum: 42,
     });
   });
 
   it('drops oversized context down to safe minimal context <= 4096 bytes', () => {
-    const hugeContext: Record<string, string> = { screen: 'podium', gameId: 'warmup', locale: 'de' };
+    const hugeContext: Record<string, string> = { screen: 'podium', gameId: 'axe-toss', locale: 'de' };
     for (let i = 0; i < 100; i++) {
       hugeContext[`k${i}`] = 'a'.repeat(120);
     }

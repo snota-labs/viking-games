@@ -6,11 +6,9 @@ import { longboatDrumsGame } from './longboat-drums/index.ts';
 import { seaSerpentGame } from './sea-serpent/index.ts';
 import { shieldBashGame } from './shield-bash/index.ts';
 import type { AnyMiniGame, GameId } from './types.ts';
-import { warmupGame } from './warmup/index.ts';
 
 /**
- * The 6 core Viking Games mini-games. Wave 2 builders implement their own folder
- * and flip `implemented: true` without touching this file.
+ * The 6 core Viking Games mini-games.
  */
 export const CORE_GAMES: readonly AnyMiniGame[] = [
   seaSerpentGame,
@@ -21,7 +19,7 @@ export const CORE_GAMES: readonly AnyMiniGame[] = [
   axeTossGame,
 ] as const;
 
-export const ALL_GAMES: readonly AnyMiniGame[] = [warmupGame, ...CORE_GAMES] as const;
+export const ALL_GAMES: readonly AnyMiniGame[] = CORE_GAMES;
 
 const GAME_MAP = new Map<GameId, AnyMiniGame>(ALL_GAMES.map((g) => [g.id, g]));
 
@@ -30,26 +28,17 @@ export function getGameById(id: GameId): AnyMiniGame | undefined {
 }
 
 /**
- * Returns games to display on the Hub. Includes `warmup` only while at least one
- * core game is still unimplemented, so PR 1 is end-to-end playable and PR 5
- * naturally shows only the 6 finished mini-games.
+ * Returns the 6 Viking Games mini-games displayed on the Hub.
  */
 export function getHubGames(): readonly AnyMiniGame[] {
-  const allCoreReady = CORE_GAMES.every((g) => g.implemented);
-  return allCoreReady ? CORE_GAMES : ALL_GAMES;
+  return CORE_GAMES;
 }
 
 /**
  * Returns implemented games compatible with the requested number of human players.
  */
 export function getCompatiblePlayableGames(humanCount: number): AnyMiniGame[] {
-  const corePlayable = CORE_GAMES.filter(
-    (g) => g.implemented && humanCount <= g.maxHumanPlayers,
-  );
-  if (corePlayable.length > 0) {
-    return corePlayable;
-  }
-  return ALL_GAMES.filter((g) => g.implemented && humanCount <= g.maxHumanPlayers);
+  return CORE_GAMES.filter((g) => g.implemented && humanCount <= g.maxHumanPlayers);
 }
 
 /**

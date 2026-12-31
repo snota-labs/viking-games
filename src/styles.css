@@ -305,8 +305,8 @@ body {
 /* ================= GAME GRID ================= */
 .vg-game-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
   padding-bottom: 10px;
 }
 
@@ -885,27 +885,45 @@ body {
   color: #991B1B;
 }
 
-/* ================= RESPONSIVE (iPhone Portrait 390x844) ================= */
+/* ================= RESPONSIVE (iPhone Portrait 390x844 / 430x932) ================= */
 @media (max-width: 720px) {
+  .vg-hub {
+    gap: 10px;
+    padding-top: calc(10px + var(--vg-safe-top));
+    padding-bottom: calc(14px + var(--vg-safe-bottom));
+  }
+
   .vg-setup-row {
     grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .vg-wood-card {
+    padding: 9px 11px;
+    gap: 7px;
   }
 
   .vg-game-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 9px;
+  }
+
+  .vg-card-thumb-wrap {
+    aspect-ratio: 2.25 / 1;
   }
 
   .vg-card-body {
-    padding: 8px 9px 10px;
+    padding: 7px 9px 8px;
+    gap: 2px;
   }
 
   .vg-card-title {
-    font-size: 0.92rem;
+    font-size: 0.9rem;
   }
 
   .vg-card-desc {
-    font-size: 0.76rem;
+    font-size: 0.74rem;
+    line-height: 1.24;
   }
 
   .vg-corner-pad {
