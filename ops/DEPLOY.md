@@ -2,6 +2,10 @@
 
 Run from the repo checkout on the target host after merging to `main`.
 
+## Bot GitHub PAT
+
+Give the non-Owner bot account `Write` on `snota-labs/viking-games` with a fine-grained PAT limited to `Contents`, `Pull requests` and `Actions` read/write. Approve the pending token at `https://github.com/organizations/snota-labs/settings/personal-access-token-requests` while signed in as an org Owner (other accounts get `404` and pushes return `403` until approved).
+
 1. Prepare root-only secrets:
    ```bash
    sudo install -d -m 0700 -o root -g root /etc/viking-ops
