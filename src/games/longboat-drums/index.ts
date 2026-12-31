@@ -15,14 +15,14 @@ import {
 export const RACE_DISTANCE = 1000;
 const START_X = 138;
 const FINISH_X = 886;
-const LANE_YS = [152, 260, 368, 476] as const;
+const LANE_YS = [118, 222, 326, 430] as const;
 
 const BASE_BEAT_INTERVAL = 0.62;
 const FAST_BEAT_INTERVAL = 0.42;
 const FRENZY_BEAT_INTERVAL = 0.38;
 
-const PERFECT_WINDOW_MAX_SEC = 0.12;
-const GOOD_WINDOW_MAX_SEC = 0.22;
+const PERFECT_WINDOW_MAX_SEC = 0.135;
+const GOOD_WINDOW_MAX_SEC = 0.25;
 
 const MIN_SPEED = 8;
 const BASE_CRUISE_SPEED = 9.5;
@@ -37,6 +37,7 @@ export type BeatFeedbackKind = 'none' | 'perfect' | 'good' | 'miss';
 
 export interface LongboatSeat {
   seatIndex: number;
+  isHuman: boolean;
   distance: number;
   speed: number;
   cadenceLevel: number;
@@ -105,6 +106,7 @@ function boatScreenX(distance: number): number {
 function createInitialState(config: RoundConfig, rng: SeededRng): LongboatDrumsState {
   const boats: LongboatSeat[] = config.seats.map((seat) => ({
     seatIndex: seat.seatIndex,
+    isHuman: !seat.isBot,
     distance: 0,
     speed: BASE_CRUISE_SPEED,
     cadenceLevel: 0,
@@ -157,6 +159,7 @@ function applyDrumStrike(
   hand: DrumHand,
   frenzy: boolean,
   events: GameEvent[],
+  capAtGood = false,
 ): void {
   const laneY = LANE_YS[boat.seatIndex % LANE_YS.length] ?? LANE_YS[0];
   const bx = boatScreenX(boat.distance);
@@ -180,7 +183,7 @@ function applyDrumStrike(
     if (hand === 'right') boat.rightHits += 1;
     else boat.leftHits += 1;
 
-    if (offsetSec <= perfectSec) {
+    if (!capAtGood && offsetSec <= perfectSec) {
       boat.streak += 1;
       boat.maxStreak = Math.max(boat.maxStreak, boat.streak);
       boat.perfectHits += 1;
@@ -226,11 +229,11 @@ function applyDrumStrike(
     // Funny comical splash/wobble, gentle speed dip (never stalls at zero!)
     boat.streak = 0;
     boat.misses += 1;
-    boat.cadenceLevel = Math.max(0, boat.cadenceLevel - 0.24);
-    boat.speed = Math.max(MIN_SPEED, boat.speed * 0.76);
-    boat.wobbleTimer = 0.36;
+    boat.cadenceLevel = Math.max(0, boat.cadenceLevel - 0.2);
+    boat.speed = Math.max(MIN_SPEED, boat.speed * 0.84);
+    boat.wobbleTimer = 0.34;
     boat.feedbackKind = 'miss';
-    boat.feedbackTimer = 0.34;
+    boat.feedbackTimer = 0.32;
 
     events.push({
       type: 'drum',
@@ -317,13 +320,22 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
             applyDrumStrike(boat, 'right', frenzy, events);
           }
         } else if (inp.justPressed) {
-          applyDrumStrike(boat, 'right', frenzy, events);
+          const targetBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
+          const expected = expectedHandForBeat(targetBeat);
+          const offsetSec = Math.abs(targetBeat - boat.beatCursor) * boat.beatIntervalSec;
+          const { goodSec } = getTimingWindows(boat.beatIntervalSec);
+          // Forgiving floor: tapping cleanly on an even (↑) beat still rows forward as a Good hit,
+          // while Press (↓) + Hold + Release (↑) unlocks full Perfect streaks!
+          if (expected === 'left' && offsetSec <= goodSec) {
+            applyDrumStrike(boat, 'left', frenzy, events, true);
+          } else {
+            applyDrumStrike(boat, 'right', frenzy, events);
+          }
         } else if (inp.justReleased) {
-          // Real touchscreen quick-taps (60–170ms) lift shortly after a successful odd-beat press:
+          // Real touchscreen quick-taps (60–170ms) lift shortly after a successful press:
           // treat that quick lift as a neutral finger release so 6yo tappers aren't penalized on lift!
           const isQuickTapLift =
             boat.holdSec < 0.18 &&
-            boat.lastHitBeatIndex % 2 === 1 &&
             boat.beatCursor - boat.lastHitBeatIndex < 0.36;
           if (!isQuickTapLift) {
             applyDrumStrike(boat, 'left', frenzy, events);
@@ -449,11 +461,11 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     if (profile === 'expert') {
       offsetSec = raw * 0.085;
     } else if (profile === 'casual') {
-      // Top ~14% of raw range produces occasional mistimes
-      offsetSec = Math.abs(raw) > 0.86 ? Math.sign(raw) * 0.27 : raw * 0.175;
+      // Top ~28% of raw range produces natural mistimes so players can race & beat casual rivals
+      offsetSec = Math.abs(raw) > 0.72 ? Math.sign(raw) * 0.31 : raw * 0.21;
     } else {
-      // Clumsy: wide timing spread & frequent comical misses, still rows happily!
-      offsetSec = Math.abs(raw) > 0.64 ? Math.sign(raw) * 0.28 : raw * 0.23;
+      // Clumsy: wide timing spread & frequent comical misses (~48%), still rows happily!
+      offsetSec = Math.abs(raw) > 0.52 ? Math.sign(raw) * 0.31 : raw * 0.25;
     }
 
     // Add tiny deterministic jitter sample so rng stays consumed symmetrically across seats
@@ -532,6 +544,12 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       const laneY = LANE_YS[i % LANE_YS.length] ?? LANE_YS[0];
       drawVikingLongboat(ctx, boat, laneY, state.frenzy, view.timeSec, art);
       drawBeatIndicator(ctx, boat, laneY, view.timeSec);
+    }
+
+    // 3. Large, crystal-clear Rhythm Drum Bar at bottom for solo 1P readability on phone screens
+    const humanBoats = state.boats.filter((b) => b.isHuman);
+    if (humanBoats.length === 1) {
+      drawHeroBeatBar(ctx, humanBoats[0]!, view.timeSec);
     }
   },
 
@@ -1051,6 +1069,160 @@ function drawBeatIndicator(
     ctx.scale(starScale, starScale);
     ctx.fillStyle = PALETTE.gold;
     ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('★', 0, 0);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Large, high-contrast bottom Rhythm Drum Bar rendered for 1-player matches so
+ * alternating ↓ (press/hold) and ↑ (release) beats stay unmistakable even on narrow phone screens.
+ */
+function drawHeroBeatBar(
+  ctx: CanvasRenderingContext2D,
+  boat: LongboatSeat,
+  timeSec: number,
+): void {
+  const spec = getVikingSpec(boat.seatIndex);
+  const barW = 470;
+  const barH = 60;
+  const barLeft = ARENA_WIDTH / 2 - barW / 2;
+  const barY = 550;
+  const hitX = barLeft + 68;
+  const pixelsPerBeat = 114;
+
+  ctx.save();
+
+  // Outer carved frame
+  ctx.fillStyle = 'rgba(28, 36, 56, 0.78)';
+  ctx.strokeStyle = boat.pressed ? PALETTE.gold : PALETTE.parchment;
+  ctx.lineWidth = boat.pressed ? 4 : 3;
+  ctx.beginPath();
+  ctx.roundRect(barLeft, barY - barH / 2, barW, barH, 30);
+  ctx.fill();
+  ctx.stroke();
+
+  // Clip scrolling notes & hold ribbons inside the hero bar
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(barLeft + 4, barY - barH / 2 + 4, barW - 8, barH - 8, 26);
+  ctx.clip();
+
+  const firstBeat = Math.max(1, Math.floor(boat.beatCursor - 0.5));
+  const lastBeat = firstBeat + 4;
+
+  // Hold ribbons connecting odd (↓) to even (↑)
+  for (let k = firstBeat; k <= lastBeat; k++) {
+    if (k % 2 !== 1) continue;
+    const xStart = hitX + (k - boat.beatCursor) * pixelsPerBeat;
+    const xEnd = hitX + (k + 1 - boat.beatCursor) * pixelsPerBeat;
+    const isActiveHold = boat.pressed && boat.beatCursor >= k - 0.35 && boat.beatCursor <= k + 1.25;
+    ctx.fillStyle = isActiveHold
+      ? 'rgba(246, 195, 67, 0.85)'
+      : 'rgba(255, 247, 230, 0.28)';
+    ctx.fillRect(xStart, barY - 10, xEnd - xStart, 20);
+  }
+
+  // Large crisp ↓ (press) and ↑ (release) notes
+  for (let k = firstBeat; k <= lastBeat; k++) {
+    if (k <= boat.lastHitBeatIndex) continue;
+    const px = hitX + (k - boat.beatCursor) * pixelsPerBeat;
+    if (px < barLeft - 28 || px > barLeft + barW + 28) continue;
+
+    const isPressBeat = k % 2 === 1;
+    const dist = Math.abs(k - boat.beatCursor);
+    const scale = dist < 0.25 ? 1.14 : 1;
+    const rad = 19 * scale;
+
+    ctx.beginPath();
+    ctx.arc(px, barY, rad, 0, Math.PI * 2);
+    ctx.fillStyle = isPressBeat ? spec.color : PALETTE.snow;
+    ctx.fill();
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+
+    ctx.strokeStyle = isPressBeat ? spec.textOnColor : PALETTE.fjordDeep;
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (isPressBeat) {
+      ctx.moveTo(px, barY - 8.5);
+      ctx.lineTo(px, barY + 8);
+      ctx.moveTo(px - 6.5, barY + 1.5);
+      ctx.lineTo(px, barY + 8.5);
+      ctx.lineTo(px + 6.5, barY + 1.5);
+    } else {
+      ctx.moveTo(px, barY + 8.5);
+      ctx.lineTo(px, barY - 8);
+      ctx.moveTo(px - 6.5, barY - 1.5);
+      ctx.lineTo(px, barY - 8.5);
+      ctx.lineTo(px + 6.5, barY - 1.5);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Large pulsing target drum ring on left
+  const nextBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
+  const closeness = Math.max(0, 1 - Math.abs(nextBeat - boat.beatCursor) * 2.4);
+  const pulseR = 23 + closeness * 4 + (boat.pressed ? 2 : 0);
+
+  ctx.beginPath();
+  ctx.arc(hitX, barY, pulseR, 0, Math.PI * 2);
+  ctx.strokeStyle =
+    boat.feedbackTimer > 0
+      ? boat.feedbackKind === 'perfect'
+        ? PALETTE.goldLight
+        : boat.feedbackKind === 'good'
+          ? PALETTE.fjordFoam
+          : PALETTE.hazardRing
+      : boat.pressed
+        ? PALETTE.gold
+        : PALETTE.parchment;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  if (boat.feedbackTimer > 0) {
+    const t = boat.feedbackTimer / 0.34;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, t * 1.4);
+    ctx.font = '900 24px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const icon =
+      boat.feedbackKind === 'perfect'
+        ? '★'
+        : boat.feedbackKind === 'good'
+          ? '♪'
+          : '~';
+    const color =
+      boat.feedbackKind === 'perfect'
+        ? PALETTE.goldLight
+        : boat.feedbackKind === 'good'
+          ? PALETTE.fjordFoam
+          : PALETTE.hazardRing;
+    const popY = barY - 34 - (1 - t) * 12;
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.strokeText(icon, hitX, popY);
+    ctx.fillStyle = color;
+    ctx.fillText(icon, hitX, popY);
+    ctx.restore();
+  }
+
+  if (boat.streak >= 3) {
+    const starScale = 1 + Math.sin(timeSec * 12) * 0.14;
+    ctx.save();
+    ctx.translate(barLeft + barW - 24, barY);
+    ctx.scale(starScale, starScale);
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = '900 22px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('★', 0, 0);

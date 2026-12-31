@@ -138,10 +138,14 @@ function drawIslet(
   ctx: CanvasRenderingContext2D,
   islet: IsletSpec,
   timeSec: number,
+  rotatedArena: boolean,
 ): void {
   const { x, y, r, variant } = islet;
   ctx.save();
   ctx.translate(x, y);
+  if (rotatedArena) {
+    ctx.rotate(Math.PI / 2);
+  }
 
   // Animated water foam ring around islet
   const foamPulse = 1.15 + Math.sin(timeSec * 2.4 + variant * 1.7) * 0.05;
@@ -224,6 +228,7 @@ function drawCollectible(
   item: CollectibleItem,
   timeSec: number,
   art: NorseArt,
+  rotatedArena: boolean,
 ): void {
   const bob = Math.sin(timeSec * 4.5 + item.phase) * 2.8;
   const alpha = item.lifeSec > 0 && item.lifeSec < 2
@@ -232,7 +237,15 @@ function drawCollectible(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.translate(item.x, item.y + bob);
+  if (item.kind === 'berry' || item.kind === 'pearl') {
+    ctx.translate(item.x, item.y);
+    if (rotatedArena) {
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.translate(0, bob);
+  } else {
+    ctx.translate(item.x, item.y + bob);
+  }
 
   if (item.kind === 'berry') {
     // Soft glow halo
@@ -650,12 +663,12 @@ export function renderSeaSerpent(
 
   // Rocky islets
   for (const islet of FJORD_ISLETS) {
-    drawIslet(ctx, islet, view.timeSec);
+    drawIslet(ctx, islet, view.timeSec, view.rotatedArena);
   }
 
   // Collectibles
   for (const item of state.collectibles) {
-    drawCollectible(ctx, item, view.timeSec, art);
+    drawCollectible(ctx, item, view.timeSec, art, view.rotatedArena);
   }
 
   // Draw AI serpents first, Player 0 (Astrid) on top so player always stays clearly visible
@@ -673,7 +686,12 @@ export function renderSeaSerpent(
   if (state.frenzy) {
     const pulse = 1 + Math.sin(view.timeSec * 8) * 0.08;
     ctx.save();
-    ctx.translate(ARENA_WIDTH - 86, 74);
+    if (view.rotatedArena) {
+      ctx.translate(ARENA_WIDTH - 66, ARENA_HEIGHT - 86);
+      ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(ARENA_WIDTH - 86, 74);
+    }
     ctx.scale(pulse, pulse);
     ctx.fillStyle = PALETTE.gold;
     ctx.strokeStyle = PALETTE.outline;

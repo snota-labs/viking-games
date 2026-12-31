@@ -21,6 +21,7 @@ export interface HubHandlers {
   onStartCup(rounds: 3 | 6): void;
   onSetLocale(locale: Locale): void;
   onToggleMute(): void;
+  onOpenFeedback(): void;
 }
 
 export function renderHubView(
@@ -77,7 +78,15 @@ export function renderHubView(
   muteBtn.textContent = state.muted ? `🔇 ${i18n.t('soundOff')}` : `🔊 ${i18n.t('soundOn')}`;
   muteBtn.addEventListener('click', () => handlers.onToggleMute());
 
-  controls.append(langGroup, muteBtn);
+  // Hub Feedback button (1-tap direct access from Home)
+  const feedbackBtn = document.createElement('button');
+  feedbackBtn.type = 'button';
+  feedbackBtn.className = 'vg-icon-btn';
+  feedbackBtn.dataset.action = 'open-feedback';
+  feedbackBtn.textContent = `💬 ${i18n.t('feedbackButton')}`;
+  feedbackBtn.addEventListener('click', () => handlers.onOpenFeedback());
+
+  controls.append(langGroup, muteBtn, feedbackBtn);
   header.append(brand, controls);
   root.appendChild(header);
 

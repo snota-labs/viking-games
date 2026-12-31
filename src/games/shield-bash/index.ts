@@ -15,13 +15,13 @@ import {
 
 const GLACIER_CX = ARENA_WIDTH / 2;
 const GLACIER_CY = ARENA_HEIGHT / 2 - 4;
-const GLACIER_START_RADIUS = 218;
-const GLACIER_MIN_RADIUS = 104;
-const GLACIER_SHRINK_RATE = 7.4;
-const GLACIER_SHRINK_RATE_FRENZY = 10.6;
+const GLACIER_START_RADIUS = 248;
+const GLACIER_MIN_RADIUS = 118;
+const GLACIER_SHRINK_RATE = 8.0;
+const GLACIER_SHRINK_RATE_FRENZY = 11.4;
 
 const VIKING_RADIUS = 27;
-const AIM_SPIN_SPEED = 2.45;
+const AIM_SPIN_SPEED = 3.35;
 const MAX_CHARGE_SEC = 0.9;
 const MIN_LUNGE_SPEED = 365;
 const MAX_LUNGE_SPEED = 735;
@@ -614,9 +614,9 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         v.moodTimer = 1.4;
 
         const outAngle = Math.atan2(dy, dx);
-        const floatDist = Math.min(285, Math.max(glacierRadius + 54, dist + 20));
-        v.waterX = Math.max(66, Math.min(ARENA_WIDTH - 66, GLACIER_CX + Math.cos(outAngle) * floatDist));
-        v.waterY = Math.max(92, Math.min(ARENA_HEIGHT - 58, GLACIER_CY + Math.sin(outAngle) * floatDist));
+        const floatDist = Math.min(295, Math.max(glacierRadius + 46, dist + 16));
+        v.waterX = Math.max(60, Math.min(ARENA_WIDTH - 60, GLACIER_CX + Math.cos(outAngle) * floatDist));
+        v.waterY = Math.max(58, Math.min(ARENA_HEIGHT - 44, GLACIER_CY + Math.sin(outAngle) * floatDist));
 
         events.push({ type: 'splash', x: v.x, y: v.y });
         impactRings.push({
@@ -799,8 +799,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           ? 0.44
           : 0.6
         : profile === 'casual'
-          ? 0.74
-          : 0.86;
+          ? 0.78
+          : 0.88;
 
     let desiredAngle = inwardAngle;
     let targetingRival = false;
@@ -843,8 +843,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       profile === 'expert'
         ? v.botAimOffsetRad * 0.06
         : profile === 'casual'
-          ? v.botAimOffsetRad * 0.34
-          : v.botAimOffsetRad * 0.72;
+          ? v.botAimOffsetRad * 0.42
+          : v.botAimOffsetRad * 0.76;
     const angleDiff = Math.abs(normalizeAngle(v.aimAngle - (desiredAngle + aimJitter)));
     const tolerance =
       profile === 'expert' ? 0.16 : profile === 'casual' ? 0.42 : 0.72;

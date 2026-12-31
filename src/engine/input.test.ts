@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InputManager } from './input.ts';
+import { HOCKEY_TOUCH_OFFSET_ARENA_PX, InputManager } from './input.ts';
 import type { CanvasStage } from './stage.ts';
 
 function createMockEventTarget() {
@@ -163,6 +163,102 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       const afterBlur = input.consumeStepInputs(1, 1 / 60);
       expect(afterBlur[0]?.pressed).toBe(false);
       expect(afterBlur[0]?.pointerActive).toBe(false);
+
+      input.destroy();
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+    }
+  });
+
+  it('tracks unclamped off-arena drag in drag-free and applies touch visibility offset in drag-halves', () => {
+    const mockCanvas = createMockEventTarget();
+    const mockWindow = createMockEventTarget();
+    const mockDocument = {
+      ...createMockEventTarget(),
+      hidden: false,
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWin = g.window;
+    const prevDoc = g.document;
+    g.window = mockWindow;
+    g.document = mockDocument;
+
+    try {
+      const mockStage = {
+        canvas: mockCanvas,
+        getMetrics: () => ({
+          cssWidth: 1000,
+          cssHeight: 620,
+          dpr: 1,
+          layout: 'landscape' as const,
+          rotatedArena: false,
+          arenaRect: { x: 0, y: 0, width: 1000, height: 620, scale: 1 },
+        }),
+        clientToArena: (cx: number, cy: number) => ({
+          x: Math.max(0, Math.min(1000, cx)),
+          y: Math.max(0, Math.min(620, cy)),
+        }),
+        clientToArenaUnclamped: (cx: number, cy: number) => ({ x: cx, y: cy }),
+      } as unknown as CanvasStage;
+
+      const input = new InputManager(mockStage);
+
+      // Drag outside bottom margin (y > 620) must preserve true relative vector without border clamping
+      input.configure('drag-free', 1, true);
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 740,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 700,
+        preventDefault() {},
+      });
+      const offArena = input.consumeStepInputs(1, 1 / 60);
+      expect(offArena[0]?.originY).toBe(740);
+      expect(offArena[0]?.y).toBe(700);
+      expect(offArena[0]?.dy).toBe(-40);
+
+      // Fjord Hockey: touch shifts shield forward (+64 seat 0, -64 seat 1); mouse stays 1:1
+      input.configure('drag-halves', 2, true);
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 2,
+        pointerType: 'touch',
+        clientX: 200,
+        clientY: 300,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 3,
+        pointerType: 'touch',
+        clientX: 800,
+        clientY: 310,
+        preventDefault() {},
+      });
+      const hockeyTouch = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyTouch[0]?.x).toBe(200 + HOCKEY_TOUCH_OFFSET_ARENA_PX);
+      expect(hockeyTouch[1]?.x).toBe(800 - HOCKEY_TOUCH_OFFSET_ARENA_PX);
+
+      input.configure('drag-halves', 1, true);
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 4,
+        pointerType: 'mouse',
+        clientX: 220,
+        clientY: 300,
+        preventDefault() {},
+      });
+      const hockeyMouse = input.consumeStepInputs(2, 1 / 60);
+      expect(hockeyMouse[0]?.x).toBe(220);
 
       input.destroy();
     } finally {

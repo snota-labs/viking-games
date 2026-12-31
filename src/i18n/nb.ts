@@ -31,7 +31,7 @@ export const nb: Record<I18nKey, string> = {
   hintDrag: 'Dra for å styre',
   hintDragPaddle: 'Dra på din side',
   hintHoldRelease: 'Hold og slipp!',
-  hintPressRelease: 'Trykk = høyre, slipp = venstre',
+  hintPressRelease: 'Trykk på ↓, slipp på ↑ i takt!',
   hintTap: 'Trykk i hjørnet ditt!',
   tapAnywhere: 'Trykk hvor som helst!',
   game_sea_serpent_name: 'Sjøormen',

@@ -38,7 +38,9 @@ export function renderHintOverlay(
   const hintText = document.createElement('p');
   hintText.className = 'vg-hint-text';
   hintText.textContent =
-    game.inputMode === 'one-button' && humanCount === 1
+    game.inputMode === 'one-button' &&
+    humanCount === 1 &&
+    game.controlHint.gesture === 'tap'
       ? i18n.t('tapAnywhere')
       : i18n.t(game.controlHint.hintKey);
 

@@ -496,7 +496,7 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
       // Bots might get baited into grabbing a trap based on skill profile
       const minWait = profile === 'expert' ? 0.24 : profile === 'casual' ? 0.26 : 0.24;
       if (revealElapsed < minWait) return base;
-      const baitProb = profile === 'expert' ? 0.0008 : profile === 'casual' ? 0.003 : 0.0055;
+      const baitProb = profile === 'expert' ? 0.0008 : profile === 'casual' ? 0.0055 : 0.008;
       if (rng.chance(baitProb)) {
         return { ...base, pressed: true, justPressed: true, bufferedPress: true };
       }
@@ -507,12 +507,12 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
       return base;
     }
 
-    const minReaction = profile === 'expert' ? 0.14 : profile === 'casual' ? 0.26 : 0.37;
+    const minReaction = profile === 'expert' ? 0.14 : profile === 'casual' ? 0.36 : 0.48;
     if (revealElapsed < minReaction) {
       return base;
     }
 
-    const grabProbPerTick = profile === 'expert' ? 0.28 : profile === 'casual' ? 0.12 : 0.08;
+    const grabProbPerTick = profile === 'expert' ? 0.28 : profile === 'casual' ? 0.08 : 0.055;
     if (rng.chance(grabProbPerTick)) {
       return { ...base, pressed: true, justPressed: true, bufferedPress: true };
     }

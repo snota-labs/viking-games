@@ -8,6 +8,8 @@ import type { CanvasStage } from './stage.ts';
 
 const PRESS_BUFFER_SEC = 0.11;
 const VIRTUAL_KEY_DRAG_SPEED = 560; // canonical arena px/sec
+/** Touch-only forward visibility offset in Fjord Hockey so the player's shield stays visible ahead of/above their thumb. */
+export const HOCKEY_TOUCH_OFFSET_ARENA_PX = 64;
 
 interface SeatTracker {
   pressed: boolean;
@@ -36,6 +38,7 @@ export class InputManager {
   private readonly stage: CanvasStage;
   private readonly seats: SeatTracker[] = [];
   private readonly pointerSeatMap = new Map<number, number>();
+  private readonly pointerTypeMap = new Map<number, string>();
   private readonly pressedDirectionKeys = new Set<string>();
   private inputMode: InputMode = 'one-button';
   private humanCount = 1;
@@ -92,6 +95,7 @@ export class InputManager {
 
   resetAll(): void {
     this.pointerSeatMap.clear();
+    this.pointerTypeMap.clear();
     this.pressedDirectionKeys.clear();
     for (const el of this.boundElements.keys()) {
       el.classList.remove('is-pressed');
@@ -184,13 +188,16 @@ export class InputManager {
       } catch {
         // Synthetic pointer events in automated browsers may not support capture.
       }
-      const pt = this.stage.clientToArena(e.clientX, e.clientY);
-      const seatIndex = this.resolveCanvasSeat(pt.x, pt.y);
+      const rawPt = this.mapCanvasPointer(e.clientX, e.clientY);
+      const seatIndex = this.resolveCanvasSeat(rawPt.x, rawPt.y);
       if (seatIndex === null) return;
       // Lock each drag seat to its primary active pointer so palm/second-finger contact never causes a teleport spike.
       if (this.inputMode !== 'one-button' && this.seats[seatIndex]!.activePointerIds.size > 0) {
         return;
       }
+      const pType = e.pointerType || 'mouse';
+      this.pointerTypeMap.set(e.pointerId, pType);
+      const pt = this.applyDragTouchOffset(seatIndex, rawPt, pType);
       this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
     };
 
@@ -199,7 +206,9 @@ export class InputManager {
       const seatIndex = this.pointerSeatMap.get(e.pointerId);
       if (seatIndex === undefined) return;
       e.preventDefault();
-      const pt = this.stage.clientToArena(e.clientX, e.clientY);
+      const rawPt = this.mapCanvasPointer(e.clientX, e.clientY);
+      const pType = this.pointerTypeMap.get(e.pointerId) ?? e.pointerType ?? 'mouse';
+      const pt = this.applyDragTouchOffset(seatIndex, rawPt, pType);
       const s = this.seats[seatIndex]!;
       s.accumDx += pt.x - s.x;
       s.accumDy += pt.y - s.y;
@@ -299,6 +308,28 @@ export class InputManager {
     });
   }
 
+  private mapCanvasPointer(clientX: number, clientY: number): { x: number; y: number } {
+    if (
+      this.inputMode !== 'one-button' &&
+      typeof this.stage.clientToArenaUnclamped === 'function'
+    ) {
+      return this.stage.clientToArenaUnclamped(clientX, clientY);
+    }
+    return this.stage.clientToArena(clientX, clientY);
+  }
+
+  private applyDragTouchOffset(
+    seatIndex: number,
+    pt: { x: number; y: number },
+    pointerType: string,
+  ): { x: number; y: number } {
+    if (this.inputMode === 'drag-halves' && pointerType === 'touch') {
+      const offsetX = seatIndex === 0 ? HOCKEY_TOUCH_OFFSET_ARENA_PX : -HOCKEY_TOUCH_OFFSET_ARENA_PX;
+      return { x: pt.x + offsetX, y: pt.y };
+    }
+    return pt;
+  }
+
   private resolveCanvasSeat(arenaX: number, arenaY: number): number | null {
     if (this.inputMode === 'drag-free') {
       return 0;
@@ -353,6 +384,7 @@ export class InputManager {
     const seatIndex = this.pointerSeatMap.get(pointerId);
     if (seatIndex === undefined) return;
     this.pointerSeatMap.delete(pointerId);
+    this.pointerTypeMap.delete(pointerId);
     const s = this.seats[seatIndex]!;
     s.activePointerIds.delete(pointerId);
     if (s.activePointerIds.size === 0 && s.activeKeys.size === 0 && s.pressed) {
@@ -468,15 +500,19 @@ export class InputManager {
   private applyKeyboardDragFallback(dt: number): void {
     if (this.inputMode === 'one-button') return;
     const step = VIRTUAL_KEY_DRAG_SPEED * dt;
+    const rotated = this.stage.getMetrics().rotatedArena;
+    const toArenaVec = (sx: number, sy: number): { ax: number; ay: number } =>
+      rotated ? { ax: -sy, ay: sx } : { ax: sx, ay: sy };
 
     if (this.inputMode === 'drag-free') {
-      let vx = 0;
-      let vy = 0;
-      if (this.pressedDirectionKeys.has('KeyA') || this.pressedDirectionKeys.has('ArrowLeft')) vx -= 1;
-      if (this.pressedDirectionKeys.has('KeyD') || this.pressedDirectionKeys.has('ArrowRight')) vx += 1;
-      if (this.pressedDirectionKeys.has('KeyW') || this.pressedDirectionKeys.has('ArrowUp')) vy -= 1;
-      if (this.pressedDirectionKeys.has('KeyS') || this.pressedDirectionKeys.has('ArrowDown')) vy += 1;
-      if (vx !== 0 || vy !== 0) {
+      let sx = 0;
+      let sy = 0;
+      if (this.pressedDirectionKeys.has('KeyA') || this.pressedDirectionKeys.has('ArrowLeft')) sx -= 1;
+      if (this.pressedDirectionKeys.has('KeyD') || this.pressedDirectionKeys.has('ArrowRight')) sx += 1;
+      if (this.pressedDirectionKeys.has('KeyW') || this.pressedDirectionKeys.has('ArrowUp')) sy -= 1;
+      if (this.pressedDirectionKeys.has('KeyS') || this.pressedDirectionKeys.has('ArrowDown')) sy += 1;
+      if (sx !== 0 || sy !== 0) {
+        const { ax: vx, ay: vy } = toArenaVec(sx, sy);
         const len = Math.hypot(vx, vy);
         const s = this.seats[0]!;
         const dx = (vx / len) * step;
@@ -494,13 +530,14 @@ export class InputManager {
     if (this.inputMode === 'drag-halves') {
       // Seat 0: WASD (and Arrows if 1P)
       const s0 = this.seats[0]!;
-      let vx0 = 0;
-      let vy0 = 0;
-      if (this.pressedDirectionKeys.has('KeyA') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowLeft'))) vx0 -= 1;
-      if (this.pressedDirectionKeys.has('KeyD') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowRight'))) vx0 += 1;
-      if (this.pressedDirectionKeys.has('KeyW') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowUp'))) vy0 -= 1;
-      if (this.pressedDirectionKeys.has('KeyS') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowDown'))) vy0 += 1;
-      if (vx0 !== 0 || vy0 !== 0) {
+      let sx0 = 0;
+      let sy0 = 0;
+      if (this.pressedDirectionKeys.has('KeyA') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowLeft'))) sx0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyD') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowRight'))) sx0 += 1;
+      if (this.pressedDirectionKeys.has('KeyW') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowUp'))) sy0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyS') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowDown'))) sy0 += 1;
+      if (sx0 !== 0 || sy0 !== 0) {
+        const { ax: vx0, ay: vy0 } = toArenaVec(sx0, sy0);
         const len = Math.hypot(vx0, vy0);
         const dx = (vx0 / len) * step;
         const dy = (vy0 / len) * step;
@@ -512,13 +549,14 @@ export class InputManager {
 
       if (this.humanCount >= 2) {
         const s1 = this.seats[1]!;
-        let vx1 = 0;
-        let vy1 = 0;
-        if (this.pressedDirectionKeys.has('ArrowLeft')) vx1 -= 1;
-        if (this.pressedDirectionKeys.has('ArrowRight')) vx1 += 1;
-        if (this.pressedDirectionKeys.has('ArrowUp')) vy1 -= 1;
-        if (this.pressedDirectionKeys.has('ArrowDown')) vy1 += 1;
-        if (vx1 !== 0 || vy1 !== 0) {
+        let sx1 = 0;
+        let sy1 = 0;
+        if (this.pressedDirectionKeys.has('ArrowLeft')) sx1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowRight')) sx1 += 1;
+        if (this.pressedDirectionKeys.has('ArrowUp')) sy1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowDown')) sy1 += 1;
+        if (sx1 !== 0 || sy1 !== 0) {
+          const { ax: vx1, ay: vy1 } = toArenaVec(sx1, sy1);
           const len = Math.hypot(vx1, vy1);
           const dx = (vx1 / len) * step;
           const dy = (vy1 / len) * step;

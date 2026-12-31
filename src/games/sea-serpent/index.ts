@@ -325,12 +325,6 @@ function resolveDesiredAngle(serpent: SerpentEntity, input: SeatInput | undefine
     return Math.atan2(input.dy, input.dx);
   }
 
-  const rawRx = input.x - input.originX;
-  const rawRy = input.y - input.originY;
-  if (Math.hypot(rawRx, rawRy) >= 8) {
-    return Math.atan2(rawRy, rawRx);
-  }
-
   return null;
 }
 
@@ -454,7 +448,7 @@ function computeSeaSerpentBotInput(
       if (profile === 'clumsy' && (dist > 145 || item.kind !== 'berry')) {
         continue;
       }
-      if (profile === 'casual' && dist > 340) {
+      if (profile === 'casual' && dist > 280) {
         continue;
       }
 
@@ -490,13 +484,13 @@ function computeSeaSerpentBotInput(
   }
 
   if (profile === 'clumsy') {
-    desiredAngle = normalizeAngle(desiredAngle + wanderWave * 0.7 + wanderWave2 * 0.4);
+    desiredAngle = normalizeAngle(desiredAngle + wanderWave * 0.72 + wanderWave2 * 0.42);
   } else if (profile === 'casual') {
-    desiredAngle = normalizeAngle(desiredAngle + wanderWave * 0.48 + wanderWave2 * 0.24);
+    desiredAngle = normalizeAngle(desiredAngle + wanderWave * 0.58 + wanderWave2 * 0.3);
   }
 
   // Simulate actual curved turning arc for hazard avoidance (nimble & non-cowardly!)
-  const lookAhead = profile === 'expert' ? 74 : profile === 'casual' ? 46 : 24;
+  const lookAhead = profile === 'expert' ? 74 : profile === 'casual' ? 40 : 24;
   const safetyMargin = profile === 'expert' ? 6 : profile === 'casual' ? 2 : -2;
   const predictRivals = profile === 'expert';
 
