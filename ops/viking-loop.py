@@ -206,13 +206,10 @@ def parse_agy_usage(raw_output: str) -> dict[str, dict[str, int]]:
     """Parse `agy usage` output into normalized bucket percentages."""
     cleaned = strip_ansi_and_cr(raw_output)
     parsed: dict[str, dict[str, int]] = {}
-    saw_claude = False
     for line in cleaned.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
-        if "claude" in stripped.lower():
-            saw_claude = True
         match = USAGE_LINE_RE.match(stripped)
         if not match:
             continue
@@ -222,14 +219,11 @@ def parse_agy_usage(raw_output: str) -> dict[str, dict[str, int]]:
         pct = int(pct_raw)
         if 0 <= pct <= 100:
             parsed.setdefault(bucket, {})[window] = pct
-    if saw_claude and "claude_gpt" not in parsed:
-        # Mark unparseable Claude/GPT section so quota check fails closed.
-        parsed["claude_gpt"] = {"parse_error": -1}
     return parsed
 
 
 def quota_meets_floor(usage: dict[str, dict[str, int]], floor: int) -> tuple[bool, str]:
-    """Enforce floor across Gemini Models (Weekly required) and Claude/GPT when present."""
+    """Enforce floor strictly on Gemini Models (Weekly required, 5h when present)."""
     gemini = usage.get("gemini")
     if not gemini or "weekly" not in gemini:
         return False, "gemini_weekly_missing"
@@ -238,15 +232,6 @@ def quota_meets_floor(usage: dict[str, dict[str, int]], floor: int) -> tuple[boo
         return False, f"gemini_weekly={gemini['weekly']}%<{floor}%"
     if "five_hour" in gemini and gemini["five_hour"] < floor:
         return False, f"gemini_five_hour={gemini['five_hour']}%<{floor}%"
-
-    claude = usage.get("claude_gpt")
-    if claude is not None:
-        if "parse_error" in claude:
-            return False, "claude_gpt_unparseable"
-        if "weekly" in claude and claude["weekly"] < floor:
-            return False, f"claude_gpt_weekly={claude['weekly']}%<{floor}%"
-        if "five_hour" in claude and claude["five_hour"] < floor:
-            return False, f"claude_gpt_five_hour={claude['five_hour']}%<{floor}%"
 
     return True, "ok"
 
