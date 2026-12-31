@@ -125,31 +125,53 @@ jobs:
       - name: Select latest Xcode 27+
         if: steps.detect.outputs.has_ios == 'true'
         run: |
-          XCODE_APP=$({
-            shopt -s nullglob
-            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
-              [ -L "$app" ] && continue
-              [ -d "$app" ] || continue
-              case "$app" in
-                *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*) continue ;;
-              esac
-              printf '%s\n' "$app"
-            done
-          } | sort -V | tail -n 1)
-          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
-            REAL_XCODE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' /Applications/Xcode.app)
-            case "$REAL_XCODE" in
-              *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*)
-                echo "ERROR: Default /Applications/Xcode.app resolves to pre-release toolchain: $REAL_XCODE" >&2
-                exit 1
-                ;;
-            esac
-            XCODE_APP="$REAL_XCODE"
-          fi
-          if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: No stable Xcode 27+ installation found" >&2
-            exit 1
-          fi
+          XCODE_APP=$(python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          apps_dir = "/Applications"
+          prerelease_re = re.compile(
+              r"beta|release.?candidate|(?:^|[_.-])rc\d*(?:[_.-]|$)", re.IGNORECASE
+          )
+          ver_re = re.compile(r"^Xcode_(\d+(?:\.\d+)*)\.app$")
+
+          candidates = []
+          for entry in sorted(os.listdir(apps_dir)):
+              full = os.path.join(apps_dir, entry)
+              if os.path.islink(full) or not os.path.isdir(full):
+                  continue
+              if prerelease_re.search(entry):
+                  continue
+              m = ver_re.match(entry)
+              if not m:
+                  continue
+              ver_tuple = tuple(int(x) for x in m.group(1).split("."))
+              if ver_tuple[0] >= 27:
+                  candidates.append((ver_tuple, full))
+
+          if candidates:
+              candidates.sort(key=lambda item: item[0])
+              print(candidates[-1][1])
+              raise SystemExit(0)
+
+          default_app = os.path.join(apps_dir, "Xcode.app")
+          if os.path.isdir(default_app):
+              real_app = os.path.realpath(default_app)
+              base = os.path.basename(real_app)
+              if prerelease_re.search(base):
+                  print(
+                      f"ERROR: Default {default_app} resolves to pre-release toolchain: {real_app}",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              print(real_app)
+              raise SystemExit(0)
+
+          print("ERROR: No stable Xcode 27+ installation found", file=sys.stderr)
+          raise SystemExit(1)
+          PY
+          )
           echo "Using Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP"
           XCODE_VER=$(xcodebuild -version)
@@ -614,31 +636,53 @@ jobs:
 
       - name: Select latest Xcode 27+
         run: |
-          XCODE_APP=$({
-            shopt -s nullglob
-            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
-              [ -L "$app" ] && continue
-              [ -d "$app" ] || continue
-              case "$app" in
-                *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*) continue ;;
-              esac
-              printf '%s\n' "$app"
-            done
-          } | sort -V | tail -n 1)
-          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
-            REAL_XCODE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' /Applications/Xcode.app)
-            case "$REAL_XCODE" in
-              *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*)
-                echo "ERROR: Default /Applications/Xcode.app resolves to pre-release toolchain: $REAL_XCODE" >&2
-                exit 1
-                ;;
-            esac
-            XCODE_APP="$REAL_XCODE"
-          fi
-          if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: No stable Xcode 27+ installation found" >&2
-            exit 1
-          fi
+          XCODE_APP=$(python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          apps_dir = "/Applications"
+          prerelease_re = re.compile(
+              r"beta|release.?candidate|(?:^|[_.-])rc\d*(?:[_.-]|$)", re.IGNORECASE
+          )
+          ver_re = re.compile(r"^Xcode_(\d+(?:\.\d+)*)\.app$")
+
+          candidates = []
+          for entry in sorted(os.listdir(apps_dir)):
+              full = os.path.join(apps_dir, entry)
+              if os.path.islink(full) or not os.path.isdir(full):
+                  continue
+              if prerelease_re.search(entry):
+                  continue
+              m = ver_re.match(entry)
+              if not m:
+                  continue
+              ver_tuple = tuple(int(x) for x in m.group(1).split("."))
+              if ver_tuple[0] >= 27:
+                  candidates.append((ver_tuple, full))
+
+          if candidates:
+              candidates.sort(key=lambda item: item[0])
+              print(candidates[-1][1])
+              raise SystemExit(0)
+
+          default_app = os.path.join(apps_dir, "Xcode.app")
+          if os.path.isdir(default_app):
+              real_app = os.path.realpath(default_app)
+              base = os.path.basename(real_app)
+              if prerelease_re.search(base):
+                  print(
+                      f"ERROR: Default {default_app} resolves to pre-release toolchain: {real_app}",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              print(real_app)
+              raise SystemExit(0)
+
+          print("ERROR: No stable Xcode 27+ installation found", file=sys.stderr)
+          raise SystemExit(1)
+          PY
+          )
           echo "Using Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP"
           XCODE_VER=$(xcodebuild -version)
