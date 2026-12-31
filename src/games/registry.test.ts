@@ -8,7 +8,7 @@ import {
 } from './registry.ts';
 
 describe('Game registry & Viking Cup playlist', () => {
-  it('registers all 6 core games with valid metadata', () => {
+  it('registers all 6 core games with valid metadata and implemented: true', () => {
     expect(CORE_GAMES.map((g) => g.id)).toEqual([
       'sea-serpent',
       'fjord-hockey',
@@ -18,32 +18,32 @@ describe('Game registry & Viking Cup playlist', () => {
       'axe-toss',
     ]);
     for (const g of CORE_GAMES) {
+      expect(g.implemented).toBe(true);
       expect(g.minHumanPlayers).toBe(1);
       expect(g.defaultDurationSec).toBeGreaterThanOrEqual(30);
       expect(g.defaultDurationSec).toBeLessThanOrEqual(60);
     }
   });
 
-  it('shows all 6 core cards on Hub once every core game is implemented (hiding warmup)', () => {
+  it('shows exactly the 6 playable core cards on Hub', () => {
     const hub = getHubGames();
-    const allCoreImplemented = CORE_GAMES.every((g) => g.implemented);
-    if (allCoreImplemented) {
-      expect(hub.length).toBe(6);
-      expect(hub.map((g) => g.id)).toEqual(CORE_GAMES.map((g) => g.id));
-      for (const g of hub) {
-        expect(g.implemented).toBe(true);
-      }
-    } else {
-      expect(hub.length).toBe(7);
-      expect(hub[0]?.id).toBe('warmup');
-      expect(hub[0]?.implemented).toBe(true);
+    expect(hub.length).toBe(6);
+    expect(hub.map((g) => g.id)).toEqual(CORE_GAMES.map((g) => g.id));
+    for (const g of hub) {
+      expect(g.implemented).toBe(true);
     }
   });
 
   it('cycles compatible playable games to exact 3-round and 6-round Cup lengths', () => {
+    const expectedCompatibleCounts: Record<number, number> = {
+      1: 6,
+      2: 5,
+      3: 4,
+      4: 4,
+    };
     for (const humans of [1, 2, 3, 4]) {
       const compatible = getCompatiblePlayableGames(humans);
-      expect(compatible.length).toBeGreaterThan(0);
+      expect(compatible.length).toBe(expectedCompatibleCounts[humans]);
       for (const g of compatible) {
         expect(g.implemented).toBe(true);
         expect(humans).toBeLessThanOrEqual(g.maxHumanPlayers);

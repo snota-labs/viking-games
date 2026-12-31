@@ -162,7 +162,7 @@ export function renderHubView(
   setupRow.append(seatCard, cupCard);
   root.appendChild(setupRow);
 
-  // Games Grid (all 6 core cards + playable warmup card while core games are coming soon)
+  // Games Grid (6 playable Viking Games cards in a symmetrical 3x2 / 2x3 grid)
   const grid = document.createElement('section');
   grid.className = 'vg-game-grid';
 
@@ -208,11 +208,6 @@ export function renderHubView(
       soonBadge.className = 'vg-soon-badge';
       soonBadge.textContent = i18n.t('comingSoon');
       thumbWrap.appendChild(soonBadge);
-    } else if (game.isWarmup) {
-      const tag = document.createElement('span');
-      tag.className = 'vg-playable-badge';
-      tag.textContent = i18n.t('practiceTag');
-      thumbWrap.appendChild(tag);
     }
 
     const body = document.createElement('div');
