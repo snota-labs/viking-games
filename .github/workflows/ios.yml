@@ -26,7 +26,7 @@ concurrency:
 jobs:
   # Job 1 runs repository build code with ZERO App Store Connect signing secrets
   build-ios:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     permissions:
       contents: read
@@ -122,17 +122,50 @@ jobs:
           echo "Short version: $VER"
           echo "short_version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Select latest Xcode 26+
+      - name: Select latest Xcode 27+
         if: steps.detect.outputs.has_ios == 'true'
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$({
+            shopt -s nullglob
+            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
+              [ -L "$app" ] && continue
+              [ -d "$app" ] || continue
+              case "$app" in
+                *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*) continue ;;
+              esac
+              printf '%s\n' "$app"
+            done
+          } | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
+            REAL_XCODE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' /Applications/Xcode.app)
+            case "$REAL_XCODE" in
+              *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*)
+                echo "ERROR: Default /Applications/Xcode.app resolves to pre-release toolchain: $REAL_XCODE" >&2
+                exit 1
+                ;;
+            esac
+            XCODE_APP="$REAL_XCODE"
+          fi
           if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: No Xcode 26+ installation found" >&2
+            echo "ERROR: No stable Xcode 27+ installation found" >&2
             exit 1
           fi
           echo "Using Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP"
-          xcodebuild -version
+          XCODE_VER=$(xcodebuild -version)
+          echo "$XCODE_VER"
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VER" | awk '/^Xcode / {split($2, v, "."); print v[1]; exit}')
+          if ! [[ "$XCODE_MAJOR" =~ ^[0-9]+$ ]] || [ "$XCODE_MAJOR" -lt 27 ]; then
+            echo "ERROR: Expected Xcode 27+, got: $XCODE_VER" >&2
+            exit 1
+          fi
+          IOS_SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $IOS_SDK_VER"
+          IOS_SDK_MAJOR="${IOS_SDK_VER%%.*}"
+          if ! [[ "$IOS_SDK_MAJOR" =~ ^[0-9]+$ ]] || [ "$IOS_SDK_MAJOR" -lt 27 ]; then
+            echo "ERROR: Expected iOS SDK 27+, got: $IOS_SDK_VER" >&2
+            exit 1
+          fi
 
       - name: Setup Node 24
         if: steps.detect.outputs.has_ios == 'true'
@@ -324,7 +357,7 @@ jobs:
   # Job 2 NEVER checks out or executes repository code; hardcoded strictly to APP_ID 6852989095
   upload-and-submit:
     needs: build-ios
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     permissions: {}
     if: |
@@ -579,15 +612,49 @@ jobs:
           print("Safely unpacked VikingGames.xcarchive.")
           PY
 
-      - name: Select latest Xcode 26+
+      - name: Select latest Xcode 27+
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$({
+            shopt -s nullglob
+            for app in /Applications/Xcode_2[7-9]*.app /Applications/Xcode_3[0-9]*.app; do
+              [ -L "$app" ] && continue
+              [ -d "$app" ] || continue
+              case "$app" in
+                *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*) continue ;;
+              esac
+              printf '%s\n' "$app"
+            done
+          } | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ]; then
+            REAL_XCODE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' /Applications/Xcode.app)
+            case "$REAL_XCODE" in
+              *[Bb]eta*|*[Rr]elease*[Cc]andidate*|*[_.-][Rr][Cc]*)
+                echo "ERROR: Default /Applications/Xcode.app resolves to pre-release toolchain: $REAL_XCODE" >&2
+                exit 1
+                ;;
+            esac
+            XCODE_APP="$REAL_XCODE"
+          fi
           if [ -z "$XCODE_APP" ]; then
-            echo "ERROR: No Xcode 26+ installation found" >&2
+            echo "ERROR: No stable Xcode 27+ installation found" >&2
             exit 1
           fi
+          echo "Using Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP"
-          xcodebuild -version
+          XCODE_VER=$(xcodebuild -version)
+          echo "$XCODE_VER"
+          XCODE_MAJOR=$(printf '%s\n' "$XCODE_VER" | awk '/^Xcode / {split($2, v, "."); print v[1]; exit}')
+          if ! [[ "$XCODE_MAJOR" =~ ^[0-9]+$ ]] || [ "$XCODE_MAJOR" -lt 27 ]; then
+            echo "ERROR: Expected Xcode 27+, got: $XCODE_VER" >&2
+            exit 1
+          fi
+          IOS_SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $IOS_SDK_VER"
+          IOS_SDK_MAJOR="${IOS_SDK_VER%%.*}"
+          if ! [[ "$IOS_SDK_MAJOR" =~ ^[0-9]+$ ]] || [ "$IOS_SDK_MAJOR" -lt 27 ]; then
+            echo "ERROR: Expected iOS SDK 27+, got: $IOS_SDK_VER" >&2
+            exit 1
+          fi
 
       - name: Verify archive and inner .app bundle ID and read version metadata
         id: archive
