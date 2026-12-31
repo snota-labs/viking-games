@@ -10,6 +10,8 @@ const PRESS_BUFFER_SEC = 0.11;
 const VIRTUAL_KEY_DRAG_SPEED = 560; // canonical arena px/sec
 /** Touch-only forward visibility offset in Fjord Hockey so the player's shield stays visible ahead of/above their thumb. */
 export const HOCKEY_TOUCH_OFFSET_ARENA_PX = 64;
+/** Fixed-center joystick virtual travel in canonical arena px (kept below JOY_MAX_RADIUS so anchor stays locked to pad center). */
+const JOYSTICK_PAD_ARENA_RADIUS = 36;
 
 interface SeatTracker {
   pressed: boolean;
@@ -46,6 +48,7 @@ export class InputManager {
   private onPauseRequested?: () => void;
   private onFirstGesture?: () => void;
   private readonly boundElements = new Map<HTMLElement, () => void>();
+  private readonly boundKnobs = new Set<HTMLElement>();
   private readonly cleanups: (() => void)[] = [];
 
   constructor(
@@ -99,6 +102,9 @@ export class InputManager {
     this.pressedDirectionKeys.clear();
     for (const el of this.boundElements.keys()) {
       el.classList.remove('is-pressed');
+    }
+    for (const knob of this.boundKnobs) {
+      knob.style.transform = '';
     }
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i]!;
@@ -165,6 +171,126 @@ export class InputManager {
       this.boundElements.delete(el);
     };
     this.boundElements.set(el, cleanup);
+    return cleanup;
+  }
+
+  /** Binds a dedicated 360° circular joystick pad element to a seat (multi-touch safe). */
+  bindSeatJoystick(seatIndex: number, padEl: HTMLElement, knobEl: HTMLElement): () => void {
+    const existing = this.boundElements.get(padEl);
+    if (existing) existing();
+
+    const computePadGeometry = (): { cx: number; cy: number; maxVisualR: number } => {
+      const rect = padEl.getBoundingClientRect();
+      const width = rect.width || 92;
+      const height = rect.height || 92;
+      return {
+        cx: rect.left + width / 2,
+        cy: rect.top + height / 2,
+        maxVisualR: Math.max(16, Math.min(width, height) * 0.34),
+      };
+    };
+
+    const mapPadVector = (
+      clientX: number,
+      clientY: number,
+      cx: number,
+      cy: number,
+      maxVisualR: number,
+    ): { origin: { x: number; y: number }; tip: { x: number; y: number }; kx: number; ky: number } => {
+      const vx = clientX - cx;
+      const vy = clientY - cy;
+      const dist = Math.hypot(vx, vy);
+      const clampedVisual = Math.min(maxVisualR, dist);
+      const kx = dist > 0.5 ? (vx / dist) * clampedVisual : 0;
+      const ky = dist > 0.5 ? (vy / dist) * clampedVisual : 0;
+
+      const origin = this.mapCanvasPointer(cx, cy);
+      const rawTip = this.mapCanvasPointer(clientX, clientY);
+      const ax = rawTip.x - origin.x;
+      const ay = rawTip.y - origin.y;
+      const aDist = Math.hypot(ax, ay);
+      if (aDist > JOYSTICK_PAD_ARENA_RADIUS) {
+        const scale = JOYSTICK_PAD_ARENA_RADIUS / aDist;
+        return {
+          origin,
+          tip: { x: origin.x + ax * scale, y: origin.y + ay * scale },
+          kx,
+          ky,
+        };
+      }
+      return { origin, tip: rawTip, kx, ky };
+    };
+
+    const onDown = (e: PointerEvent): void => {
+      this.onFirstGesture?.();
+      if (!this.active) return;
+      if (seatIndex >= this.humanCount) return;
+      if (this.seats[seatIndex]!.activePointerIds.size > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        padEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic events.
+      }
+      const { cx, cy, maxVisualR } = computePadGeometry();
+      const { origin, tip, kx, ky } = mapPadVector(e.clientX, e.clientY, cx, cy, maxVisualR);
+      this.pointerTypeMap.set(e.pointerId, e.pointerType || 'touch');
+      this.pointerDownForSeat(seatIndex, e.pointerId, origin.x, origin.y);
+      const s = this.seats[seatIndex]!;
+      s.originX = origin.x;
+      s.originY = origin.y;
+      s.accumDx += tip.x - s.x;
+      s.accumDy += tip.y - s.y;
+      s.x = tip.x;
+      s.y = tip.y;
+      padEl.classList.add('is-pressed');
+      knobEl.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+    };
+
+    const onMove = (e: PointerEvent): void => {
+      if (!this.active) return;
+      if (this.pointerSeatMap.get(e.pointerId) !== seatIndex) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { cx, cy, maxVisualR } = computePadGeometry();
+      const { origin, tip, kx, ky } = mapPadVector(e.clientX, e.clientY, cx, cy, maxVisualR);
+      const s = this.seats[seatIndex]!;
+      s.originX = origin.x;
+      s.originY = origin.y;
+      s.accumDx += tip.x - s.x;
+      s.accumDy += tip.y - s.y;
+      s.x = tip.x;
+      s.y = tip.y;
+      knobEl.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+    };
+
+    const onEnd = (e: PointerEvent): void => {
+      if (this.pointerSeatMap.get(e.pointerId) !== seatIndex) return;
+      this.pointerUpById(e.pointerId);
+      if ((this.seats[seatIndex]?.activePointerIds.size ?? 0) === 0) {
+        padEl.classList.remove('is-pressed');
+        knobEl.style.transform = '';
+      }
+    };
+
+    padEl.addEventListener('pointerdown', onDown);
+    padEl.addEventListener('pointermove', onMove);
+    padEl.addEventListener('pointerup', onEnd);
+    padEl.addEventListener('pointercancel', onEnd);
+    padEl.addEventListener('lostpointercapture', onEnd);
+    this.boundKnobs.add(knobEl);
+
+    const cleanup = (): void => {
+      padEl.removeEventListener('pointerdown', onDown);
+      padEl.removeEventListener('pointermove', onMove);
+      padEl.removeEventListener('pointerup', onEnd);
+      padEl.removeEventListener('pointercancel', onEnd);
+      padEl.removeEventListener('lostpointercapture', onEnd);
+      this.boundKnobs.delete(knobEl);
+      this.boundElements.delete(padEl);
+    };
+    this.boundElements.set(padEl, cleanup);
     return cleanup;
   }
 
@@ -332,7 +458,10 @@ export class InputManager {
 
   private resolveCanvasSeat(arenaX: number, arenaY: number): number | null {
     if (this.inputMode === 'drag-free') {
-      return 0;
+      if (this.humanCount === 1) {
+        return 0;
+      }
+      return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
     }
     if (this.inputMode === 'drag-halves') {
       if (this.humanCount === 1) {
@@ -468,10 +597,7 @@ export class InputManager {
   }
 
   private hasDirectionKeyForSeat(seatIndex: number): boolean {
-    if (this.inputMode === 'drag-free' && seatIndex === 0) {
-      return this.pressedDirectionKeys.size > 0;
-    }
-    if (this.inputMode === 'drag-halves') {
+    if (this.inputMode === 'drag-free' || this.inputMode === 'drag-halves') {
       if (seatIndex === 0) {
         return (
           this.pressedDirectionKeys.has('KeyW') ||
@@ -505,14 +631,14 @@ export class InputManager {
       rotated ? { ax: -sy, ay: sx } : { ax: sx, ay: sy };
 
     if (this.inputMode === 'drag-free') {
-      let sx = 0;
-      let sy = 0;
-      if (this.pressedDirectionKeys.has('KeyA') || this.pressedDirectionKeys.has('ArrowLeft')) sx -= 1;
-      if (this.pressedDirectionKeys.has('KeyD') || this.pressedDirectionKeys.has('ArrowRight')) sx += 1;
-      if (this.pressedDirectionKeys.has('KeyW') || this.pressedDirectionKeys.has('ArrowUp')) sy -= 1;
-      if (this.pressedDirectionKeys.has('KeyS') || this.pressedDirectionKeys.has('ArrowDown')) sy += 1;
-      if (sx !== 0 || sy !== 0) {
-        const { ax: vx, ay: vy } = toArenaVec(sx, sy);
+      let sx0 = 0;
+      let sy0 = 0;
+      if (this.pressedDirectionKeys.has('KeyA') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowLeft'))) sx0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyD') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowRight'))) sx0 += 1;
+      if (this.pressedDirectionKeys.has('KeyW') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowUp'))) sy0 -= 1;
+      if (this.pressedDirectionKeys.has('KeyS') || (this.humanCount === 1 && this.pressedDirectionKeys.has('ArrowDown'))) sy0 += 1;
+      if (sx0 !== 0 || sy0 !== 0) {
+        const { ax: vx, ay: vy } = toArenaVec(sx0, sy0);
         const len = Math.hypot(vx, vy);
         const s = this.seats[0]!;
         const dx = (vx / len) * step;
@@ -523,6 +649,28 @@ export class InputManager {
         s.y = Math.max(0, Math.min(ARENA_HEIGHT, s.originY + (vy / len) * 120));
         s.accumDx += dx;
         s.accumDy += dy;
+      }
+
+      if (this.humanCount >= 2) {
+        let sx1 = 0;
+        let sy1 = 0;
+        if (this.pressedDirectionKeys.has('ArrowLeft')) sx1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowRight')) sx1 += 1;
+        if (this.pressedDirectionKeys.has('ArrowUp')) sy1 -= 1;
+        if (this.pressedDirectionKeys.has('ArrowDown')) sy1 += 1;
+        if (sx1 !== 0 || sy1 !== 0) {
+          const { ax: vx1, ay: vy1 } = toArenaVec(sx1, sy1);
+          const len = Math.hypot(vx1, vy1);
+          const s1 = this.seats[1]!;
+          const dx = (vx1 / len) * step;
+          const dy = (vy1 / len) * step;
+          s1.originX = ARENA_WIDTH / 2;
+          s1.originY = ARENA_HEIGHT / 2;
+          s1.x = Math.max(0, Math.min(ARENA_WIDTH, s1.originX + (vx1 / len) * 120));
+          s1.y = Math.max(0, Math.min(ARENA_HEIGHT, s1.originY + (vy1 / len) * 120));
+          s1.accumDx += dx;
+          s1.accumDy += dy;
+        }
       }
       return;
     }

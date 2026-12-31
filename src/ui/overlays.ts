@@ -28,11 +28,13 @@ export function renderHintOverlay(
   const hand = document.createElement('span');
   hand.className = 'vg-gesture-hand';
   hand.textContent =
-    game.controlHint.gesture === 'drag' || game.controlHint.gesture === 'drag-paddle'
-      ? '👆↔️'
-      : game.controlHint.gesture === 'press-release'
-        ? '🥁'
-        : '👇';
+    game.controlHint.gesture === 'drag'
+      ? '🕹️'
+      : game.controlHint.gesture === 'drag-paddle'
+        ? '🛡️'
+        : game.controlHint.gesture === 'press-release'
+          ? '🥁'
+          : '👇';
   visual.append(ring, hand);
 
   const hintText = document.createElement('p');

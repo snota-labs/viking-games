@@ -216,6 +216,7 @@ function createInitialSeaSerpentState(
     const sp = INITIAL_SPAWNS[idx % INITIAL_SPAWNS.length]!;
     return {
       seatIndex: seat.seatIndex,
+      isHuman: !seat.isBot,
       x: sp.x,
       y: sp.y,
       angle: sp.angle,
@@ -304,7 +305,14 @@ function resolveDesiredAngle(serpent: SerpentEntity, input: SeatInput | undefine
   serpent.wasPointerActive = true;
   serpent.joyTipX = input.x;
   serpent.joyTipY = input.y;
-  serpent.showJoyHint = serpent.seatIndex === 0;
+  // Show the canvas floating joystick ring only when touching directly on/near the water board
+  // (external DOM joystick pads already render a live movable knob).
+  serpent.showJoyHint =
+    serpent.isHuman &&
+    input.originX >= WATER_LEFT - 20 &&
+    input.originX <= WATER_RIGHT + 20 &&
+    input.originY >= WATER_TOP - 20 &&
+    input.originY <= WATER_BOTTOM + 20;
 
   const rx = input.x - serpent.joyOriginX;
   const ry = input.y - serpent.joyOriginY;
@@ -553,7 +561,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
   titleKey: 'game_sea_serpent_name',
   descKey: 'game_sea_serpent_desc',
   minHumanPlayers: 1,
-  maxHumanPlayers: 1,
+  maxHumanPlayers: 2,
   seatCount: () => 4,
   inputMode: 'drag-free',
   defaultDurationSec: 45,

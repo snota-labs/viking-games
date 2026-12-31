@@ -102,17 +102,41 @@ export function renderHubView(
     const isHuman = i < state.selectedHumans;
     const pill = document.createElement('div');
     pill.className = `vg-seat-pill${isHuman ? ' is-human' : ' is-bot'}`;
+    pill.dataset.seat = String(i);
     pill.style.setProperty('--seat-color', spec.color);
     pill.style.setProperty('--seat-text', spec.textOnColor);
-    const badge = document.createElement('span');
-    badge.className = 'vg-seat-emblem';
-    badge.textContent = spec.emblemSymbol;
-    const info = document.createElement('span');
-    info.className = 'vg-seat-role';
-    info.textContent = isHuman
-      ? `${i18n.t('humanSeat')} ${i + 1}`
-      : `${i18n.t('botSeat')} ${i + 1}`;
-    pill.append(badge, info);
+    pill.setAttribute(
+      'aria-label',
+      isHuman ? `${i18n.t('humanSeat')} ${i + 1}` : `${i18n.t('botSeat')} ${i + 1}`,
+    );
+
+    const avatar = document.createElement('canvas');
+    avatar.className = 'vg-seat-avatar';
+    avatar.width = 72;
+    avatar.height = 72;
+    avatar.setAttribute('aria-hidden', 'true');
+    const actx = avatar.getContext('2d');
+    if (actx) {
+      NORSE_ART.drawVikingAvatar(actx, {
+        x: 36,
+        y: 42,
+        radius: 24,
+        seatIndex: i,
+        mood: isHuman ? 'happy' : 'focused',
+        showShadow: false,
+        showEmblem: true,
+      });
+    }
+    pill.appendChild(avatar);
+
+    if (!isHuman) {
+      const botTag = document.createElement('span');
+      botTag.className = 'vg-seat-bot-badge';
+      botTag.setAttribute('aria-hidden', 'true');
+      botTag.textContent = '🤖';
+      pill.appendChild(botTag);
+    }
+
     seatPills.appendChild(pill);
   }
   seatCard.append(seatHeader, seatPills);
@@ -182,9 +206,10 @@ export function renderHubView(
     }
     thumbWrap.appendChild(thumb);
 
-    // Player count badge
+    // Player count badge (highlighted when current Hub player count exceeds game max)
     const playerBadge = document.createElement('span');
-    playerBadge.className = 'vg-player-badge';
+    const clampedByPlayers = state.selectedHumans > game.maxHumanPlayers;
+    playerBadge.className = `vg-player-badge${clampedByPlayers ? ' is-clamped' : ''}`;
     playerBadge.textContent =
       game.maxHumanPlayers === 1 ? '1P' : `1–${game.maxHumanPlayers}P`;
     thumbWrap.appendChild(playerBadge);

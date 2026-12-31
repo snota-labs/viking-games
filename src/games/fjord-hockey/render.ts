@@ -181,24 +181,38 @@ function drawIceRink(
   ctx.closePath();
   ctx.fill();
 
-  // Subtle team-tinted half accents
+  // Distinct team-tinted half zones & side-rail color trim for clear 2P split-screen ownership
   const s0 = getVikingSpec(0);
   const s1 = getVikingSpec(1);
-  ctx.fillStyle = 'rgba(229, 72, 77, 0.05)';
+  ctx.fillStyle = 'rgba(229, 72, 77, 0.09)';
   ctx.fillRect(RINK_LEFT, RINK_TOP, w / 2, h);
-  ctx.fillStyle = 'rgba(37, 99, 235, 0.05)';
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.09)';
   ctx.fillRect(cx, RINK_TOP, w / 2, h);
 
-  // Center ice divider line & Norse face-off circle
+  // Team-colored inner side border strips along P1 & P2 halves
+  ctx.fillStyle = 'rgba(229, 72, 77, 0.42)';
+  ctx.fillRect(RINK_LEFT, RINK_TOP, w / 2, 7);
+  ctx.fillRect(RINK_LEFT, RINK_BOTTOM - 7, w / 2, 7);
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.42)';
+  ctx.fillRect(cx, RINK_TOP, w / 2, 7);
+  ctx.fillRect(cx, RINK_BOTTOM - 7, w / 2, 7);
+
+  // Center ice split-screen divider line & Norse face-off circle
   ctx.strokeStyle = state.frenzy
-    ? 'rgba(246, 195, 67, 0.65)'
-    : 'rgba(79, 163, 209, 0.48)';
-  ctx.lineWidth = 5;
+    ? 'rgba(246, 195, 67, 0.72)'
+    : 'rgba(44, 34, 48, 0.28)';
+  ctx.lineWidth = 6;
+  ctx.setLineDash([14, 10]);
   ctx.beginPath();
   ctx.moveTo(cx, RINK_TOP);
   ctx.lineTo(cx, RINK_BOTTOM);
   ctx.stroke();
+  ctx.setLineDash([]);
 
+  ctx.strokeStyle = state.frenzy
+    ? 'rgba(246, 195, 67, 0.65)'
+    : 'rgba(79, 163, 209, 0.52)';
+  ctx.lineWidth = 5;
   ctx.beginPath();
   ctx.arc(cx, cy, 86, 0, Math.PI * 2);
   ctx.stroke();
@@ -239,11 +253,11 @@ function drawIceRink(
     ctx.fill();
   }
 
-  // Subtle seat emblem watermarks on each half
+  // Clear seat emblem watermarks on each player's colored half
   ctx.save();
-  ctx.globalAlpha = 0.2;
-  art.drawEmblem(ctx, s0.emblem, RINK_LEFT + 170, cy, 24, s0.color, s0.color);
-  art.drawEmblem(ctx, s1.emblem, RINK_RIGHT - 170, cy, 24, s1.color, s1.color);
+  ctx.globalAlpha = 0.28;
+  art.drawEmblem(ctx, s0.emblem, RINK_LEFT + 170, cy, 26, s0.color, PALETTE.outline);
+  art.drawEmblem(ctx, s1.emblem, RINK_RIGHT - 170, cy, 26, s1.color, PALETTE.outline);
   ctx.restore();
 
   // Frenzy golden inner rink shimmer
@@ -321,6 +335,8 @@ function drawShieldPaddle(
   ctx: CanvasRenderingContext2D,
   paddle: PaddleEntity,
   art: NorseArt,
+  timeSec: number,
+  showDragCue: boolean,
 ): void {
   const spec = getVikingSpec(paddle.seatIndex);
   const scale = paddle.hitFlash > 0 ? 1 + paddle.hitFlash * 0.14 : 1;
@@ -329,12 +345,24 @@ function drawShieldPaddle(
   ctx.translate(paddle.x, paddle.y);
   ctx.scale(scale, scale);
 
+  // Pulsing touch-grip halo ring during opening seconds / kickoff so players immediately spot their draggable shield
+  if (showDragCue) {
+    const pulse = PADDLE_R + 10 + Math.sin(timeSec * 6.5) * 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = spec.color;
+    ctx.lineWidth = 3.2;
+    ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   // Subtle team halo ring so paddles pop crisply on bright glacier ice
   ctx.beginPath();
-  ctx.arc(0, 0, PADDLE_R + 5, 0, Math.PI * 2);
+  ctx.arc(0, 0, PADDLE_R + 6, 0, Math.PI * 2);
   ctx.fillStyle = paddle.seatIndex === 0
-    ? 'rgba(229, 72, 77, 0.2)'
-    : 'rgba(37, 99, 235, 0.2)';
+    ? 'rgba(229, 72, 77, 0.24)'
+    : 'rgba(37, 99, 235, 0.24)';
   ctx.fill();
 
   art.drawWoodenShield(ctx, 0, 0, PADDLE_R, spec.color, PALETTE.parchment, paddle.spin);
@@ -459,9 +487,10 @@ export function renderFjordHockey(
     drawBumperStar(ctx, bumper, view.timeSec, art);
   }
 
+  const showDragCue = state.elapsedSec < 3.2 || state.kickoffTimer > 0;
   drawRunePuck(ctx, state, view, art);
-  drawShieldPaddle(ctx, state.paddles[0], art);
-  drawShieldPaddle(ctx, state.paddles[1], art);
+  drawShieldPaddle(ctx, state.paddles[0], art, view.timeSec, showDragCue);
+  drawShieldPaddle(ctx, state.paddles[1], art, view.timeSec, showDragCue);
 
   // Universal numeric ×2 badge during final 10s Fjord Frenzy (zero hardcoded English text)
   if (state.frenzy) {

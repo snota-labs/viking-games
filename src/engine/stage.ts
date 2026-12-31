@@ -114,11 +114,12 @@ export class CanvasStage {
       (this.inputMode === 'drag-halves' || this.inputMode === 'drag-free') &&
       layout === 'portrait';
 
-    // Reserve non-overlapping space for HUD & corner pads
+    // Reserve non-overlapping space for HUD & control pads
     let topPad: number;
     let bottomPad: number;
     let leftPad = 16;
     let rightPad = 16;
+    let centerInViewportY = false;
 
     if (this.inputMode === 'one-button') {
       if (this.humanCount >= 3) {
@@ -132,13 +133,27 @@ export class CanvasStage {
         bottomPad = layout === 'portrait' ? 120 : 88;
       }
     } else if (this.inputMode === 'drag-halves') {
-      topPad = 64;
-      bottomPad = 18;
+      topPad = 62;
+      bottomPad = 16;
       leftPad = 14;
       rightPad = 14;
+      // Full-rink play without external pads: center vertically in the open viewport
+      // while strictly clearing the top HUD bar and bottom safe area.
+      centerInViewportY = true;
     } else {
-      topPad = 66;
-      bottomPad = 18;
+      // drag-free (Sea Serpent): reserve clean space for visible 360° joystick pad(s)
+      leftPad = layout === 'portrait' ? 14 : 16;
+      rightPad = layout === 'portrait' ? 14 : 16;
+      if (this.humanCount >= 2 && layout === 'portrait') {
+        topPad = 164;
+        bottomPad = 114;
+      } else if (layout === 'portrait') {
+        topPad = 62;
+        bottomPad = 118;
+      } else {
+        topPad = 62;
+        bottomPad = 112;
+      }
     }
 
     const safe = this.readSafeAreaInsets();
@@ -159,7 +174,15 @@ export class CanvasStage {
     const drawW = logicalW * scale;
     const drawH = logicalH * scale;
     const x = this.insets.left + (availW - drawW) / 2;
-    const y = this.insets.top + (availH - drawH) / 2;
+    let y: number;
+    if (centerInViewportY) {
+      const minY = this.insets.top;
+      const maxY = Math.max(minY, cssHeight - this.insets.bottom - drawH);
+      const idealY = (cssHeight - drawH) / 2;
+      y = Math.max(minY, Math.min(maxY, idealY));
+    } else {
+      y = this.insets.top + (availH - drawH) / 2;
+    }
 
     return {
       cssWidth,

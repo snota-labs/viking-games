@@ -341,4 +341,123 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       g.document = prevDoc;
     }
   });
+
+  it('supports 360-degree bound joystick pads and 2P split routing in drag-free mode', () => {
+    const mockCanvas = createMockEventTarget();
+    const mockWindow = createMockEventTarget();
+    const mockDocument = {
+      ...createMockEventTarget(),
+      hidden: false,
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWin = g.window;
+    const prevDoc = g.document;
+    g.window = mockWindow;
+    g.document = mockDocument;
+
+    try {
+      const mockStage = {
+        canvas: mockCanvas,
+        getMetrics: () => ({
+          cssWidth: 440,
+          cssHeight: 894,
+          dpr: 1,
+          layout: 'portrait' as const,
+          rotatedArena: true,
+          arenaRect: { x: 14, y: 164, width: 412, height: 664, scale: 0.664 },
+        }),
+        clientToArena: (cx: number, cy: number) => ({
+          x: Math.max(0, Math.min(1000, (164 + 664 - cy) / 0.664)),
+          y: Math.max(0, Math.min(620, (cx - 14) / 0.664)),
+        }),
+        clientToArenaUnclamped: (cx: number, cy: number) => ({
+          x: (164 + 664 - cy) / 0.664,
+          y: (cx - 14) / 0.664,
+        }),
+      } as unknown as CanvasStage;
+
+      const input = new InputManager(mockStage);
+      input.configure('drag-free', 2, true);
+
+      // Bind P1 bottom joystick pad & P2 top joystick pad
+      let p1KnobTransform = '';
+      let p2KnobTransform = '';
+      const p1Pad = {
+        ...createMockEventTarget(),
+        getBoundingClientRect: () => ({ left: 178, top: 790, width: 84, height: 84 }),
+      };
+      const p1Knob = { style: { get transform() { return p1KnobTransform; }, set transform(v: string) { p1KnobTransform = v; } } };
+      const p2Pad = {
+        ...createMockEventTarget(),
+        getBoundingClientRect: () => ({ left: 178, top: 64, width: 84, height: 84 }),
+      };
+      const p2Knob = { style: { get transform() { return p2KnobTransform; }, set transform(v: string) { p2KnobTransform = v; } } };
+
+      input.bindSeatJoystick(0, p1Pad as unknown as HTMLElement, p1Knob as unknown as HTMLElement);
+      input.bindSeatJoystick(1, p2Pad as unknown as HTMLElement, p2Knob as unknown as HTMLElement);
+
+      // P1 pushes left on bottom pad; P2 pushes down on top pad simultaneously
+      p1Pad.dispatch('pointerdown', {
+        pointerId: 41,
+        pointerType: 'touch',
+        clientX: 192,
+        clientY: 832,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+      p2Pad.dispatch('pointerdown', {
+        pointerId: 42,
+        pointerType: 'touch',
+        clientX: 220,
+        clientY: 136,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+
+      const step1 = input.consumeStepInputs(2, 1 / 60);
+      expect(step1[0]?.pointerActive).toBe(true);
+      expect(step1[1]?.pointerActive).toBe(true);
+      // In rotated portrait arena, screen-left -> negative arena Y; screen-down -> negative arena X
+      expect((step1[0]!.y - step1[0]!.originY)).toBeLessThan(-10);
+      expect((step1[1]!.x - step1[1]!.originX)).toBeLessThan(-10);
+      // Clamped strictly within JOYSTICK_PAD_ARENA_RADIUS (36)
+      expect(Math.hypot(step1[0]!.x - step1[0]!.originX, step1[0]!.y - step1[0]!.originY)).toBeLessThanOrEqual(36.01);
+      expect(p1KnobTransform).toContain('translate3d');
+      expect(p2KnobTransform).toContain('translate3d');
+
+      // Release resets knob transforms cleanly
+      p1Pad.dispatch('pointerup', { pointerId: 41, clientX: 192, clientY: 832, preventDefault() {} });
+      p2Pad.dispatch('pointerup', { pointerId: 42, clientX: 220, clientY: 136, preventDefault() {} });
+      expect(p1KnobTransform).toBe('');
+      expect(p2KnobTransform).toBe('');
+
+      // Canvas split fallback: portrait bottom half -> Seat 0, top half -> Seat 1
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 43,
+        pointerType: 'touch',
+        clientX: 220,
+        clientY: 650,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 44,
+        pointerType: 'touch',
+        clientX: 220,
+        clientY: 280,
+        preventDefault() {},
+      });
+      const splitStep = input.consumeStepInputs(2, 1 / 60);
+      expect(splitStep[0]?.pointerActive).toBe(true);
+      expect(splitStep[1]?.pointerActive).toBe(true);
+
+      input.destroy();
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+    }
+  });
 });
