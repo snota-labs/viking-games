@@ -564,7 +564,7 @@ class CollectorUnitTests(unittest.TestCase):
             sent = json.loads(req.data.decode("utf-8"))
             gen_cfg = sent["generationConfig"]
             self.assertEqual(gen_cfg["maxOutputTokens"], 2048)
-            self.assertEqual(gen_cfg["thinkingConfig"], {"thinkingBudget": 0})
+            self.assertEqual(gen_cfg["thinkingConfig"], {"thinkingBudget": 256})
             if call_count[0] == 1:
                 raise urllib.error.HTTPError(
                     req.full_url, 503, "Unavailable", {}, io.BytesIO(b"busy")

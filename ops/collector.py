@@ -610,7 +610,7 @@ def call_gemini_quarantine(
             "temperature": 0.0,
             "maxOutputTokens": 2048,
             "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingBudget": 0},
+            "thinkingConfig": {"thinkingBudget": 256},
         },
     }
     url = f"{config.gemini_api_base.rstrip('/')}/{config.model}:generateContent"
