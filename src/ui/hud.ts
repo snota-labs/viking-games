@@ -33,6 +33,7 @@ export function mountGameHud(
   root.className = 'vg-hud-root';
   root.dataset.layout = opts.layout;
   root.dataset.humans = String(humanCount);
+  root.dataset.inputMode = inputMode;
 
   // Top HUD bar
   const topBar = document.createElement('div');
@@ -153,6 +154,47 @@ export function mountGameHud(
       pad.append(sym, label);
       root.appendChild(pad);
       cleanups.push(input.bindSeatButton(i, pad));
+    }
+  } else if (inputMode === 'drag-free') {
+    // Dedicated 360° draggable joystick pads with color-coded split zones (1P bottom; 2P opposite ends in portrait / left-right in landscape)
+    const zoneClasses =
+      humanCount === 1 ? ['vg-joy-zone-1p'] : ['vg-joy-zone-p1', 'vg-joy-zone-p2'];
+
+    for (let i = 0; i < humanCount; i++) {
+      const spec = getVikingSpec(i);
+      const zone = document.createElement('div');
+      zone.className = `vg-joy-zone ${zoneClasses[i] ?? 'vg-joy-zone-p1'}`;
+      zone.style.setProperty('--seat-color', spec.color);
+      zone.style.setProperty('--seat-text', spec.textOnColor);
+
+      const pad = document.createElement('div');
+      pad.className = 'vg-joy-pad';
+      pad.dataset.seatJoystick = String(i);
+      pad.setAttribute('role', 'slider');
+      pad.setAttribute('aria-label', `${i18n.t('humanSeat')} ${i + 1}`);
+
+      const arrows: readonly [string, string][] = [
+        ['n', '▲'],
+        ['e', '▶'],
+        ['s', '▼'],
+        ['w', '◀'],
+      ];
+      for (const [dir, glyph] of arrows) {
+        const arrow = document.createElement('span');
+        arrow.className = `vg-joy-arrow vg-joy-arrow-${dir}`;
+        arrow.setAttribute('aria-hidden', 'true');
+        arrow.textContent = glyph;
+        pad.appendChild(arrow);
+      }
+
+      const knob = document.createElement('div');
+      knob.className = 'vg-joy-knob';
+      knob.textContent = spec.emblemSymbol;
+      pad.appendChild(knob);
+
+      zone.appendChild(pad);
+      root.appendChild(zone);
+      cleanups.push(input.bindSeatJoystick(i, pad, knob));
     }
   }
 

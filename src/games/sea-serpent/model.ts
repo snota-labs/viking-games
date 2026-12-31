@@ -42,6 +42,7 @@ export interface SpinePoint {
 
 export interface SerpentEntity {
   readonly seatIndex: number;
+  readonly isHuman: boolean;
   x: number;
   y: number;
   angle: number;

@@ -70,6 +70,10 @@ export class AppController {
   private feedbackOrigin: 'hub' | 'paused' | 'podium' | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimerId: number | null = null;
+  private rotatePromptEl: HTMLElement | null = null;
+  private rotateTitleEl: HTMLElement | null = null;
+  private rotateBodyEl: HTMLElement | null = null;
+  private rotateContinueBtn: HTMLButtonElement | null = null;
   private capturedSnapshot = '';
   private hintTimer = 0;
   private roundRng: SeededRng = createRng(1337);
@@ -117,10 +121,13 @@ export class AppController {
     document.addEventListener('pointerdown', this.handleGlobalGesture, { passive: true });
 
     this.i18n.onChange(() => {
+      this.updateRotatePromptText();
       if (this.screen === 'hub') {
         this.showHub();
       }
     });
+
+    this.mountRotatePrompt();
 
     installTestHook({
       getState: () => this.getTestSnapshot(),
@@ -148,7 +155,55 @@ export class AppController {
   private readonly handleResize = (): void => {
     const metrics = this.stage.resize();
     this.activeHud?.setLayout(metrics.layout);
+    if (metrics.layout === 'portrait' && this.rotatePromptEl) {
+      this.rotatePromptEl.classList.remove('is-dismissed');
+    }
   };
+
+  private mountRotatePrompt(): void {
+    const prompt = document.createElement('div');
+    prompt.className = 'vg-rotate-prompt';
+    prompt.dataset.role = 'rotate-prompt';
+    prompt.setAttribute('aria-live', 'polite');
+
+    const card = document.createElement('div');
+    card.className = 'vg-rotate-card';
+
+    const icon = document.createElement('div');
+    icon.className = 'vg-rotate-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '📱↻';
+
+    const title = document.createElement('h2');
+    title.className = 'vg-rotate-title';
+
+    const body = document.createElement('p');
+    body.className = 'vg-rotate-body';
+
+    const continueBtn = document.createElement('button');
+    continueBtn.type = 'button';
+    continueBtn.className = 'vg-btn vg-btn-secondary vg-rotate-continue';
+    continueBtn.dataset.action = 'dismiss-rotate';
+    continueBtn.addEventListener('click', () => {
+      prompt.classList.add('is-dismissed');
+    });
+
+    card.append(icon, title, body, continueBtn);
+    prompt.appendChild(card);
+    document.body.appendChild(prompt);
+
+    this.rotatePromptEl = prompt;
+    this.rotateTitleEl = title;
+    this.rotateBodyEl = body;
+    this.rotateContinueBtn = continueBtn;
+    this.updateRotatePromptText();
+  }
+
+  private updateRotatePromptText(): void {
+    if (this.rotateTitleEl) this.rotateTitleEl.textContent = this.i18n.t('rotateTitle');
+    if (this.rotateBodyEl) this.rotateBodyEl.textContent = this.i18n.t('rotateBody');
+    if (this.rotateContinueBtn) this.rotateContinueBtn.textContent = this.i18n.t('rotateContinue');
+  }
 
   private readonly handleLanguageSync = (): void => {
     void this.syncDeviceLocale();

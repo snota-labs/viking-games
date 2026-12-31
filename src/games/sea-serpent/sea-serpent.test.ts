@@ -169,6 +169,65 @@ describe('Sea Serpent headless simulation', () => {
     expect(state.serpents[0]!.score).toBeGreaterThanOrEqual(0);
   });
 
+  it('supports simultaneous 2P human steering on seats 0 and 1', () => {
+    const rng = createRng(777);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+      ...s,
+      isBot: idx >= 2,
+    }));
+    let state = seaSerpentGame.createInitialState(
+      {
+        seats,
+        seed: 777,
+        durationSec: 45,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as SeaSerpentState;
+
+    expect(seaSerpentGame.maxHumanPlayers).toBe(2);
+    expect(state.serpents[0]?.isHuman).toBe(true);
+    expect(state.serpents[1]?.isHuman).toBe(true);
+    expect(state.serpents[2]?.isHuman).toBe(false);
+
+    // Seat 0 steers right (0 rad) and Seat 1 steers down (+PI/2) simultaneously from external joystick pads
+    const p1Right: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      originX: -80,
+      originY: 310,
+      x: -44,
+      y: 310,
+    };
+    const p2Down: SeatInput = {
+      ...createIdleSeatInput(1),
+      pressed: true,
+      pointerActive: true,
+      originX: 1080,
+      originY: 310,
+      x: 1080,
+      y: 346,
+    };
+
+    for (let i = 0; i < 30; i++) {
+      const res = seaSerpentGame.step(
+        state,
+        FIXED_DT,
+        [p1Right, p2Down, createIdleSeatInput(2), createIdleSeatInput(3)],
+        rng,
+      );
+      state = res.state as SeaSerpentState;
+    }
+
+    expect(Math.abs(state.serpents[0]!.angle)).toBeLessThan(0.15);
+    expect(Math.abs(state.serpents[1]!.angle - Math.PI / 2)).toBeLessThan(0.15);
+    // External DOM pad origins suppress duplicate canvas floating ring
+    expect(state.serpents[0]!.showJoyHint).toBe(false);
+    expect(state.serpents[1]!.showJoyHint).toBe(false);
+  });
+
   it('steers accurately on keyboard Up -> Left rollover without anchor drift', () => {
     const rng = createRng(123);
     const seats = makeSeats(['casual', 'casual', 'casual', 'casual']);

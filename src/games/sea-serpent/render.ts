@@ -529,12 +529,12 @@ function drawSerpent(
   ctx.save();
   ctx.translate(serpent.x, serpent.y);
 
-  // Player 0 subtle golden tracking halo so kids always spot P1 instantly
-  if (serpent.seatIndex === 0) {
+  // Human player tracking halo so kids always spot their own serpent(s) instantly (1P & 2P)
+  if (serpent.isHuman) {
     ctx.beginPath();
-    ctx.arc(0, 0, HEAD_RADIUS + 8, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 247, 230, 0.78)';
-    ctx.lineWidth = 2.8;
+    ctx.arc(0, 0, HEAD_RADIUS + 8.5, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 247, 230, 0.86)';
+    ctx.lineWidth = 3;
     ctx.setLineDash([7, 5]);
     ctx.stroke();
     ctx.setLineDash([]);
@@ -613,6 +613,7 @@ function drawTouchJoystickHint(
   serpent: SerpentEntity,
 ): void {
   if (!serpent.showJoyHint) return;
+  const spec = getVikingSpec(serpent.seatIndex);
   const rx = serpent.joyTipX - serpent.joyOriginX;
   const ry = serpent.joyTipY - serpent.joyOriginY;
   const dist = Math.hypot(rx, ry);
@@ -621,20 +622,20 @@ function drawTouchJoystickHint(
   const ky = dist > 1 ? serpent.joyOriginY + (ry / dist) * clampedDist : serpent.joyOriginY;
 
   ctx.save();
-  ctx.globalAlpha = 0.42;
+  ctx.globalAlpha = 0.68;
   ctx.beginPath();
   ctx.arc(serpent.joyOriginX, serpent.joyOriginY, JOY_MAX_RADIUS, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 247, 230, 0.22)';
+  ctx.fillStyle = 'rgba(255, 247, 230, 0.24)';
   ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = PALETTE.parchment;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = spec.color;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(kx, ky, 15, 0, Math.PI * 2);
-  ctx.fillStyle = PALETTE.goldLight;
+  ctx.fillStyle = spec.color;
   ctx.fill();
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.6;
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
   ctx.restore();
@@ -676,10 +677,11 @@ export function renderSeaSerpent(
     drawSerpent(ctx, state.serpents[i]!, view.timeSec, art);
   }
 
-  // Subtle floating joystick indicator while touching
-  const player = state.serpents[0];
-  if (player) {
-    drawTouchJoystickHint(ctx, player);
+  // Subtle floating joystick indicator while touching directly on the water
+  for (const s of state.serpents) {
+    if (s.isHuman) {
+      drawTouchJoystickHint(ctx, s);
+    }
   }
 
   // Universal numeric/iconic Frenzy indicator on water corner (zero hardcoded English text)

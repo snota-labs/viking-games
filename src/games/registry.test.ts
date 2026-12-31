@@ -37,7 +37,7 @@ describe('Game registry & Viking Cup playlist', () => {
   it('cycles compatible playable games to exact 3-round and 6-round Cup lengths', () => {
     const expectedCompatibleCounts: Record<number, number> = {
       1: 6,
-      2: 5,
+      2: 6,
       3: 4,
       4: 4,
     };
