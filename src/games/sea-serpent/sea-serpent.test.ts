@@ -70,6 +70,55 @@ function runHeadlessMatch(seed: number, profiles: readonly BotProfile[]) {
 }
 
 describe('Sea Serpent headless simulation', () => {
+  it('spawns only sea-themed collectibles (both shell variants, fish, golden fish, pearls)', () => {
+    const rng = createRng(1337);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']);
+    let state = seaSerpentGame.createInitialState(
+      {
+        seats,
+        seed: 1337,
+        durationSec: 45,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as SeaSerpentState;
+
+    const allowedKinds = new Set(['shell', 'fish', 'golden-fish', 'pearl']);
+    const seenKinds = new Set<string>();
+    const seenShellVariants = new Set<number>();
+
+    const recordItems = (s: SeaSerpentState) => {
+      for (const item of s.collectibles) {
+        expect(allowedKinds.has(item.kind), `unexpected collectible kind: ${item.kind}`).toBe(true);
+        seenKinds.add(item.kind);
+        if (item.kind === 'shell') {
+          seenShellVariants.add(item.variant);
+        }
+      }
+    };
+
+    recordItems(state);
+    expect(seenKinds.has('shell')).toBe(true);
+    expect(seenKinds.has('fish')).toBe(true);
+
+    for (let tick = 0; tick < 60 * 46; tick++) {
+      const inputs = seats.map((seat) =>
+        seaSerpentGame.computeBotInput(state, seat.seatIndex, seat.botProfile, rng),
+      );
+      const res = seaSerpentGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as SeaSerpentState;
+      if (tick % 30 === 0) recordItems(state);
+      if (res.finished) break;
+    }
+
+    expect(seenKinds.has('shell')).toBe(true);
+    expect(seenKinds.has('fish')).toBe(true);
+    expect(seenKinds.has('golden-fish')).toBe(true);
+    expect(seenShellVariants.has(0)).toBe(true);
+    expect(seenShellVariants.has(1)).toBe(true);
+  });
+
   it('is 100% deterministic for the same seed and finishes cleanly within 60s', () => {
     const a = runHeadlessMatch(4242, ['casual', 'casual', 'casual', 'casual']);
     const b = runHeadlessMatch(4242, ['casual', 'casual', 'casual', 'casual']);

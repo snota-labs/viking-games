@@ -70,7 +70,7 @@ export interface SerpentEntity {
   showJoyHint: boolean;
 }
 
-export type CollectibleKind = 'berry' | 'fish' | 'pearl' | 'golden-fish';
+export type CollectibleKind = 'shell' | 'fish' | 'pearl' | 'golden-fish';
 
 export interface CollectibleItem {
   readonly id: number;

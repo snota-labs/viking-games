@@ -43,8 +43,8 @@ import { renderSeaSerpent, renderSeaSerpentCardArt } from './render.ts';
 const FRENZY_WINDOW_SEC = 10;
 const RESPAWN_DURATION_SEC = 1.1;
 const INVULN_DURATION_SEC = 1.25;
-const TARGET_BERRIES_NORMAL = 10;
-const TARGET_BERRIES_FRENZY = 8;
+const TARGET_SHELLS_NORMAL = 10;
+const TARGET_SHELLS_FRENZY = 8;
 const TARGET_FISH_NORMAL = 3;
 const TARGET_FISH_FRENZY = 2;
 const TARGET_GOLDEN_FISH_FRENZY = 3;
@@ -247,8 +247,8 @@ function createInitialSeaSerpentState(
   const collectibles: CollectibleItem[] = [];
   let nextItemId = 1;
 
-  for (let i = 0; i < TARGET_BERRIES_NORMAL; i++) {
-    collectibles.push(spawnCollectible('berry', nextItemId++, collectibles, rng));
+  for (let i = 0; i < TARGET_SHELLS_NORMAL; i++) {
+    collectibles.push(spawnCollectible('shell', nextItemId++, collectibles, rng));
   }
   for (let i = 0; i < TARGET_FISH_NORMAL; i++) {
     collectibles.push(spawnCollectible('fish', nextItemId++, collectibles, rng));
@@ -453,7 +453,7 @@ function computeSeaSerpentBotInput(
       const dy = item.y - self.y;
       const dist = Math.hypot(dx, dy);
 
-      if (profile === 'clumsy' && (dist > 145 || item.kind !== 'berry')) {
+      if (profile === 'clumsy' && (dist > 145 || item.kind !== 'shell')) {
         continue;
       }
       if (profile === 'casual' && dist > 280) {
@@ -766,7 +766,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
         if (s.respawnTimer > 0) continue;
         const trailing = leaderScore - s.score >= 8;
         const magnetRange =
-          item.kind === 'berry' || item.kind === 'pearl'
+          item.kind === 'shell' || item.kind === 'pearl'
             ? trailing
               ? 48
               : 32
@@ -810,7 +810,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
             eater.segments += 1;
           }
         }
-        if (item.kind !== 'berry') {
+        if (item.kind !== 'shell') {
           eater.boostTimer = 0.4;
         }
 
@@ -948,22 +948,22 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
     }
 
     // 5. Replenish collectibles cleanly
-    let berryCount = 0;
+    let shellCount = 0;
     let fishCount = 0;
     let goldenFishCount = 0;
     for (const c of collectibles) {
-      if (c.kind === 'berry') berryCount++;
+      if (c.kind === 'shell') shellCount++;
       else if (c.kind === 'fish') fishCount++;
       else if (c.kind === 'golden-fish') goldenFishCount++;
     }
 
-    const wantBerries = frenzy ? TARGET_BERRIES_FRENZY : TARGET_BERRIES_NORMAL;
+    const wantShells = frenzy ? TARGET_SHELLS_FRENZY : TARGET_SHELLS_NORMAL;
     const wantFish = frenzy ? TARGET_FISH_FRENZY : TARGET_FISH_NORMAL;
     const wantGolden = frenzy ? TARGET_GOLDEN_FISH_FRENZY : 0;
 
-    while (berryCount < wantBerries) {
-      collectibles.push(spawnCollectible('berry', nextItemId++, collectibles, rng));
-      berryCount++;
+    while (shellCount < wantShells) {
+      collectibles.push(spawnCollectible('shell', nextItemId++, collectibles, rng));
+      shellCount++;
     }
     while (fishCount < wantFish) {
       collectibles.push(spawnCollectible('fish', nextItemId++, collectibles, rng));
