@@ -586,6 +586,149 @@ body {
   right: calc(12px + var(--vg-safe-right));
 }
 
+/* ================= NORSE DRUM PADS (Longboat Drums 1P–4P) ================= */
+.vg-corner-pad.vg-drum-pad,
+.vg-corner-pad.vg-drum-pad.vg-pad-bottom-center,
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p1,
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p2 {
+  width: 92px;
+  height: 92px;
+  min-width: 92px;
+  min-height: 92px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  display: grid;
+  place-items: center;
+  flex-direction: column;
+  gap: 0;
+  filter: drop-shadow(0 5px 0 rgba(44, 34, 48, 0.85)) drop-shadow(0 8px 14px var(--vg-shadow));
+}
+
+.vg-corner-pad.vg-drum-pad.vg-pad-bottom-center {
+  width: 96px;
+  height: 96px;
+  min-width: 96px;
+  min-height: 96px;
+  bottom: calc(18px + var(--vg-safe-bottom));
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p1 {
+  bottom: calc(14px + var(--vg-safe-bottom));
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p2 {
+  top: calc(82px + var(--vg-safe-top));
+}
+
+.vg-drum-pad.vg-pad-bottom-left,
+.vg-drum-pad.vg-pad-bottom-right,
+.vg-drum-pad.vg-pad-top-left,
+.vg-drum-pad.vg-pad-top-right {
+  width: 82px;
+  height: 82px;
+  min-width: 82px;
+  min-height: 82px;
+}
+
+.vg-drum-pad.vg-pad-top-left,
+.vg-drum-pad.vg-pad-top-right {
+  top: calc(60px + var(--vg-safe-top));
+}
+
+.vg-drum-pad.is-pressed,
+.vg-drum-pad:active {
+  filter: drop-shadow(0 2px 0 rgba(44, 34, 48, 0.9)) drop-shadow(0 0 12px rgba(246, 195, 67, 0.85));
+}
+
+.vg-drum-art {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.vg-drum-stick {
+  transform-box: fill-box;
+  transition: transform 0.06s ease;
+}
+
+.vg-drum-stick-l {
+  transform-origin: 20% 20%;
+}
+
+.vg-drum-stick-r {
+  transform-origin: 80% 20%;
+}
+
+.vg-drum-pad.is-pressed .vg-drum-stick-l,
+.vg-drum-pad:active .vg-drum-stick-l {
+  transform: rotate(16deg) translate(2px, 3px);
+}
+
+.vg-drum-pad.is-pressed .vg-drum-stick-r,
+.vg-drum-pad:active .vg-drum-stick-r {
+  transform: rotate(-16deg) translate(-2px, 3px);
+}
+
+.vg-drum-emblem {
+  position: absolute;
+  bottom: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--seat-color);
+  color: var(--seat-text);
+  border: 2px solid var(--vg-outline);
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.vg-drum-seat-tag {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--seat-color);
+  color: var(--seat-text);
+  border: 2.2px solid var(--vg-outline);
+  box-shadow: 0 2px 0 var(--vg-outline);
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1.1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.vg-drum-ribbon {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: var(--seat-color);
+  color: var(--seat-text);
+  border: 2.2px solid var(--vg-outline);
+  box-shadow: 0 2px 0 var(--vg-outline);
+  font-size: 0.74rem;
+  font-weight: 900;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* ================= 360° JOYSTICK PADS (Sea Serpent 1P–4P) ================= */
 .vg-joy-zone {
   position: absolute;
@@ -1200,6 +1343,18 @@ body {
     padding: 6px 9px;
     min-height: 38px;
     font-size: 0.8rem;
+  }
+
+  .vg-hud-timer {
+    padding: 3px 10px;
+    font-size: 0.9rem;
+    min-width: 48px;
+  }
+
+  .vg-hud-cup-pill,
+  .vg-frenzy-pill {
+    padding: 2px 8px;
+    font-size: 0.7rem;
   }
 }
 

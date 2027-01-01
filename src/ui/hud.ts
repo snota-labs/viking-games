@@ -1,6 +1,6 @@
 import { getVikingSpec } from '../art/index.ts';
 import type { InputManager } from '../engine/input.ts';
-import type { ControlHintSpec, GameHudState, InputMode, SeatConfig } from '../games/types.ts';
+import type { ControlHintSpec, GameHudState, GameId, InputMode, SeatConfig } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
 
 export interface ActiveHudHandles {
@@ -9,9 +9,85 @@ export interface ActiveHudHandles {
   destroy(): void;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createNorseDrumArt(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'vg-drum-art');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const add = (tag: string, attrs: Record<string, string>, parent: Element = svg): Element => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, v);
+    }
+    parent.appendChild(el);
+    return el;
+  };
+
+  // Carved oak outer hoop & seat-colored painted rim
+  add('circle', { cx: '50', cy: '50', r: '47', fill: '#8B5224', stroke: '#2C2230', 'stroke-width': '4.5' });
+  add('circle', { cx: '50', cy: '50', r: '41', fill: 'var(--seat-color)', stroke: '#2C2230', 'stroke-width': '2.8' });
+
+  // Warm parchment drumhead with stitched inner sound ring
+  add('circle', { cx: '50', cy: '50', r: '31.5', fill: '#FFF5DF', stroke: '#2C2230', 'stroke-width': '2.8' });
+  add('circle', {
+    cx: '50',
+    cy: '50',
+    r: '25.5',
+    fill: 'none',
+    stroke: '#D9B37C',
+    'stroke-width': '2',
+    'stroke-dasharray': '5 4',
+  });
+
+  // 8 decorative Nordic rope-lacing pegs around the hoop
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const x1 = 50 + Math.cos(angle) * 32.5;
+    const y1 = 50 + Math.sin(angle) * 32.5;
+    const x2 = 50 + Math.cos(angle) * 43;
+    const y2 = 50 + Math.sin(angle) * 43;
+    add('line', {
+      x1: x1.toFixed(1),
+      y1: y1.toFixed(1),
+      x2: x2.toFixed(1),
+      y2: y2.toFixed(1),
+      stroke: '#FFF7E6',
+      'stroke-width': '3.2',
+      'stroke-linecap': 'round',
+    });
+    const studX = 50 + Math.cos(angle) * 38.5;
+    const studY = 50 + Math.sin(angle) * 38.5;
+    add('circle', {
+      cx: studX.toFixed(1),
+      cy: studY.toFixed(1),
+      r: '3.1',
+      fill: '#F6C343',
+      stroke: '#2C2230',
+      'stroke-width': '1.6',
+    });
+  }
+
+  // Cheerful wooden drumsticks angled onto the parchment drumhead (animate inward on press)
+  const leftStick = add('g', { class: 'vg-drum-stick vg-drum-stick-l' });
+  add('line', { x1: '21', y1: '23', x2: '41', y2: '43', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, leftStick);
+  add('line', { x1: '21', y1: '23', x2: '41', y2: '43', stroke: '#E0A45A', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, leftStick);
+  add('circle', { cx: '42', cy: '44', r: '4.6', fill: '#F6C343', stroke: '#2C2230', 'stroke-width': '2' }, leftStick);
+
+  const rightStick = add('g', { class: 'vg-drum-stick vg-drum-stick-r' });
+  add('line', { x1: '79', y1: '23', x2: '59', y2: '43', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, rightStick);
+  add('line', { x1: '79', y1: '23', x2: '59', y2: '43', stroke: '#F4E6C8', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, rightStick);
+  add('circle', { cx: '58', cy: '44', r: '4.6', fill: '#9CDCF4', stroke: '#2C2230', 'stroke-width': '2' }, rightStick);
+
+  return svg;
+}
+
 export function mountGameHud(
   container: HTMLElement,
   opts: {
+    gameId?: GameId;
     seats: readonly SeatConfig[];
     humanCount: number;
     inputMode: InputMode;
@@ -34,6 +110,9 @@ export function mountGameHud(
   root.dataset.layout = opts.layout;
   root.dataset.humans = String(humanCount);
   root.dataset.inputMode = inputMode;
+  if (opts.gameId) {
+    root.dataset.game = opts.gameId;
+  }
 
   // Top HUD bar
   const topBar = document.createElement('div');
@@ -119,6 +198,7 @@ export function mountGameHud(
 
   // Dedicated touch pads for one-button games (2P switches to opposite short ends in portrait)
   if (inputMode === 'one-button') {
+    const isDrumGame = opts.gameId === 'longboat-drums';
     const cornerClasses =
       humanCount === 1
         ? ['vg-pad-bottom-center']
@@ -130,28 +210,49 @@ export function mountGameHud(
       const spec = getVikingSpec(i);
       const pad = document.createElement('button');
       pad.type = 'button';
-      pad.className = `vg-corner-pad ${cornerClasses[i] ?? 'vg-pad-bottom-left'}`;
+      pad.className = `vg-corner-pad ${isDrumGame ? 'vg-drum-pad ' : ''}${cornerClasses[i] ?? 'vg-pad-bottom-left'}`;
       pad.dataset.seatPad = String(i);
       pad.style.setProperty('--seat-color', spec.color);
       pad.style.setProperty('--seat-text', spec.textOnColor);
       pad.setAttribute('aria-label', `${i18n.t('humanSeat')} ${i + 1}`);
 
-      const sym = document.createElement('span');
-      sym.className = 'vg-pad-symbol';
-      sym.textContent = spec.emblemSymbol;
+      if (isDrumGame) {
+        pad.appendChild(createNorseDrumArt());
 
-      const label = document.createElement('span');
-      label.className = 'vg-pad-label';
-      if (humanCount === 1) {
-        label.textContent =
-          opts.controlHint && opts.controlHint.gesture !== 'tap'
-            ? i18n.t(opts.controlHint.hintKey)
-            : i18n.t('tapAnywhere');
+        const badge = document.createElement('span');
+        badge.className = 'vg-drum-emblem';
+        badge.textContent = spec.emblemSymbol;
+        pad.appendChild(badge);
+
+        const label = document.createElement('span');
+        label.className = humanCount === 1 ? 'vg-drum-ribbon' : 'vg-drum-seat-tag';
+        if (humanCount === 1) {
+          label.textContent =
+            opts.controlHint && opts.controlHint.gesture !== 'tap'
+              ? i18n.t(opts.controlHint.hintKey)
+              : i18n.t('tapAnywhere');
+        } else {
+          label.textContent = `P${i + 1}`;
+        }
+        pad.appendChild(label);
       } else {
-        label.textContent = `P${i + 1}`;
-      }
+        const sym = document.createElement('span');
+        sym.className = 'vg-pad-symbol';
+        sym.textContent = spec.emblemSymbol;
 
-      pad.append(sym, label);
+        const label = document.createElement('span');
+        label.className = 'vg-pad-label';
+        if (humanCount === 1) {
+          label.textContent =
+            opts.controlHint && opts.controlHint.gesture !== 'tap'
+              ? i18n.t(opts.controlHint.hintKey)
+              : i18n.t('tapAnywhere');
+        } else {
+          label.textContent = `P${i + 1}`;
+        }
+
+        pad.append(sym, label);
+      }
       root.appendChild(pad);
       cleanups.push(input.bindSeatButton(i, pad));
     }

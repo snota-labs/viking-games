@@ -1,6 +1,7 @@
 import { PALETTE, getVikingSpec } from '../../art/index.ts';
 import type { SeededRng } from '../../engine/rng.ts';
 import {
+  ARENA_HEIGHT,
   ARENA_WIDTH,
   computeRankings,
   createIdleSeatInput,
@@ -10,12 +11,13 @@ import {
   type GameHudState,
   type RoundConfig,
   type RoundResult,
+  type VisibleArenaBounds,
 } from '../types.ts';
 
 export const RACE_DISTANCE = 1000;
-const WORLD_START_X = 180;
+export const WORLD_START_X = 180;
 const WORLD_RACE_LEN = 1600;
-const WORLD_FINISH_X = WORLD_START_X + WORLD_RACE_LEN;
+export const WORLD_FINISH_X = WORLD_START_X + WORLD_RACE_LEN;
 const LANE_YS = [118, 222, 326, 430] as const;
 const LANE_MID_Y = (LANE_YS[0] + LANE_YS[3]) / 2;
 
@@ -112,18 +114,18 @@ function getTimingWindows(beatIntervalSec: number): {
   };
 }
 
-function boatWorldX(distance: number): number {
+export function boatWorldX(distance: number): number {
   const ratio = Math.max(0, Math.min(1.04, distance / RACE_DISTANCE));
   return WORLD_START_X + ratio * WORLD_RACE_LEN;
 }
 
-function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: number; camSpan: number } {
+export function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: number; camSpan: number } {
   const humanBoats = boats.filter((b) => b.isHuman);
   if (humanBoats.length === 1) {
     const hero = humanBoats[0]!;
     const heroX = boatWorldX(hero.distance);
-    let minFrame = heroX - 165;
-    let maxFrame = heroX + 275;
+    let minFrame = heroX - 155;
+    let maxFrame = Math.min(WORLD_FINISH_X + 125, heroX + 265);
 
     // Auto zoom-out gently to include nearby rivals battling alongside the player
     for (const other of boats) {
@@ -131,26 +133,29 @@ function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: number; ca
       const ox = boatWorldX(other.distance);
       if (Math.abs(ox - heroX) <= 340) {
         minFrame = Math.min(minFrame, ox - 110);
-        maxFrame = Math.max(maxFrame, ox + 120);
+        maxFrame = Math.max(maxFrame, Math.min(WORLD_FINISH_X + 125, ox + 125));
       }
     }
 
-    // Pull finish line into view smoothly during the final sprint
-    if (WORLD_FINISH_X - heroX <= 360) {
-      maxFrame = Math.max(maxFrame, WORLD_FINISH_X + 75);
+    // Pull checkered finish banner + gold flags cleanly into view during the final sprint
+    if (WORLD_FINISH_X - heroX <= 520) {
+      maxFrame = Math.max(maxFrame, WORLD_FINISH_X + 115);
     }
 
-    const span = Math.max(500, Math.min(760, maxFrame - minFrame));
-    // Keep the player's boat nicely anchored near center-left while showing rivals ahead
-    const centerBias = (minFrame + maxFrame) * 0.5;
-    const camX = heroX + 55 + (centerBias - (heroX + 55)) * 0.35;
+    const span = Math.max(500, Math.min(WORLD_RACE_LEN + 360, maxFrame - minFrame));
+    const center = (minFrame + maxFrame) * 0.5;
+    const preferred = heroX + 50 + (center - (heroX + 50)) * 0.45;
+    const minValidCam = maxFrame - span * 0.5;
+    const maxValidCam = minFrame + span * 0.5;
+    const camX = Math.max(minValidCam, Math.min(maxValidCam, preferred));
     return {
       camX: Math.max(WORLD_START_X + 55, Math.min(WORLD_FINISH_X - 45, camX)),
       camSpan: span,
     };
   }
 
-  // 2P–4P (or all-bot demo): frame every human boat cleanly with auto zoom-out as the pack spreads
+  // 2P–4P (or all-bot demo): frame every human boat AND pull the finish line into view
+  // so pulling far ahead NEVER clips the leader or pushes the finish line off-screen.
   const tracked = humanBoats.length > 0 ? humanBoats : boats;
   let minX = Infinity;
   let maxX = -Infinity;
@@ -162,11 +167,95 @@ function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: number; ca
   if (!Number.isFinite(minX)) {
     return { camX: WORLD_START_X + 120, camSpan: 600 };
   }
-  const span = Math.max(560, Math.min(WORLD_RACE_LEN + 280, maxX - minX + 340));
-  const camX = (minX + maxX) * 0.5 + 30;
+
+  const frameLeft = minX - 135;
+  let frameRight = Math.min(WORLD_FINISH_X + 135, maxX + 195);
+  if (WORLD_FINISH_X - maxX <= 540) {
+    frameRight = Math.max(frameRight, WORLD_FINISH_X + 115);
+  }
+
+  const span = Math.max(540, Math.min(WORLD_RACE_LEN + 380, frameRight - frameLeft));
+  const center = (frameLeft + frameRight) * 0.5;
+  const minValidCam = frameRight - span * 0.5;
+  const maxValidCam = frameLeft + span * 0.5;
+  const nudgedStart = Math.max(WORLD_START_X + 75, center);
+  const camX = Math.max(minValidCam, Math.min(maxValidCam, nudgedStart));
   return {
-    camX: Math.max(WORLD_START_X + 80, Math.min(WORLD_FINISH_X - 40, camX)),
+    camX,
     camSpan: span,
+  };
+}
+
+export interface LongboatRenderCamera {
+  readonly camX: number;
+  readonly renderZoom: number;
+  readonly visibleMinX: number;
+  readonly visibleMaxX: number;
+}
+
+export function computeRenderCamera(
+  state: Pick<LongboatDrumsState, 'boats' | 'camX' | 'camSpan'>,
+  isPortrait: boolean,
+  maxVerticalZoom = 2.0,
+): LongboatRenderCamera {
+  const humanBoats = state.boats.filter((b) => b.isHuman);
+  const humanCount = humanBoats.length;
+  const isSolo = humanCount === 1;
+
+  const fitZoom = ARENA_WIDTH / Math.max(500, state.camSpan);
+  const maxZoom = isPortrait
+    ? isSolo
+      ? 1.85
+      : 1.62
+    : isSolo
+      ? 1.04
+      : humanCount >= 3
+        ? 0.8
+        : 0.92;
+  const minZoom = 0.46;
+
+  let renderZoom = Math.max(
+    minZoom,
+    Math.min(maxZoom, maxVerticalZoom, isPortrait ? fitZoom : fitZoom * 0.94),
+  );
+  let camX = state.camX;
+
+  // Airtight framing guarantee: even during rapid acceleration or large multi-player leads,
+  // every human boat AND the finish line (once approached) remain unclipped inside the viewport.
+  const tracked = humanBoats.length > 0 ? humanBoats : state.boats;
+  if (tracked.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const b of tracked) {
+      const wx = boatWorldX(b.distance);
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+    }
+    const reqLeft = minX - 95;
+    let reqRight = maxX + 105;
+    if (WORLD_FINISH_X - maxX <= 540) {
+      reqRight = Math.max(reqRight, WORLD_FINISH_X + 75);
+    }
+    const reqSpan = reqRight - reqLeft;
+    if (reqSpan > ARENA_WIDTH / renderZoom) {
+      renderZoom = Math.max(minZoom, ARENA_WIDTH / reqSpan);
+    }
+    const halfVisW = ARENA_WIDTH / (2 * renderZoom);
+    const minAllowedCam = reqRight - halfVisW;
+    const maxAllowedCam = reqLeft + halfVisW;
+    if (minAllowedCam <= maxAllowedCam) {
+      camX = Math.max(minAllowedCam, Math.min(maxAllowedCam, camX));
+    } else {
+      camX = (reqLeft + reqRight) * 0.5;
+    }
+  }
+
+  const halfVisW = ARENA_WIDTH / (2 * renderZoom);
+  return {
+    camX,
+    renderZoom,
+    visibleMinX: camX - halfVisW,
+    visibleMaxX: camX + halfVisW,
   };
 }
 
@@ -519,10 +608,13 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       boat.oarPhase += dt * (2.8 + boat.speed * 0.2);
     }
 
-    // Smooth camera tracking & automatic zoom-out framing
+    // Smooth camera tracking & automatic zoom-out framing (snappier when zooming out to prevent edge clipping)
     const targetCam = computeCameraTarget(boats);
-    const camFollow = 1 - Math.exp(-5.5 * dt);
-    const zoomFollow = 1 - Math.exp(-3.4 * dt);
+    const camFollow = 1 - Math.exp(-7.0 * dt);
+    const zoomFollow =
+      targetCam.camSpan > prev.camSpan
+        ? 1 - Math.exp(-7.5 * dt)
+        : 1 - Math.exp(-3.5 * dt);
     const camX = prev.camX + (targetCam.camX - prev.camX) * camFollow;
     const camSpan = prev.camSpan + (targetCam.camSpan - prev.camSpan) * zoomFollow;
 
@@ -659,29 +751,21 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
   render(ctx, state, view, art) {
     const isPortrait = view.layout === 'portrait';
     const humanBoats = state.boats.filter((b) => b.isHuman);
-    const isSolo = humanBoats.length === 1;
+    const hudLayout = computeDrumHudLayout(humanBoats, isPortrait, view.visibleArena);
 
-    // Portrait zooms generously so longboats & oars fill the tall viewport clearly;
-    // landscape frames the lanes crisply between the top progress strip and 1P drum bar.
-    const rawZoom = ARENA_WIDTH / Math.max(460, state.camSpan);
-    const renderZoom = isPortrait
-      ? Math.max(1.22, Math.min(isSolo ? 1.92 : 1.72, rawZoom))
-      : Math.max(0.68, Math.min(1.06, rawZoom * 0.8));
+    const cam = computeRenderCamera(state, isPortrait, hudLayout.maxVerticalZoom);
+    const { camX, renderZoom, visibleMinX, visibleMaxX } = cam;
     const focusY = LANE_MID_Y;
-    const screenFocusY = isPortrait ? 255 : isSolo ? 296 : 314;
-
-    const halfVisW = ARENA_WIDTH / (2 * renderZoom);
-    const visibleMinX = state.camX - halfVisW;
-    const visibleMaxX = state.camX + halfVisW;
+    const screenFocusY = hudLayout.screenFocusY;
 
     // 1. Full-viewport sunlit arctic fjord water backdrop (seamless across tall portrait & wide tablets)
-    drawArcticRaceWater(ctx, state.camX, renderZoom, view.timeSec, state.frenzy);
+    drawArcticRaceWater(ctx, camX, renderZoom, view.timeSec, state.frenzy);
 
     // 2. World-space camera layer: icebergs, textured currents, buoys, finish line, longboats & oars
     ctx.save();
     ctx.translate(ARENA_WIDTH / 2, screenFocusY);
     ctx.scale(renderZoom, renderZoom);
-    ctx.translate(-state.camX, -focusY);
+    ctx.translate(-camX, -focusY);
 
     drawFjordRaceCourse(ctx, state, visibleMinX, visibleMaxX, view.timeSec);
 
@@ -691,16 +775,11 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       drawFjordIceberg(ctx, berg, view.timeSec);
     }
 
-    // 4 Viking longboats with bold animated oars & compact per-boat beat indicators (2–4P)
+    // 4 Viking longboats with bold animated oars & rhythmic drum strikes
     for (let i = 0; i < state.boats.length; i++) {
       const boat = state.boats[i]!;
       const laneY = LANE_YS[i % LANE_YS.length] ?? LANE_YS[0];
       drawVikingLongboat(ctx, boat, laneY, state.frenzy, view.timeSec, art);
-      if (!isSolo) {
-        drawBeatIndicator(ctx, boat, laneY, view.timeSec, visibleMinX, visibleMaxX);
-      } else if (!boat.isHuman) {
-        // Subtle compact beat ring on rivals isn't needed in 1P — keeps focus on big boats & Hero Drum Bar
-      }
     }
 
     ctx.restore();
@@ -718,11 +797,20 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     );
 
     // 4. Screen-space Top Mini-Race Progress Strip (all 4 Viking pips racing toward checkered flag)
-    drawRaceProgressStrip(ctx, state.boats, isPortrait, art);
+    drawRaceProgressStrip(
+      ctx,
+      state.boats,
+      isPortrait,
+      hudLayout.progressStripY,
+      hudLayout.progressStripW,
+      art,
+    );
 
-    // 5. Large, crystal-clear 1P Rhythm Drum Bar positioned cleanly below the zoomed lanes
-    if (isSolo) {
-      drawHeroBeatBar(ctx, humanBoats[0]!, view.timeSec, isPortrait);
+    // 5. Control-adjacent Rhythm Drum Bars for every human player (1P–4P, portrait & landscape)
+    for (const bar of hudLayout.bars) {
+      const boat = state.boats[bar.seatIndex];
+      if (!boat) continue;
+      drawPlayerBeatBar(ctx, boat, bar, view.timeSec, art);
     }
   },
 
@@ -1446,157 +1534,186 @@ function drawVikingLongboat(
   ctx.restore();
 }
 
-function drawBeatIndicator(
-  ctx: CanvasRenderingContext2D,
-  boat: LongboatSeat,
-  laneY: number,
-  timeSec: number,
-  visibleMinX: number,
-  visibleMaxX: number,
-): void {
-  const spec = getVikingSpec(boat.seatIndex);
-  const barW = 158;
-  const barH = 26;
-  const rawCenterX = boatWorldX(boat.distance) + 4;
-  const barCenterX = Math.max(
-    visibleMinX + barW / 2 + 18,
-    Math.min(visibleMaxX - barW / 2 - 18, rawCenterX),
-  );
-  const barLeft = barCenterX - barW / 2;
-  const barY = laneY + 38;
-  const hitX = barLeft + 30;
-  const pixelsPerBeat = 52;
+export interface BeatBarPlacement {
+  readonly seatIndex: number;
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly barW: number;
+  readonly barH: number;
+  readonly rotated180: boolean;
+}
 
-  ctx.save();
+export interface DrumHudLayout {
+  readonly bars: readonly BeatBarPlacement[];
+  readonly progressStripY: number;
+  readonly progressStripW: number;
+  readonly screenFocusY: number;
+  readonly maxVerticalZoom: number;
+}
 
-  ctx.fillStyle = 'rgba(28, 36, 56, 0.68)';
-  ctx.strokeStyle = boat.pressed ? PALETTE.gold : 'rgba(255, 247, 230, 0.58)';
-  ctx.lineWidth = boat.pressed ? 2.6 : 1.8;
-  ctx.beginPath();
-  ctx.roundRect(barLeft, barY - barH / 2, barW, barH, 13);
-  ctx.fill();
-  ctx.stroke();
+export function computeDrumHudLayout(
+  humanBoats: readonly Pick<LongboatSeat, 'seatIndex'>[],
+  isPortrait: boolean,
+  visibleArena?: VisibleArenaBounds,
+): DrumHudLayout {
+  const va: VisibleArenaBounds = visibleArena ?? {
+    left: 0,
+    right: ARENA_WIDTH,
+    top: isPortrait ? -260 : 0,
+    bottom: isPortrait ? 860 : ARENA_HEIGHT,
+  };
+  const humanCount = humanBoats.length;
+  const bars: BeatBarPlacement[] = [];
+  let progressStripY: number;
+  let progressStripW: number;
+  let topLaneBound: number;
+  let bottomLaneBound: number;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(barLeft + 2, barY - barH / 2 + 2, barW - 4, barH - 4, 11);
-  ctx.clip();
-
-  const firstBeat = Math.max(1, Math.floor(boat.beatCursor - 0.5));
-  const lastBeat = firstBeat + 4;
-
-  for (let k = firstBeat; k <= lastBeat; k++) {
-    if (k % 2 !== 1) continue;
-    const xStart = hitX + (k - boat.beatCursor) * pixelsPerBeat;
-    const xEnd = hitX + (k + 1 - boat.beatCursor) * pixelsPerBeat;
-    const isActiveHold = boat.pressed && boat.beatCursor >= k - 0.35 && boat.beatCursor <= k + 1.25;
-    ctx.fillStyle = isActiveHold
-      ? 'rgba(246, 195, 67, 0.72)'
-      : 'rgba(255, 247, 230, 0.22)';
-    ctx.fillRect(xStart, barY - 4.5, xEnd - xStart, 9);
-  }
-
-  for (let k = firstBeat; k <= lastBeat; k++) {
-    if (k <= boat.lastHitBeatIndex) continue;
-    const px = hitX + (k - boat.beatCursor) * pixelsPerBeat;
-    if (px < barLeft - 14 || px > barLeft + barW + 14) continue;
-
-    const isPressBeat = k % 2 === 1;
-    const dist = Math.abs(k - boat.beatCursor);
-    const scale = dist < 0.25 ? 1.16 : 1;
-    const rad = 9.5 * scale;
-
-    ctx.beginPath();
-    ctx.arc(px, barY, rad, 0, Math.PI * 2);
-    ctx.fillStyle = isPressBeat ? spec.color : PALETTE.snow;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-
-    ctx.strokeStyle = isPressBeat ? spec.textOnColor : PALETTE.fjordDeep;
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    if (isPressBeat) {
-      ctx.moveTo(px, barY - 4.5);
-      ctx.lineTo(px, barY + 4);
-      ctx.moveTo(px - 3.5, barY + 0.8);
-      ctx.lineTo(px, barY + 4.5);
-      ctx.lineTo(px + 3.5, barY + 0.8);
-    } else {
-      ctx.moveTo(px, barY + 4.5);
-      ctx.lineTo(px, barY - 4);
-      ctx.moveTo(px - 3.5, barY - 0.8);
-      ctx.lineTo(px, barY - 4.5);
-      ctx.lineTo(px + 3.5, barY - 0.8);
+  if (humanCount <= 1) {
+    const barW = isPortrait ? 780 : 490;
+    const barH = isPortrait ? 92 : 58;
+    const bottomGap = isPortrait ? 20 : 10;
+    const barY = va.bottom - barH / 2 - bottomGap;
+    if (humanBoats[0]) {
+      bars.push({
+        seatIndex: humanBoats[0].seatIndex,
+        centerX: ARENA_WIDTH / 2,
+        centerY: barY,
+        barW,
+        barH,
+        rotated180: false,
+      });
     }
-    ctx.stroke();
+    progressStripW = isPortrait ? 760 : 540;
+    progressStripY = va.top + (isPortrait ? 38 : 18);
+    topLaneBound = progressStripY + (isPortrait ? 34 : 20);
+    bottomLaneBound = humanBoats[0] ? barY - barH / 2 - (isPortrait ? 24 : 16) : va.bottom - 20;
+  } else if (humanCount === 2) {
+    if (isPortrait) {
+      // Face-to-face 2P portrait: P1 upright right above bottom drum, P2 rotated 180° right below top drum
+      const barW = 780;
+      const barH = 88;
+      const edgeGap = 18;
+      const p1Y = va.bottom - barH / 2 - edgeGap;
+      const p2Y = va.top + barH / 2 + edgeGap;
+      bars.push(
+        {
+          seatIndex: humanBoats[0]!.seatIndex,
+          centerX: ARENA_WIDTH / 2,
+          centerY: p1Y,
+          barW,
+          barH,
+          rotated180: false,
+        },
+        {
+          seatIndex: humanBoats[1]!.seatIndex,
+          centerX: ARENA_WIDTH / 2,
+          centerY: p2Y,
+          barW,
+          barH,
+          rotated180: true,
+        },
+      );
+      progressStripW = 720;
+      progressStripY = p2Y + barH / 2 + 38;
+      topLaneBound = progressStripY + 32;
+      bottomLaneBound = p1Y - barH / 2 - 24;
+    } else {
+      // Side-by-side 2P landscape: P1 bottom-left above P1 drum, P2 bottom-right above P2 drum
+      const barW = 456;
+      const barH = 56;
+      const barY = va.bottom - barH / 2 - 10;
+      bars.push(
+        {
+          seatIndex: humanBoats[0]!.seatIndex,
+          centerX: 248,
+          centerY: barY,
+          barW,
+          barH,
+          rotated180: false,
+        },
+        {
+          seatIndex: humanBoats[1]!.seatIndex,
+          centerX: 752,
+          centerY: barY,
+          barW,
+          barH,
+          rotated180: false,
+        },
+      );
+      progressStripW = 520;
+      progressStripY = va.top + 18;
+      topLaneBound = progressStripY + 20;
+      bottomLaneBound = barY - barH / 2 - 14;
+    }
+  } else if (isPortrait) {
+    // 3P–4P portrait: P1/P2 above bottom corner drums, P3/P4 below top corner drums
+    const barW = 468;
+    const barH = 74;
+    const edgeGap = 18;
+    const bottomY = va.bottom - barH / 2 - edgeGap;
+    const topY = va.top + barH / 2 + edgeGap;
+    const slots: readonly [number, number][] = [
+      [248, bottomY],
+      [752, bottomY],
+      [248, topY],
+      [752, topY],
+    ];
+    for (let idx = 0; idx < humanBoats.length && idx < slots.length; idx++) {
+      const [cx, cy] = slots[idx]!;
+      bars.push({
+        seatIndex: humanBoats[idx]!.seatIndex,
+        centerX: cx,
+        centerY: cy,
+        barW,
+        barH,
+        rotated180: false,
+      });
+    }
+    progressStripW = 720;
+    progressStripY = topY + barH / 2 + 36;
+    topLaneBound = progressStripY + 30;
+    bottomLaneBound = bottomY - barH / 2 - 22;
+  } else {
+    // 3P–4P landscape: P1/P2 above bottom corner drums, P3/P4 neatly below top corner drums
+    const barW = 380;
+    const barH = 46;
+    const bottomY = va.bottom - barH / 2 - 8;
+    const topY = va.top + 92;
+    const slots: readonly [number, number][] = [
+      [208, bottomY],
+      [792, bottomY],
+      [208, topY],
+      [792, topY],
+    ];
+    for (let idx = 0; idx < humanBoats.length && idx < slots.length; idx++) {
+      const [cx, cy] = slots[idx]!;
+      bars.push({
+        seatIndex: humanBoats[idx]!.seatIndex,
+        centerX: cx,
+        centerY: cy,
+        barW,
+        barH,
+        rotated180: false,
+      });
+    }
+    progressStripW = 440;
+    progressStripY = va.top + 18;
+    topLaneBound = topY + barH / 2 + 12;
+    bottomLaneBound = bottomY - barH / 2 - 12;
   }
-  ctx.restore();
 
-  const nextBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
-  const closeness = Math.max(0, 1 - Math.abs(nextBeat - boat.beatCursor) * 2.4);
-  const pulseR = 12.5 + closeness * 2.5 + (boat.pressed ? 1.2 : 0);
+  const openH = Math.max(220, bottomLaneBound - topLaneBound);
+  const screenFocusY = (topLaneBound + bottomLaneBound) * 0.5;
+  const maxVerticalZoom = Math.max(0.48, openH / 422);
 
-  ctx.beginPath();
-  ctx.arc(hitX, barY, pulseR, 0, Math.PI * 2);
-  ctx.strokeStyle =
-    boat.feedbackTimer > 0
-      ? boat.feedbackKind === 'perfect'
-        ? PALETTE.goldLight
-        : boat.feedbackKind === 'good'
-          ? PALETTE.fjordFoam
-          : PALETTE.hazardRing
-      : boat.pressed
-        ? PALETTE.gold
-        : PALETTE.parchment;
-  ctx.lineWidth = 3.2;
-  ctx.stroke();
-
-  if (boat.feedbackTimer > 0) {
-    const t = boat.feedbackTimer / 0.34;
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, t * 1.4);
-    ctx.font = '800 17px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const icon =
-      boat.feedbackKind === 'perfect'
-        ? '★'
-        : boat.feedbackKind === 'good'
-          ? '♪'
-          : '~';
-    const color =
-      boat.feedbackKind === 'perfect'
-        ? PALETTE.goldLight
-        : boat.feedbackKind === 'good'
-          ? PALETTE.fjordFoam
-          : PALETTE.hazardRing;
-    const popY = barY - 16 - (1 - t) * 10;
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.strokeText(icon, hitX, popY);
-    ctx.fillStyle = color;
-    ctx.fillText(icon, hitX, popY);
-    ctx.restore();
-  }
-
-  if (boat.streak >= 3) {
-    const starScale = 1 + Math.sin(timeSec * 12) * 0.14;
-    ctx.save();
-    ctx.translate(barLeft + barW - 12, barY);
-    ctx.scale(starScale, starScale);
-    ctx.fillStyle = PALETTE.gold;
-    ctx.font = '800 14px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('★', 0, 0);
-    ctx.restore();
-  }
-
-  ctx.restore();
+  return {
+    bars,
+    progressStripY,
+    progressStripW,
+    screenFocusY,
+    maxVerticalZoom,
+  };
 }
 
 /**
@@ -1607,12 +1724,12 @@ function drawRaceProgressStrip(
   ctx: CanvasRenderingContext2D,
   boats: readonly LongboatSeat[],
   isPortrait: boolean,
+  barY: number,
+  barW: number,
   art: Parameters<NonNullable<typeof longboatDrumsGame.render>>[3],
 ): void {
-  const barW = isPortrait ? 760 : 540;
   const barH = isPortrait ? 38 : 26;
   const barLeft = ARENA_WIDTH / 2 - barW / 2;
-  const barY = isPortrait ? -224 : 20;
   const trackLeft = barLeft + (isPortrait ? 30 : 22);
   const trackRight = barLeft + barW - (isPortrait ? 44 : 32);
 
@@ -1732,43 +1849,53 @@ function drawOffscreenRivalPips(
 }
 
 /**
- * Large, high-contrast bottom Rhythm Drum Bar rendered for 1-player matches so
- * alternating ↓ (press/hold) and ↑ (release) beats stay unmistakable even on narrow phone screens.
+ * Control-adjacent Rhythm Drum Bar rendered right beside each human player's Norse drum control
+ * (1P–4P, portrait & landscape, rotated 180° for P2 in face-to-face 2P portrait).
  */
-function drawHeroBeatBar(
+function drawPlayerBeatBar(
   ctx: CanvasRenderingContext2D,
   boat: LongboatSeat,
+  placement: BeatBarPlacement,
   timeSec: number,
-  isPortrait: boolean,
+  art: Parameters<NonNullable<typeof longboatDrumsGame.render>>[3],
 ): void {
   const spec = getVikingSpec(boat.seatIndex);
-  const barW = isPortrait ? 740 : 470;
-  const barH = isPortrait ? 90 : 60;
-  const barLeft = ARENA_WIDTH / 2 - barW / 2;
-  const barY = isPortrait ? 760 : 572;
-  const hitX = barLeft + (isPortrait ? 96 : 68);
-  const pixelsPerBeat = isPortrait ? 168 : 114;
-  const uiScale = isPortrait ? 1.42 : 1;
+  const { centerX, centerY, barW, barH, rotated180 } = placement;
+  const uiScale = barH / 60;
+  const barLeft = -barW / 2;
+  const hitX = barLeft + Math.round(barH * 0.92);
+  const pixelsPerBeat = Math.max(82, Math.min(176, (barW - barH * 1.45) / 3.65));
 
   ctx.save();
+  ctx.translate(centerX, centerY);
+  if (rotated180) {
+    ctx.rotate(Math.PI);
+  }
 
-  // Outer carved frame
-  ctx.fillStyle = 'rgba(28, 36, 56, 0.8)';
-  ctx.strokeStyle = boat.pressed ? PALETTE.gold : PALETTE.parchment;
-  ctx.lineWidth = (boat.pressed ? 4 : 3) * uiScale;
+  // Outer carved frame tinted with seat identity (glows gold while holding)
+  ctx.fillStyle = 'rgba(24, 34, 54, 0.84)';
+  ctx.strokeStyle = boat.pressed ? PALETTE.gold : spec.color;
+  ctx.lineWidth = (boat.pressed ? 4.2 : 3.4) * uiScale;
   ctx.beginPath();
-  ctx.roundRect(barLeft, barY - barH / 2, barW, barH, barH / 2);
+  ctx.roundRect(barLeft, -barH / 2, barW, barH, barH / 2);
   ctx.fill();
   ctx.stroke();
 
-  // Clip scrolling notes & hold ribbons inside the hero bar
+  // Inner subtle parchment trim
+  ctx.strokeStyle = 'rgba(255, 247, 230, 0.34)';
+  ctx.lineWidth = 1.6 * uiScale;
+  ctx.beginPath();
+  ctx.roundRect(barLeft + 3 * uiScale, -barH / 2 + 3 * uiScale, barW - 6 * uiScale, barH - 6 * uiScale, barH / 2 - 3 * uiScale);
+  ctx.stroke();
+
+  // Clip scrolling notes & hold ribbons inside the bar
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(barLeft + 5, barY - barH / 2 + 5, barW - 10, barH - 10, barH / 2 - 5);
+  ctx.roundRect(barLeft + 4 * uiScale, -barH / 2 + 4 * uiScale, barW - 8 * uiScale, barH - 8 * uiScale, barH / 2 - 4 * uiScale);
   ctx.clip();
 
   const firstBeat = Math.max(1, Math.floor(boat.beatCursor - 0.5));
-  const lastBeat = firstBeat + 4;
+  const lastBeat = firstBeat + 5;
 
   // Hold ribbons connecting odd (↓) to even (↑)
   for (let k = firstBeat; k <= lastBeat; k++) {
@@ -1777,60 +1904,85 @@ function drawHeroBeatBar(
     const xEnd = hitX + (k + 1 - boat.beatCursor) * pixelsPerBeat;
     const isActiveHold = boat.pressed && boat.beatCursor >= k - 0.35 && boat.beatCursor <= k + 1.25;
     ctx.fillStyle = isActiveHold
-      ? 'rgba(246, 195, 67, 0.85)'
+      ? 'rgba(246, 195, 67, 0.86)'
       : 'rgba(255, 247, 230, 0.28)';
-    const ribbonH = 20 * uiScale;
-    ctx.fillRect(xStart, barY - ribbonH / 2, xEnd - xStart, ribbonH);
+    const ribbonH = 19 * uiScale;
+    ctx.fillRect(xStart, -ribbonH / 2, xEnd - xStart, ribbonH);
   }
 
-  // Large crisp ↓ (press) and ↑ (release) notes
+  // Mini Norse parchment drumhead hit-target on the left end of the track
+  const nextBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
+  const closeness = Math.max(0, 1 - Math.abs(nextBeat - boat.beatCursor) * 2.4);
+  const strikeKick = Math.max(boat.rightStickAnim, boat.leftStickAnim);
+  const drumBaseR = (21.5 + closeness * 2.4 + strikeKick * 2.2) * uiScale;
+
+  ctx.beginPath();
+  ctx.arc(hitX, 0, drumBaseR + 3.2 * uiScale, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.woodDark;
+  ctx.fill();
+  ctx.lineWidth = 2.2 * uiScale;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(hitX, 0, drumBaseR, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.parchment;
+  ctx.fill();
+  ctx.lineWidth = 3.2 * uiScale;
+  ctx.strokeStyle = spec.color;
+  ctx.stroke();
+
+  // Subtle player emblem centered on the mini drumhead target for instant seat identification
+  ctx.save();
+  ctx.globalAlpha = 0.34;
+  art.drawEmblem(ctx, spec.emblem, hitX, 0, 10 * uiScale, spec.color, PALETTE.outline);
+  ctx.restore();
+
+  // Crisp ↓ (press) and ↑ (release) notes scrolling onto the drumhead
   for (let k = firstBeat; k <= lastBeat; k++) {
     if (k <= boat.lastHitBeatIndex) continue;
     const px = hitX + (k - boat.beatCursor) * pixelsPerBeat;
-    if (px < barLeft - 40 || px > barLeft + barW + 40) continue;
+    if (px < barLeft - 36 * uiScale || px > barLeft + barW + 36 * uiScale) continue;
 
     const isPressBeat = k % 2 === 1;
     const dist = Math.abs(k - boat.beatCursor);
     const scale = dist < 0.25 ? 1.14 : 1;
-    const rad = 19 * uiScale * scale;
+    const rad = 18 * uiScale * scale;
 
     ctx.beginPath();
-    ctx.arc(px, barY, rad, 0, Math.PI * 2);
+    ctx.arc(px, 0, rad, 0, Math.PI * 2);
     ctx.fillStyle = isPressBeat ? spec.color : PALETTE.snow;
     ctx.fill();
-    ctx.lineWidth = 3.2 * uiScale;
+    ctx.lineWidth = 3 * uiScale;
     ctx.strokeStyle = PALETTE.outline;
     ctx.stroke();
 
     ctx.strokeStyle = isPressBeat ? spec.textOnColor : PALETTE.fjordDeep;
-    ctx.lineWidth = 4.2 * uiScale;
+    ctx.lineWidth = 4 * uiScale;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     if (isPressBeat) {
-      ctx.moveTo(px, barY - 8.5 * uiScale);
-      ctx.lineTo(px, barY + 8 * uiScale);
-      ctx.moveTo(px - 6.5 * uiScale, barY + 1.5 * uiScale);
-      ctx.lineTo(px, barY + 8.5 * uiScale);
-      ctx.lineTo(px + 6.5 * uiScale, barY + 1.5 * uiScale);
+      ctx.moveTo(px, -8 * uiScale);
+      ctx.lineTo(px, 7.5 * uiScale);
+      ctx.moveTo(px - 6 * uiScale, 1.5 * uiScale);
+      ctx.lineTo(px, 8 * uiScale);
+      ctx.lineTo(px + 6 * uiScale, 1.5 * uiScale);
     } else {
-      ctx.moveTo(px, barY + 8.5 * uiScale);
-      ctx.lineTo(px, barY - 8 * uiScale);
-      ctx.moveTo(px - 6.5 * uiScale, barY - 1.5 * uiScale);
-      ctx.lineTo(px, barY - 8.5 * uiScale);
-      ctx.lineTo(px + 6.5 * uiScale, barY - 1.5 * uiScale);
+      ctx.moveTo(px, 8 * uiScale);
+      ctx.lineTo(px, -7.5 * uiScale);
+      ctx.moveTo(px - 6 * uiScale, -1.5 * uiScale);
+      ctx.lineTo(px, -8 * uiScale);
+      ctx.lineTo(px + 6 * uiScale, -1.5 * uiScale);
     }
     ctx.stroke();
   }
   ctx.restore();
 
-  // Large pulsing target drum ring on left
-  const nextBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
-  const closeness = Math.max(0, 1 - Math.abs(nextBeat - boat.beatCursor) * 2.4);
-  const pulseR = (23 + closeness * 4 + (boat.pressed ? 2 : 0)) * uiScale;
-
+  // Pulsing feedback halo around the mini drumhead target
+  const pulseR = drumBaseR + 4.4 * uiScale + (boat.pressed ? 1.8 * uiScale : 0);
   ctx.beginPath();
-  ctx.arc(hitX, barY, pulseR, 0, Math.PI * 2);
+  ctx.arc(hitX, 0, pulseR, 0, Math.PI * 2);
   ctx.strokeStyle =
     boat.feedbackTimer > 0
       ? boat.feedbackKind === 'perfect'
@@ -1841,14 +1993,14 @@ function drawHeroBeatBar(
       : boat.pressed
         ? PALETTE.gold
         : PALETTE.parchment;
-  ctx.lineWidth = 5 * uiScale;
+  ctx.lineWidth = 3.8 * uiScale;
   ctx.stroke();
 
   if (boat.feedbackTimer > 0) {
     const t = boat.feedbackTimer / 0.34;
     ctx.save();
     ctx.globalAlpha = Math.min(1, t * 1.4);
-    ctx.font = `900 ${Math.round(24 * uiScale)}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `900 ${Math.round(23 * uiScale)}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const icon =
@@ -1863,8 +2015,8 @@ function drawHeroBeatBar(
         : boat.feedbackKind === 'good'
           ? PALETTE.fjordFoam
           : PALETTE.hazardRing;
-    const popY = barY - (34 + (1 - t) * 12) * uiScale;
-    ctx.lineWidth = 4.5 * uiScale;
+    const popY = -(31 + (1 - t) * 11) * uiScale;
+    ctx.lineWidth = 4.2 * uiScale;
     ctx.strokeStyle = PALETTE.outline;
     ctx.strokeText(icon, hitX, popY);
     ctx.fillStyle = color;
@@ -1875,10 +2027,10 @@ function drawHeroBeatBar(
   if (boat.streak >= 3) {
     const starScale = 1 + Math.sin(timeSec * 12) * 0.14;
     ctx.save();
-    ctx.translate(barLeft + barW - 24 * uiScale, barY);
+    ctx.translate(barLeft + barW - 22 * uiScale, 0);
     ctx.scale(starScale, starScale);
     ctx.fillStyle = PALETTE.gold;
-    ctx.font = `900 ${Math.round(22 * uiScale)}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `900 ${Math.round(21 * uiScale)}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('★', 0, 0);
