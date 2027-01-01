@@ -28,7 +28,10 @@ const MAX_LUNGE_SPEED = 735;
 const LUNGE_ACTIVE_SEC = 0.34;
 const LUNGE_COOLDOWN_SEC = 0.22;
 const ICE_DRAG_RATE = 3.2;
-const BOUT_RESET_SEC = 1.65;
+const BOUT_RESET_SEC = 1.45;
+const EDGE_FALL_INSET = 4;
+const EDGE_SLIP_BAND = 12;
+const EDGE_SLIP_ACCEL = 155;
 const FRENZY_THRESHOLD_SEC = 10;
 const STAR_RADIUS = 18;
 const STAR_SPAWN_INTERVAL = 5.2;
@@ -90,6 +93,8 @@ export interface FloatingIceChunk {
   size: number;
   driftSpeed: number;
   rot: number;
+  variant: number;
+  stretch: number;
 }
 
 export interface ShieldBashState {
@@ -182,13 +187,28 @@ function spawnVikingForBout(
 
 function createInitialIceChunks(rng: SeededRng): FloatingIceChunk[] {
   const chunks: FloatingIceChunk[] = [];
-  for (let i = 0; i < 8; i++) {
+  // Inner ring of drifting glacial shards cleanly outside the playable rim
+  for (let i = 0; i < 7; i++) {
     chunks.push({
-      angle: (i * Math.PI * 2) / 8 + rng.range(-0.2, 0.2),
-      distOffset: rng.range(36, 78),
-      size: rng.range(10, 18),
-      driftSpeed: rng.range(0.06, 0.14) * (i % 2 === 0 ? 1 : -1),
+      angle: (i * Math.PI * 2) / 7 + rng.range(-0.22, 0.22),
+      distOffset: rng.range(64, 136),
+      size: rng.range(11, 19),
+      driftSpeed: rng.range(0.035, 0.085) * (i % 2 === 0 ? 1 : -1),
       rot: rng.range(0, Math.PI * 2),
+      variant: i % 4,
+      stretch: rng.range(0.84, 1.18),
+    });
+  }
+  // Outer fjord ice floes giving scenic arctic atmosphere on tall portrait & wide screens
+  for (let i = 0; i < 5; i++) {
+    chunks.push({
+      angle: ((i + 0.5) * Math.PI * 2) / 5 + rng.range(-0.28, 0.28),
+      distOffset: rng.range(175, 340),
+      size: rng.range(14, 24),
+      driftSpeed: rng.range(0.018, 0.045) * (i % 2 === 0 ? -1 : 1),
+      rot: rng.range(0, Math.PI * 2),
+      variant: (i + 2) % 4,
+      stretch: rng.range(0.82, 1.22),
     });
   }
   return chunks;
@@ -311,13 +331,11 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
 
     const pairCooldowns = prev.pairCooldowns.map((cd) => Math.max(0, cd - dt));
 
-    // Handle rapid bout reset animation between bouts
+    // Handle bout-end celebration beat before starting the next bout.
+    // Keep glacierRadius completely steady while the bout winner celebrates so the ice
+    // never jumps outward right as a bout or the round ends.
     if (prev.boutResetTimer > 0) {
       const nextReset = prev.boutResetTimer - dt;
-      const expandT = Math.max(0, Math.min(1, 1 - nextReset / BOUT_RESET_SEC));
-      const glacierRadius =
-        prev.glacierRadius + (GLACIER_START_RADIUS - prev.glacierRadius) * Math.min(1, dt * 4.5 + expandT * 0.15);
-
       const vikings = prev.vikings.map((v) => ({
         ...v,
         splashBobPhase: v.splashBobPhase + dt * 4.2,
@@ -325,19 +343,47 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         moodTimer: Math.max(0, v.moodTimer - dt),
       }));
 
+      const finished = elapsedSec >= prev.durationSec;
+      if (finished) {
+        events.push({ type: 'horn', kind: 'finish' });
+        return {
+          state: {
+            ...prev,
+            vikings,
+            elapsedSec: prev.durationSec,
+            glacierRadius: prev.glacierRadius,
+            boutResetTimer: Math.max(0, nextReset),
+            frenzy,
+            frenzyTriggered,
+            star: null,
+            impactRings,
+            iceChunks,
+            pairCooldowns,
+            finished: true,
+          },
+          events,
+          finished: true,
+        };
+      }
+
       if (nextReset <= 0) {
         const freshVikings = vikings.map((v) =>
           spawnVikingForBout(v.seatIndex, v, GLACIER_START_RADIUS, rng),
         );
-        events.push({ type: 'snow', x: GLACIER_CX, y: GLACIER_CY, count: 14 });
-        const finished = elapsedSec >= prev.durationSec;
-        if (finished) {
-          events.push({ type: 'horn', kind: 'finish' });
-        }
+        events.push({ type: 'snow', x: GLACIER_CX, y: GLACIER_CY, count: 18 });
+        impactRings.push({
+          x: GLACIER_CX,
+          y: GLACIER_CY,
+          radius: Math.max(40, prev.glacierRadius * 0.8),
+          maxRadius: GLACIER_START_RADIUS + 24,
+          life: 0.36,
+          maxLife: 0.36,
+          color: PALETTE.fjordFoam,
+        });
         return {
           state: {
             vikings: freshVikings,
-            elapsedSec: Math.min(prev.durationSec, elapsedSec),
+            elapsedSec,
             durationSec: prev.durationSec,
             glacierRadius: GLACIER_START_RADIUS,
             boutNumber: prev.boutNumber + 1,
@@ -351,23 +397,19 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
             impactRings,
             iceChunks,
             pairCooldowns: [0, 0, 0, 0, 0, 0],
-            finished,
+            finished: false,
           },
           events,
-          finished,
+          finished: false,
         };
       }
 
-      const finished = elapsedSec >= prev.durationSec;
-      if (finished) {
-        events.push({ type: 'horn', kind: 'finish' });
-      }
       return {
         state: {
           ...prev,
           vikings,
-          elapsedSec: Math.min(prev.durationSec, elapsedSec),
-          glacierRadius: Math.min(GLACIER_START_RADIUS, glacierRadius),
+          elapsedSec,
+          glacierRadius: prev.glacierRadius,
           boutResetTimer: nextReset,
           frenzy,
           frenzyTriggered,
@@ -375,10 +417,10 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           impactRings,
           iceChunks,
           pairCooldowns,
-          finished,
+          finished: false,
         },
         events,
-        finished,
+        finished: false,
       };
     }
 
@@ -423,15 +465,27 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Integrate positions & icy friction
+    // Integrate positions, icy friction, and gentle slippery outer rim bevel
     const drag = Math.exp(-ICE_DRAG_RATE * dt);
+    const slipInnerR = glacierRadius - EDGE_SLIP_BAND;
+    const slipSpan = Math.max(1, EDGE_SLIP_BAND - EDGE_FALL_INSET);
     for (const v of vikings) {
       if (!v.alive) continue;
       v.x += v.vx * dt;
       v.y += v.vy * dt;
       v.vx *= drag;
       v.vy *= drag;
-      if (Math.hypot(v.vx, v.vy) < 4) {
+
+      const rdx = v.x - GLACIER_CX;
+      const rdy = v.y - GLACIER_CY;
+      const rDist = Math.hypot(rdx, rdy);
+      if (rDist > slipInnerR && rDist > 0.001 && v.lungeTimer <= 0) {
+        // Gentle outward bevel slide on the outer snowy lip so Vikings never park half-off the rim
+        const slipT = Math.min(1, (rDist - slipInnerR) / slipSpan);
+        const slipDv = EDGE_SLIP_ACCEL * (0.35 + 0.65 * slipT) * dt;
+        v.vx += (rdx / rDist) * slipDv;
+        v.vy += (rdy / rDist) * slipDv;
+      } else if (Math.hypot(v.vx, v.vy) < 4) {
         v.vx = 0;
         v.vy = 0;
       }
@@ -598,13 +652,13 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Check glacier edge splash-offs
+    // Check glacier edge splash-offs (matches the true visual rim cleanly)
     for (const v of vikings) {
       if (!v.alive) continue;
       const dx = v.x - GLACIER_CX;
       const dy = v.y - GLACIER_CY;
       const dist = Math.hypot(dx, dy);
-      if (dist > glacierRadius + 6) {
+      if (dist > glacierRadius - EDGE_FALL_INSET) {
         v.alive = false;
         v.charging = false;
         v.chargeSec = 0;
@@ -905,35 +959,19 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
   render(ctx, state, view, art) {
     const r = state.glacierRadius;
 
-    // 1. Drifting mini ice floe chunks & sparkling water rings around glacier
-    ctx.save();
-    const ripplePulse = (view.timeSec * 0.7) % 1;
-    ctx.beginPath();
-    ctx.arc(GLACIER_CX, GLACIER_CY + 6, r + 14 + ripplePulse * 22, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(216, 241, 252, ${0.42 * (1 - ripplePulse)})`;
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    // 1. Full-viewport top-down sunlit arctic fjord water backdrop
+    drawTopDownArcticWater(ctx, GLACIER_CX, GLACIER_CY, r, view.timeSec, state.frenzy);
 
+    // 2. Scenic faceted drifting fjord ice shards (soft translucent ice, no dark collidable outline)
     for (const chunk of state.iceChunks) {
       const dist = r + chunk.distOffset;
       const cx = GLACIER_CX + Math.cos(chunk.angle) * dist;
       const cy = GLACIER_CY + Math.sin(chunk.angle) * dist;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(chunk.rot);
-      ctx.fillStyle = PALETTE.glacierLight;
-      ctx.strokeStyle = PALETTE.outline;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-chunk.size, -chunk.size * 0.65, chunk.size * 2, chunk.size * 1.3, 6);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      drawFacetedIceShard(ctx, cx, cy, chunk.size, chunk.rot, chunk.variant, chunk.stretch);
     }
-    ctx.restore();
 
-    // 2. Main shrinking glacier floe (exact circle matching physics boundary)
-    art.drawGlacierPlatform(ctx, GLACIER_CX, GLACIER_CY, r, r);
+    // 3. Main shrinking glacier floe (exact circle matching physics boundary, grounded in fjord water)
+    art.drawGlacierPlatform(ctx, GLACIER_CX, GLACIER_CY, r, r, view.timeSec);
 
     // Subtle ice crack lines as glacier shrinks
     const shrinkProgress = Math.max(
@@ -1025,20 +1063,221 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
   },
 
   renderCardArt(ctx, w, h, art) {
-    art.drawFjordBackdrop(ctx, w, h, 2.0);
-    art.drawGlacierPlatform(ctx, w * 0.5, h * 0.56, w * 0.36, h * 0.3);
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const r = Math.min(w, h) * 0.36;
+
+    // Matching top-down arctic fjord water for Hub card consistency
+    const waterGrad = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, Math.max(w, h) * 0.78);
+    waterGrad.addColorStop(0, '#44B8DB');
+    waterGrad.addColorStop(0.55, '#2A84BD');
+    waterGrad.addColorStop(1, '#184D82');
+    ctx.fillStyle = waterGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle curved water ripples
+    ctx.save();
+    ctx.strokeStyle = 'rgba(216, 241, 252, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (const [rx, ry, len] of [
+      [w * 0.08, h * 0.2, 22],
+      [w * 0.78, h * 0.22, 20],
+      [w * 0.1, h * 0.82, 24],
+      [w * 0.76, h * 0.8, 22],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.quadraticCurveTo(rx + len * 0.5, ry - 4, rx + len, ry);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Small scenic faceted ice shards
+    drawFacetedIceShard(ctx, w * 0.14, h * 0.36, 9, 0.4, 0, 1.05);
+    drawFacetedIceShard(ctx, w * 0.86, h * 0.68, 10, 1.9, 1, 0.92);
+    drawFacetedIceShard(ctx, w * 0.82, h * 0.24, 7, 2.7, 2, 1.1);
+
+    art.drawGlacierPlatform(ctx, cx, cy, r, r, 0);
 
     // Golden comic clash starburst between shields
-    art.drawEmblem(ctx, 'star', w * 0.5, h * 0.5, Math.min(w, h) * 0.14, PALETTE.goldLight, PALETTE.outline);
+    art.drawEmblem(ctx, 'star', cx, cy, Math.min(w, h) * 0.14, PALETTE.goldLight, PALETTE.outline);
 
     // Two cheerful Vikings clashing shields
-    art.drawVikingAvatar(ctx, { x: w * 0.32, y: h * 0.5, radius: 19, seatIndex: 0, mood: 'focused' });
-    art.drawWoodenShield(ctx, w * 0.43, h * 0.52, 13, getVikingSpec(0).color, PALETTE.parchment, -0.2);
+    art.drawVikingAvatar(ctx, { x: w * 0.34, y: cy, radius: 19, seatIndex: 0, mood: 'focused' });
+    art.drawWoodenShield(ctx, w * 0.44, cy + 2, 13, getVikingSpec(0).color, PALETTE.parchment, -0.2);
 
-    art.drawVikingAvatar(ctx, { x: w * 0.68, y: h * 0.5, radius: 19, seatIndex: 1, mood: 'cheer' });
-    art.drawWoodenShield(ctx, w * 0.57, h * 0.52, 13, getVikingSpec(1).color, PALETTE.parchment, 0.2);
+    art.drawVikingAvatar(ctx, { x: w * 0.66, y: cy, radius: 19, seatIndex: 1, mood: 'cheer' });
+    art.drawWoodenShield(ctx, w * 0.56, cy + 2, 13, getVikingSpec(1).color, PALETTE.parchment, 0.2);
   },
 });
+
+const ICE_SHARD_SHAPES: readonly (readonly (readonly [number, number])[])[] = [
+  // Irregular 5-sided glacial wedge
+  [
+    [-1.0, -0.22],
+    [-0.25, -0.82],
+    [0.78, -0.45],
+    [0.98, 0.32],
+    [-0.18, 0.72],
+  ],
+  // Tapered 6-sided crystalline floe
+  [
+    [-0.95, 0.08],
+    [-0.48, -0.68],
+    [0.36, -0.78],
+    [1.02, -0.12],
+    [0.44, 0.68],
+    [-0.42, 0.58],
+  ],
+  // Sharp fractured ice shard
+  [
+    [-1.05, -0.1],
+    [-0.12, -0.76],
+    [0.92, -0.24],
+    [0.54, 0.64],
+    [-0.58, 0.52],
+  ],
+  // Faceted arctic brash ice chunk
+  [
+    [-0.86, -0.46],
+    [0.14, -0.84],
+    [0.88, -0.34],
+    [0.74, 0.48],
+    [-0.08, 0.78],
+    [-0.92, 0.28],
+  ],
+];
+
+function drawTopDownArcticWater(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  glacierR: number,
+  timeSec: number,
+  frenzy: boolean,
+): void {
+  ctx.save();
+
+  // Seamless full-viewport radial glacial fjord water gradient (covers portrait, landscape & ultrawide)
+  const waterGrad = ctx.createRadialGradient(
+    cx,
+    cy,
+    Math.max(60, glacierR * 0.72),
+    cx,
+    cy,
+    1080,
+  );
+  if (frenzy) {
+    waterGrad.addColorStop(0, '#54C9E6');
+    waterGrad.addColorStop(0.36, '#3294CE');
+    waterGrad.addColorStop(0.72, '#216AA6');
+    waterGrad.addColorStop(1, '#164A7E');
+  } else {
+    waterGrad.addColorStop(0, '#45B8DC');
+    waterGrad.addColorStop(0.36, '#2B85BE');
+    waterGrad.addColorStop(0.72, '#1E5E97');
+    waterGrad.addColorStop(1, '#144372');
+  }
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(-2000, -2400, 5000, 5400);
+
+  // Organic curved top-down sunlit water caustic ripples across the fjord expanse
+  ctx.strokeStyle = frenzy
+    ? 'rgba(255, 236, 174, 0.24)'
+    : 'rgba(216, 241, 252, 0.20)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  const skipInnerR = Math.max(20, glacierR - 22);
+  for (let row = -11; row <= 19; row++) {
+    const baseY = cy + row * 78;
+    const shift = Math.sin(timeSec * 1.15 + row * 0.85) * 26;
+    for (let col = -5; col <= 6; col++) {
+      const x = cx + col * 172 + ((row & 1) * 86) + shift - 20;
+      const dx = x + 22 - cx;
+      const dy = baseY - cy;
+      if (dx * dx + dy * dy < skipInnerR * skipInnerR) continue;
+      const waveLen = 36 + (((row * 7 + col * 3) & 3) * 11);
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.quadraticCurveTo(x + waveLen * 0.5, baseY - 6.5, x + waveLen, baseY);
+      ctx.stroke();
+    }
+  }
+
+  // Two staggered concentric water ripples gently pulsing outward from the glacier
+  for (let k = 0; k < 2; k++) {
+    const pulse = (timeSec * 0.42 + k * 0.5) % 1;
+    const alpha = Math.sin(pulse * Math.PI) * 0.34;
+    if (alpha <= 0.01) continue;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2, glacierR + 12 + pulse * 38, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(220, 245, 255, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawFacetedIceShard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  rot: number,
+  variant: number,
+  stretch: number,
+): void {
+  const shape = ICE_SHARD_SHAPES[Math.abs(variant) % ICE_SHARD_SHAPES.length]!;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+
+  const tracePoly = (scaleX: number, scaleY: number, ox: number, oy: number): void => {
+    ctx.beginPath();
+    for (let i = 0; i < shape.length; i++) {
+      const [vx, vy] = shape[i]!;
+      const px = ox + vx * size * stretch * scaleX;
+      const py = oy + vy * size * scaleY;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  };
+
+  // Soft translucent submerged underwater ice skirt (grounds shard into water)
+  tracePoly(1.16, 1.16, 1.2, 3.2);
+  ctx.fillStyle = 'rgba(104, 202, 234, 0.34)';
+  ctx.fill();
+
+  // Frosted glacial ice body
+  tracePoly(1, 1, 0, 0);
+  ctx.fillStyle = 'rgba(220, 245, 255, 0.80)';
+  ctx.fill();
+
+  // Sunlit bright crystalline top-left facet
+  ctx.beginPath();
+  const [x0, y0] = shape[0]!;
+  const [x1, y1] = shape[1]!;
+  const [x2, y2] = shape[2]!;
+  ctx.moveTo(x0 * size * stretch * 0.86, y0 * size * 0.86);
+  ctx.lineTo(x1 * size * stretch * 0.86, y1 * size * 0.86);
+  ctx.lineTo(x2 * size * stretch * 0.86, y2 * size * 0.86);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.50)';
+  ctx.fill();
+
+  // Soft frosty contour (intentionally NO dark PALETTE.outline so it reads as scenic non-collidable ice)
+  tracePoly(1, 1, 0, 0);
+  ctx.strokeStyle = 'rgba(92, 168, 208, 0.56)';
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'miter';
+  ctx.stroke();
+
+  ctx.restore();
+}
 
 function drawGlacierViking(
   ctx: CanvasRenderingContext2D,

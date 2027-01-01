@@ -210,6 +210,98 @@ describe('Shield Bash mini-game', () => {
     expect(state.glacierRadius).toBeLessThan(beforeShrink - 10);
   });
 
+  it('keeps glacier radius steady during bout-end celebration and never expands when the round finishes', () => {
+    const rng = createRng(909);
+    const config = makeConfig(909, ['casual', 'casual', 'casual', 'casual'], 20);
+    let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+
+    // Shrink glacier well below start radius and leave only seat 0 alive
+    state.glacierRadius = 172;
+    state.elapsedSec = 19.2;
+    state.vikings[0]!.x = 500;
+    state.vikings[0]!.y = 306;
+    state.vikings[1]!.x = 500 + 170; // crosses rim immediately on next step
+    state.vikings[1]!.y = 306;
+    state.vikings[2]!.alive = false;
+    state.vikings[3]!.alive = false;
+
+    const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+    const boutEndRes = shieldBashGame.step(state, FIXED_DT, idle, rng);
+    state = boutEndRes.state as ShieldBashState;
+    expect(state.boutResetTimer).toBeGreaterThan(0);
+    const radiusAtBoutEnd = state.glacierRadius;
+    expect(radiusAtBoutEnd).toBeLessThan(175);
+
+    // Step until the 20s match finishes during the bout celebration window:
+    // glacierRadius must NEVER expand outward while celebrating or when finishing!
+    for (let t = 0; t < 120; t++) {
+      const res = shieldBashGame.step(state, FIXED_DT, idle, rng);
+      state = res.state as ShieldBashState;
+      expect(state.glacierRadius).toBe(radiusAtBoutEnd);
+      if (res.finished) break;
+    }
+    expect(state.finished).toBe(true);
+    expect(state.glacierRadius).toBe(radiusAtBoutEnd);
+
+    // Now test a mid-match bout end with plenty of clock left: radius stays steady during
+    // celebration, and only resets cleanly when the next bout actually starts.
+    const rng2 = createRng(910);
+    let midState = shieldBashGame.createInitialState(makeConfig(910), rng2) as ShieldBashState;
+    midState.glacierRadius = 168;
+    midState.vikings[0]!.x = 500;
+    midState.vikings[0]!.y = 306;
+    midState.vikings[1]!.x = 500 + 166;
+    midState.vikings[1]!.y = 306;
+    midState.vikings[2]!.alive = false;
+    midState.vikings[3]!.alive = false;
+
+    midState = shieldBashGame.step(midState, FIXED_DT, idle, rng2).state as ShieldBashState;
+    const midEndRadius = midState.glacierRadius;
+    expect(midState.boutResetTimer).toBeGreaterThan(0);
+
+    let resetObserved = false;
+    for (let t = 0; t < 150; t++) {
+      midState = shieldBashGame.step(midState, FIXED_DT, idle, rng2).state as ShieldBashState;
+      if (midState.boutNumber === 1) {
+        expect(midState.glacierRadius).toBe(midEndRadius);
+      } else {
+        expect(midState.glacierRadius).toBe(248);
+        expect(midState.vikings.every((v) => v.alive)).toBe(true);
+        resetObserved = true;
+        break;
+      }
+    }
+    expect(resetObserved).toBe(true);
+  });
+
+  it('splashes Vikings cleanly at the visual glacier rim and prevents parking on the outer bevel', () => {
+    const rng = createRng(321);
+    const config = makeConfig(321);
+    let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+
+    // Place seat 0 right at the visual rim (dist == glacierRadius - 2) -> immediate splash
+    state.vikings[0]!.x = 500 + state.glacierRadius - 2;
+    state.vikings[0]!.y = 306;
+    // Place seat 1 stationary on the outer bevel lip (dist == glacierRadius - 6) -> slips off smoothly
+    state.vikings[1]!.x = 500;
+    state.vikings[1]!.y = 306 + state.glacierRadius - 6;
+    state.vikings[1]!.vx = 0;
+    state.vikings[1]!.vy = 0;
+
+    const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+    const firstTick = shieldBashGame.step(state, FIXED_DT, idle, rng);
+    state = firstTick.state as ShieldBashState;
+    expect(state.vikings[0]!.alive).toBe(false);
+    expect(firstTick.events.some((e) => e.type === 'splash')).toBe(true);
+
+    // Seat 1 on the outer icy bevel should slide off within 0.6s instead of hovering half-off
+    for (let t = 0; t < 36; t++) {
+      state = shieldBashGame.step(state, FIXED_DT, idle, rng).state as ShieldBashState;
+      if (!state.vikings[1]!.alive) break;
+    }
+    expect(state.vikings[1]!.alive).toBe(false);
+  });
+
   it(
     'Monte Carlo skill hierarchy: expert beats casual & clumsy, clumsy still scores',
     () => {

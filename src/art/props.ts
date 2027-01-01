@@ -203,36 +203,98 @@ export function drawGlacierPlatform(
   cy: number,
   rx: number,
   ry: number,
+  timeSec = 0,
 ): void {
+  const maxR = Math.max(rx, ry);
   ctx.save();
-  // Submerged ice shelf edge
+
+  // 1. Soft translucent submerged underwater ice shelf (grounds floe into top-down fjord water)
+  const shelfRx = rx * 1.11;
+  const shelfRy = ry * 1.11;
+  const shelfGrad = ctx.createRadialGradient(
+    cx,
+    cy + 3,
+    maxR * 0.72,
+    cx,
+    cy + 3,
+    maxR * 1.12,
+  );
+  shelfGrad.addColorStop(0, 'rgba(116, 214, 242, 0.44)');
+  shelfGrad.addColorStop(0.65, 'rgba(82, 186, 224, 0.22)');
+  shelfGrad.addColorStop(1, 'rgba(54, 152, 200, 0)');
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 16, rx * 1.02, ry * 1.02, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#5CA8CC';
+  ctx.ellipse(cx, cy + 3, shelfRx, shelfRy, 0, 0, Math.PI * 2);
+  ctx.fillStyle = shelfGrad;
   ctx.fill();
-  ctx.lineWidth = 3.5;
-  ctx.strokeStyle = PALETTE.outline;
+
+  // 2. Gentle lapping whitewater shoreline foam hugging the ice rim
+  const lobes = 28;
+  ctx.beginPath();
+  for (let i = 0; i <= lobes; i++) {
+    const a = (i / lobes) * Math.PI * 2;
+    const wave = 3 + Math.sin(a * 7 + timeSec * 2.1) * 1.6 + Math.cos(a * 4 - timeSec * 1.4) * 1.1;
+    const px = cx + Math.cos(a) * (rx + wave);
+    const py = cy + Math.sin(a) * (ry + wave);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(232, 249, 255, 0.56)';
+  ctx.lineWidth = 4.2;
   ctx.stroke();
 
-  // Main glacier top
-  const grad = ctx.createRadialGradient(cx - rx * 0.25, cy - ry * 0.25, rx * 0.1, cx, cy, Math.max(rx, ry));
-  grad.addColorStop(0, PALETTE.snow);
-  grad.addColorStop(0.65, PALETTE.glacierLight);
-  grad.addColorStop(1, PALETTE.glacierIce);
+  // 3. Slim wet waterline rim bevel (subtle top-down depth without detached 2.5D cliff overhang)
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 4.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#6AB9DC';
+  ctx.fill();
+
+  // 4. Main glacier ice surface (exact boundary matching gameplay physics)
+  const grad = ctx.createRadialGradient(
+    cx - rx * 0.24,
+    cy - ry * 0.24,
+    maxR * 0.08,
+    cx,
+    cy,
+    maxR,
+  );
+  grad.addColorStop(0, '#F7FDFF');
+  grad.addColorStop(0.58, PALETTE.glacierLight);
+  grad.addColorStop(0.88, PALETTE.glacierIce);
+  grad.addColorStop(1, '#92D4F0');
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.lineWidth = 3.5;
+
+  // Subtle frosty outer bevel band (visual cue for the slippery edge)
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, Math.max(4, rx - 5), Math.max(4, ry - 5), 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(130, 198, 232, 0.36)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  // Crisp Norse contour outline right on the playable edge
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.lineWidth = 3.2;
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
 
-  // Inner ice ring highlight
+  // Inner frost ring & sunlit sheen highlight
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.84, ry * 0.84, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 2.5;
+  ctx.ellipse(cx, cy, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+  ctx.lineWidth = 2;
   ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.85, ry * 0.85, 0, Math.PI * 1.06, Math.PI * 1.62);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
   ctx.restore();
 }
 
