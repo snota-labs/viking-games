@@ -11,7 +11,7 @@ import {
   type SeatConfig,
   type SeatInput,
 } from '../types.ts';
-import { shieldBashGame, type ShieldBashState } from './index.ts';
+import { getFloeEdgeRadius, shieldBashGame, type ShieldBashState } from './index.ts';
 
 const FIXED_DT = 1 / 60;
 
@@ -220,7 +220,8 @@ describe('Shield Bash mini-game', () => {
     state.elapsedSec = 19.2;
     state.vikings[0]!.x = 500;
     state.vikings[0]!.y = 306;
-    state.vikings[1]!.x = 500 + 170; // crosses rim immediately on next step
+    const rightEdge1 = getFloeEdgeRadius(0, state.glacierRadius, state.floeProfile, state.floeRotation);
+    state.vikings[1]!.x = 500 + rightEdge1 - 1; // crosses rim immediately on next step
     state.vikings[1]!.y = 306;
     state.vikings[2]!.alive = false;
     state.vikings[3]!.alive = false;
@@ -250,7 +251,8 @@ describe('Shield Bash mini-game', () => {
     midState.glacierRadius = 168;
     midState.vikings[0]!.x = 500;
     midState.vikings[0]!.y = 306;
-    midState.vikings[1]!.x = 500 + 166;
+    const rightEdge2 = getFloeEdgeRadius(0, midState.glacierRadius, midState.floeProfile, midState.floeRotation);
+    midState.vikings[1]!.x = 500 + rightEdge2 - 1;
     midState.vikings[1]!.y = 306;
     midState.vikings[2]!.alive = false;
     midState.vikings[3]!.alive = false;
@@ -274,17 +276,33 @@ describe('Shield Bash mini-game', () => {
     expect(resetObserved).toBe(true);
   });
 
-  it('splashes Vikings cleanly at the visual glacier rim and prevents parking on the outer bevel', () => {
+  it('splashes Vikings cleanly at the visual faceted glacier rim and prevents parking on the outer bevel', () => {
     const rng = createRng(321);
     const config = makeConfig(321);
     let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
 
-    // Place seat 0 right at the visual rim (dist == glacierRadius - 2) -> immediate splash
-    state.vikings[0]!.x = 500 + state.glacierRadius - 2;
+    // Verify organic faceted floe profile is deterministic, non-circular, and balanced
+    expect(state.floeProfile.length).toBe(12);
+    const minMult = Math.min(...state.floeProfile);
+    const maxMult = Math.max(...state.floeProfile);
+    expect(maxMult - minMult).toBeGreaterThan(0.02);
+    expect(minMult).toBeGreaterThan(0.92);
+    expect(maxMult).toBeLessThan(1.12);
+
+    const rightEdgeR = getFloeEdgeRadius(0, state.glacierRadius, state.floeProfile, state.floeRotation);
+    const bottomEdgeR = getFloeEdgeRadius(
+      Math.PI / 2,
+      state.glacierRadius,
+      state.floeProfile,
+      state.floeRotation,
+    );
+
+    // Place seat 0 right at the local faceted rim (dist == rightEdgeR - 2) -> immediate splash
+    state.vikings[0]!.x = 500 + rightEdgeR - 2;
     state.vikings[0]!.y = 306;
-    // Place seat 1 stationary on the outer bevel lip (dist == glacierRadius - 6) -> slips off smoothly
+    // Place seat 1 stationary on the outer bevel lip (dist == bottomEdgeR - 6) -> slips off smoothly
     state.vikings[1]!.x = 500;
-    state.vikings[1]!.y = 306 + state.glacierRadius - 6;
+    state.vikings[1]!.y = 306 + bottomEdgeR - 6;
     state.vikings[1]!.vx = 0;
     state.vikings[1]!.vy = 0;
 

@@ -38,8 +38,8 @@ describe('Game registry & Viking Cup playlist', () => {
     const expectedCompatibleCounts: Record<number, number> = {
       1: 6,
       2: 6,
-      3: 4,
-      4: 4,
+      3: 5,
+      4: 5,
     };
     for (const humans of [1, 2, 3, 4]) {
       const compatible = getCompatiblePlayableGames(humans);

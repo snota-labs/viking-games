@@ -37,6 +37,10 @@ const STAR_RADIUS = 18;
 const STAR_SPAWN_INTERVAL = 5.2;
 const LAST_BUMP_CREDIT_SEC = 4.0;
 const PAIR_HIT_COOLDOWN_SEC = 0.14;
+const FLOE_VERTEX_COUNT = 12;
+const CARD_FLOE_PROFILE: readonly number[] = [
+  1.05, 0.96, 1.03, 1.06, 0.95, 1.02, 1.04, 0.96, 1.05, 1.01, 0.95, 1.04,
+];
 
 export interface ShieldViking {
   seatIndex: number;
@@ -102,6 +106,10 @@ export interface ShieldBashState {
   elapsedSec: number;
   durationSec: number;
   glacierRadius: number;
+  /** Normalized per-vertex multipliers around 0..2π forming an organic faceted arctic ice floe. */
+  floeProfile: readonly number[];
+  /** Random orientation offset (radians) of the faceted ice floe. */
+  floeRotation: number;
   boutNumber: number;
   boutElapsedSec: number;
   boutResetTimer: number;
@@ -128,6 +136,58 @@ function normalizeAngle(a: number): number {
   while (r > Math.PI) r -= Math.PI * 2;
   while (r < -Math.PI) r += Math.PI * 2;
   return r;
+}
+
+/**
+ * Generates a deterministic, slightly angular organic ice-floe polygon whose 4 quadrants
+ * each average 1.02× baseRadius (compensating for chord flattening) so every spawn corner stays fair.
+ */
+function createOrganicFloeShape(rng: SeededRng): {
+  profile: readonly number[];
+  rotation: number;
+} {
+  const profile: number[] = [];
+  const vertsPerQuad = FLOE_VERTEX_COUNT / 4;
+  for (let q = 0; q < 4; q++) {
+    const raw: number[] = [];
+    for (let k = 0; k < vertsPerQuad; k++) {
+      raw.push(rng.range(-0.07, 0.07));
+    }
+    const mean = raw.reduce((acc, v) => acc + v, 0) / vertsPerQuad;
+    for (let k = 0; k < vertsPerQuad; k++) {
+      const balanced = Math.max(-0.075, Math.min(0.075, (raw[k] ?? 0) - mean));
+      profile.push(1.02 + balanced);
+    }
+  }
+  return {
+    profile,
+    rotation: rng.range(0, Math.PI * 2),
+  };
+}
+
+/**
+ * Exact polar ray-to-segment distance from the glacier center to the polygonal ice floe rim
+ * at a given angle, guaranteeing 1:1 visual/physics fidelity along every straight ice facet.
+ */
+export function getFloeEdgeRadius(
+  angle: number,
+  baseRadius: number,
+  profile: readonly number[],
+  rotation: number,
+): number {
+  const n = profile.length;
+  if (n < 3) return baseRadius;
+  const twoPi = Math.PI * 2;
+  const rel = (((angle - rotation) % twoPi) + twoPi) % twoPi;
+  const step = twoPi / n;
+  const idx = Math.floor(rel / step) % n;
+  const nextIdx = (idx + 1) % n;
+  const localA = rel - idx * step;
+  const r0 = (profile[idx] ?? 1) * baseRadius;
+  const r1 = (profile[nextIdx] ?? 1) * baseRadius;
+  const denom = r0 * Math.sin(localA) + r1 * Math.sin(step - localA);
+  if (denom <= 1e-6) return baseRadius;
+  return (r0 * r1 * Math.sin(step)) / denom;
 }
 
 function sampleBotPlan(
@@ -218,11 +278,14 @@ function createInitialState(config: RoundConfig, rng: SeededRng): ShieldBashStat
   const vikings = config.seats.map((seat) =>
     spawnVikingForBout(seat.seatIndex, null, GLACIER_START_RADIUS, rng),
   );
+  const floe = createOrganicFloeShape(rng);
   return {
     vikings,
     elapsedSec: 0,
     durationSec: config.durationSec,
     glacierRadius: GLACIER_START_RADIUS,
+    floeProfile: floe.profile,
+    floeRotation: floe.rotation,
     boutNumber: 1,
     boutElapsedSec: 0,
     boutResetTimer: 0,
@@ -370,6 +433,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         const freshVikings = vikings.map((v) =>
           spawnVikingForBout(v.seatIndex, v, GLACIER_START_RADIUS, rng),
         );
+        const nextFloe = createOrganicFloeShape(rng);
         events.push({ type: 'snow', x: GLACIER_CX, y: GLACIER_CY, count: 18 });
         impactRings.push({
           x: GLACIER_CX,
@@ -386,6 +450,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
             elapsedSec,
             durationSec: prev.durationSec,
             glacierRadius: GLACIER_START_RADIUS,
+            floeProfile: nextFloe.profile,
+            floeRotation: nextFloe.rotation,
             boutNumber: prev.boutNumber + 1,
             boutElapsedSec: 0,
             boutResetTimer: 0,
@@ -465,9 +531,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Integrate positions, icy friction, and gentle slippery outer rim bevel
+    // Integrate positions, icy friction, and gentle slippery outer rim bevel along exact faceted rim
     const drag = Math.exp(-ICE_DRAG_RATE * dt);
-    const slipInnerR = glacierRadius - EDGE_SLIP_BAND;
     const slipSpan = Math.max(1, EDGE_SLIP_BAND - EDGE_FALL_INSET);
     for (const v of vikings) {
       if (!v.alive) continue;
@@ -479,6 +544,13 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       const rdx = v.x - GLACIER_CX;
       const rdy = v.y - GLACIER_CY;
       const rDist = Math.hypot(rdx, rdy);
+      const localEdgeR = getFloeEdgeRadius(
+        Math.atan2(rdy, rdx),
+        glacierRadius,
+        prev.floeProfile,
+        prev.floeRotation,
+      );
+      const slipInnerR = localEdgeR - EDGE_SLIP_BAND;
       if (rDist > slipInnerR && rDist > 0.001 && v.lungeTimer <= 0) {
         // Gentle outward bevel slide on the outer snowy lip so Vikings never park half-off the rim
         const slipT = Math.min(1, (rDist - slipInnerR) / slipSpan);
@@ -616,11 +688,17 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         events.push({ type: 'sparkle', x: star.x, y: star.y, color: PALETTE.gold, count: 8 });
       }
     } else {
-      // Keep star gently inside shrinking glacier
+      // Keep star gently inside shrinking faceted glacier
       const sdx = star.x - GLACIER_CX;
       const sdy = star.y - GLACIER_CY;
       const sDist = Math.hypot(sdx, sdy);
-      const maxStarDist = Math.max(16, glacierRadius * 0.65);
+      const starEdgeR = getFloeEdgeRadius(
+        Math.atan2(sdy, sdx),
+        glacierRadius,
+        prev.floeProfile,
+        prev.floeRotation,
+      );
+      const maxStarDist = Math.max(16, starEdgeR * 0.64);
       if (sDist > maxStarDist && sDist > 0.01) {
         star.x = GLACIER_CX + (sdx / sDist) * maxStarDist;
         star.y = GLACIER_CY + (sdy / sDist) * maxStarDist;
@@ -652,13 +730,20 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Check glacier edge splash-offs (matches the true visual rim cleanly)
+    // Check glacier edge splash-offs (matches the true visual faceted polygon rim cleanly)
     for (const v of vikings) {
       if (!v.alive) continue;
       const dx = v.x - GLACIER_CX;
       const dy = v.y - GLACIER_CY;
       const dist = Math.hypot(dx, dy);
-      if (dist > glacierRadius - EDGE_FALL_INSET) {
+      const outAngle = Math.atan2(dy, dx);
+      const localEdgeR = getFloeEdgeRadius(
+        outAngle,
+        glacierRadius,
+        prev.floeProfile,
+        prev.floeRotation,
+      );
+      if (dist > localEdgeR - EDGE_FALL_INSET) {
         v.alive = false;
         v.charging = false;
         v.chargeSec = 0;
@@ -667,8 +752,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         v.moodKind = 'cheer';
         v.moodTimer = 1.4;
 
-        const outAngle = Math.atan2(dy, dx);
-        const floatDist = Math.min(295, Math.max(glacierRadius + 46, dist + 16));
+        const floatDist = Math.min(295, Math.max(localEdgeR + 46, dist + 16));
         v.waterX = Math.max(60, Math.min(ARENA_WIDTH - 60, GLACIER_CX + Math.cos(outAngle) * floatDist));
         v.waterY = Math.max(58, Math.min(ARENA_HEIGHT - 44, GLACIER_CY + Math.sin(outAngle) * floatDist));
 
@@ -751,6 +835,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         elapsedSec: Math.min(prev.durationSec, elapsedSec),
         durationSec: prev.durationSec,
         glacierRadius,
+        floeProfile: prev.floeProfile,
+        floeRotation: prev.floeRotation,
         boutNumber: prev.boutNumber,
         boutElapsedSec,
         boutResetTimer,
@@ -779,7 +865,13 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     const dxCenter = GLACIER_CX - v.x;
     const dyCenter = GLACIER_CY - v.y;
     const distFromCenter = Math.hypot(dxCenter, dyCenter);
-    const nearEdgeRatio = distFromCenter / Math.max(1, state.glacierRadius);
+    const localEdgeR = getFloeEdgeRadius(
+      Math.atan2(v.y - GLACIER_CY, v.x - GLACIER_CX),
+      state.glacierRadius,
+      state.floeProfile,
+      state.floeRotation,
+    );
+    const nearEdgeRatio = distFromCenter / Math.max(1, localEdgeR);
     const outwardSpeed =
       distFromCenter > 1
         ? (v.vx * -dxCenter + v.vy * -dyCenter) / distFromCenter
@@ -960,7 +1052,16 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     const r = state.glacierRadius;
 
     // 1. Full-viewport top-down sunlit arctic fjord water backdrop
-    drawTopDownArcticWater(ctx, GLACIER_CX, GLACIER_CY, r, view.timeSec, state.frenzy);
+    drawTopDownArcticWater(
+      ctx,
+      GLACIER_CX,
+      GLACIER_CY,
+      r,
+      state.floeProfile,
+      state.floeRotation,
+      view.timeSec,
+      state.frenzy,
+    );
 
     // 2. Scenic faceted drifting fjord ice shards (soft translucent ice, no dark collidable outline)
     for (const chunk of state.iceChunks) {
@@ -970,10 +1071,19 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       drawFacetedIceShard(ctx, cx, cy, chunk.size, chunk.rot, chunk.variant, chunk.stretch);
     }
 
-    // 3. Main shrinking glacier floe (exact circle matching physics boundary, grounded in fjord water)
-    art.drawGlacierPlatform(ctx, GLACIER_CX, GLACIER_CY, r, r, view.timeSec);
+    // 3. Main shrinking organic faceted glacier floe (exact polygonal physics boundary)
+    art.drawGlacierPlatform(
+      ctx,
+      GLACIER_CX,
+      GLACIER_CY,
+      r,
+      r,
+      view.timeSec,
+      state.floeProfile,
+      state.floeRotation,
+    );
 
-    // Subtle ice crack lines as glacier shrinks
+    // Subtle ice crack lines growing inward from actual polygon rim facets as floe shrinks
     const shrinkProgress = Math.max(
       0,
       Math.min(1, (GLACIER_START_RADIUS - r) / (GLACIER_START_RADIUS - GLACIER_MIN_RADIUS)),
@@ -985,14 +1095,15 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       ctx.lineCap = 'round';
       const crackCount = 6;
       for (let i = 0; i < crackCount; i++) {
-        const a = (i * Math.PI * 2) / crackCount + 0.32;
-        const outerX = GLACIER_CX + Math.cos(a) * (r - 3);
-        const outerY = GLACIER_CY + Math.sin(a) * (r - 3);
+        const a = state.floeRotation + (i * Math.PI * 2) / crackCount + 0.26;
+        const rimR = getFloeEdgeRadius(a, r, state.floeProfile, state.floeRotation);
+        const outerX = GLACIER_CX + Math.cos(a) * (rimR - 3);
+        const outerY = GLACIER_CY + Math.sin(a) * (rimR - 3);
         const midLen = 14 + shrinkProgress * 30;
-        const midX = GLACIER_CX + Math.cos(a + 0.06) * (r - midLen);
-        const midY = GLACIER_CY + Math.sin(a + 0.06) * (r - midLen);
-        const tipX = GLACIER_CX + Math.cos(a - 0.05) * (r - midLen * 1.65);
-        const tipY = GLACIER_CY + Math.sin(a - 0.05) * (r - midLen * 1.65);
+        const midX = GLACIER_CX + Math.cos(a + 0.06) * (rimR - midLen);
+        const midY = GLACIER_CY + Math.sin(a + 0.06) * (rimR - midLen);
+        const tipX = GLACIER_CX + Math.cos(a - 0.05) * (rimR - midLen * 1.65);
+        const tipY = GLACIER_CY + Math.sin(a - 0.05) * (rimR - midLen * 1.65);
         ctx.beginPath();
         ctx.moveTo(outerX, outerY);
         ctx.lineTo(midX, midY);
@@ -1001,7 +1112,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Center Norse rune circle & Frenzy golden frost ring
+    // Center Norse rune circle & Frenzy golden frost rim following exact faceted contour
     ctx.beginPath();
     ctx.arc(GLACIER_CX, GLACIER_CY, Math.max(26, r * 0.24), 0, Math.PI * 2);
     ctx.strokeStyle = state.frenzy
@@ -1012,10 +1123,21 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
 
     if (state.frenzy) {
       const glowAlpha = 0.45 + Math.sin(view.timeSec * 8) * 0.25;
+      const verts = state.floeProfile.length;
+      const insetScale = Math.max(0.5, (r - 4) / Math.max(1, r));
       ctx.beginPath();
-      ctx.arc(GLACIER_CX, GLACIER_CY, r - 4, 0, Math.PI * 2);
+      for (let i = 0; i < verts; i++) {
+        const a = state.floeRotation + (i / verts) * Math.PI * 2;
+        const mult = (state.floeProfile[i] ?? 1) * insetScale;
+        const px = GLACIER_CX + Math.cos(a) * r * mult;
+        const py = GLACIER_CY + Math.sin(a) * r * mult;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
       ctx.strokeStyle = `rgba(246, 195, 67, ${glowAlpha})`;
       ctx.lineWidth = 6;
+      ctx.lineJoin = 'round';
       ctx.stroke();
     }
     ctx.restore();
@@ -1098,7 +1220,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     drawFacetedIceShard(ctx, w * 0.86, h * 0.68, 10, 1.9, 1, 0.92);
     drawFacetedIceShard(ctx, w * 0.82, h * 0.24, 7, 2.7, 2, 1.1);
 
-    art.drawGlacierPlatform(ctx, cx, cy, r, r, 0);
+    art.drawGlacierPlatform(ctx, cx, cy, r, r, 0, CARD_FLOE_PROFILE, 0.22);
 
     // Golden comic clash starburst between shields
     art.drawEmblem(ctx, 'star', cx, cy, Math.min(w, h) * 0.14, PALETTE.goldLight, PALETTE.outline);
@@ -1154,6 +1276,8 @@ function drawTopDownArcticWater(
   cx: number,
   cy: number,
   glacierR: number,
+  floeProfile: readonly number[],
+  floeRotation: number,
   timeSec: number,
   frenzy: boolean,
 ): void {
@@ -1205,13 +1329,28 @@ function drawTopDownArcticWater(
     }
   }
 
-  // Two staggered concentric water ripples gently pulsing outward from the glacier
+  // Two staggered concentric water ripples gently pulsing outward along the faceted ice floe contour
+  const verts = floeProfile.length;
   for (let k = 0; k < 2; k++) {
     const pulse = (timeSec * 0.42 + k * 0.5) % 1;
     const alpha = Math.sin(pulse * Math.PI) * 0.34;
     if (alpha <= 0.01) continue;
+    const rippleOffset = 12 + pulse * 38;
     ctx.beginPath();
-    ctx.arc(cx, cy + 2, glacierR + 12 + pulse * 38, 0, Math.PI * 2);
+    if (verts >= 3) {
+      for (let i = 0; i < verts; i++) {
+        const a = floeRotation + (i / verts) * Math.PI * 2;
+        const rad = (floeProfile[i] ?? 1) * glacierR + rippleOffset;
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + 2 + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+    } else {
+      ctx.arc(cx, cy + 2, glacierR + rippleOffset, 0, Math.PI * 2);
+    }
     ctx.strokeStyle = `rgba(220, 245, 255, ${alpha.toFixed(3)})`;
     ctx.lineWidth = 2.6;
     ctx.stroke();

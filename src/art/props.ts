@@ -204,39 +204,84 @@ export function drawGlacierPlatform(
   rx: number,
   ry: number,
   timeSec = 0,
+  floeProfile?: readonly number[],
+  floeRotation = 0,
 ): void {
   const maxR = Math.max(rx, ry);
+  const usePoly = Boolean(floeProfile && floeProfile.length >= 3);
+  const verts = usePoly ? floeProfile!.length : 0;
+
+  const traceFloe = (scale: number, ox = 0, oy = 0): void => {
+    ctx.beginPath();
+    if (!usePoly) {
+      ctx.ellipse(cx + ox, cy + oy, Math.max(2, rx * scale), Math.max(2, ry * scale), 0, 0, Math.PI * 2);
+      return;
+    }
+    for (let i = 0; i < verts; i++) {
+      const a = floeRotation + (i / verts) * Math.PI * 2;
+      const mult = (floeProfile![i] ?? 1) * scale;
+      const px = cx + ox + Math.cos(a) * rx * mult;
+      const py = cy + oy + Math.sin(a) * ry * mult;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  };
+
   ctx.save();
+  ctx.lineJoin = 'round';
 
   // 1. Soft translucent submerged underwater ice shelf (grounds floe into top-down fjord water)
-  const shelfRx = rx * 1.11;
-  const shelfRy = ry * 1.11;
   const shelfGrad = ctx.createRadialGradient(
     cx,
     cy + 3,
     maxR * 0.72,
     cx,
     cy + 3,
-    maxR * 1.12,
+    maxR * 1.18,
   );
   shelfGrad.addColorStop(0, 'rgba(116, 214, 242, 0.44)');
   shelfGrad.addColorStop(0.65, 'rgba(82, 186, 224, 0.22)');
   shelfGrad.addColorStop(1, 'rgba(54, 152, 200, 0)');
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 3, shelfRx, shelfRy, 0, 0, Math.PI * 2);
+  traceFloe(1.11, 0, 3.5);
   ctx.fillStyle = shelfGrad;
   ctx.fill();
 
   // 2. Gentle lapping whitewater shoreline foam hugging the ice rim
-  const lobes = 28;
   ctx.beginPath();
-  for (let i = 0; i <= lobes; i++) {
-    const a = (i / lobes) * Math.PI * 2;
-    const wave = 3 + Math.sin(a * 7 + timeSec * 2.1) * 1.6 + Math.cos(a * 4 - timeSec * 1.4) * 1.1;
-    const px = cx + Math.cos(a) * (rx + wave);
-    const py = cy + Math.sin(a) * (ry + wave);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
+  if (usePoly) {
+    const subSteps = 3;
+    const totalPts = verts * subSteps;
+    for (let s = 0; s <= totalPts; s++) {
+      const seg = Math.floor(s / subSteps) % verts;
+      const nextSeg = (seg + 1) % verts;
+      const frac = (s % subSteps) / subSteps;
+      const a0 = floeRotation + (seg / verts) * Math.PI * 2;
+      const a1 = floeRotation + (nextSeg / verts) * Math.PI * 2;
+      const m0 = floeProfile![seg] ?? 1;
+      const m1 = floeProfile![nextSeg] ?? 1;
+      const bx = Math.cos(a0) * rx * m0 * (1 - frac) + Math.cos(a1) * rx * m1 * frac;
+      const by = Math.sin(a0) * ry * m0 * (1 - frac) + Math.sin(a1) * ry * m1 * frac;
+      const len = Math.hypot(bx, by) || 1;
+      const ang = Math.atan2(by, bx);
+      const wave =
+        3.2 + Math.sin(ang * 7 + timeSec * 2.1) * 1.5 + Math.cos(ang * 4 - timeSec * 1.4) * 1.0;
+      const px = cx + bx + (bx / len) * wave;
+      const py = cy + by + (by / len) * wave;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+  } else {
+    const lobes = 28;
+    for (let i = 0; i <= lobes; i++) {
+      const a = (i / lobes) * Math.PI * 2;
+      const wave =
+        3 + Math.sin(a * 7 + timeSec * 2.1) * 1.6 + Math.cos(a * 4 - timeSec * 1.4) * 1.1;
+      const px = cx + Math.cos(a) * (rx + wave);
+      const py = cy + Math.sin(a) * (ry + wave);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
   }
   ctx.closePath();
   ctx.strokeStyle = 'rgba(232, 249, 255, 0.56)';
@@ -244,8 +289,7 @@ export function drawGlacierPlatform(
   ctx.stroke();
 
   // 3. Slim wet waterline rim bevel (subtle top-down depth without detached 2.5D cliff overhang)
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 4.5, rx, ry, 0, 0, Math.PI * 2);
+  traceFloe(1, 0, 4.5);
   ctx.fillStyle = '#6AB9DC';
   ctx.fill();
 
@@ -256,44 +300,59 @@ export function drawGlacierPlatform(
     maxR * 0.08,
     cx,
     cy,
-    maxR,
+    maxR * 1.08,
   );
   grad.addColorStop(0, '#F7FDFF');
   grad.addColorStop(0.58, PALETTE.glacierLight);
   grad.addColorStop(0.88, PALETTE.glacierIce);
   grad.addColorStop(1, '#92D4F0');
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  traceFloe(1);
   ctx.fillStyle = grad;
   ctx.fill();
 
+  // Subtle crystalline ice plane highlight facets on polygonal floes
+  if (usePoly) {
+    ctx.save();
+    traceFloe(1);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.95, cy - ry * 0.15);
+    ctx.lineTo(cx - rx * 0.18, cy - ry * 0.98);
+    ctx.lineTo(cx + rx * 0.42, cy - ry * 0.42);
+    ctx.lineTo(cx - rx * 0.26, cy + ry * 0.14);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Subtle frosty outer bevel band (visual cue for the slippery edge)
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, Math.max(4, rx - 5), Math.max(4, ry - 5), 0, 0, Math.PI * 2);
+  const bevelScale = Math.max(0.5, (maxR - 5) / Math.max(1, maxR));
+  traceFloe(bevelScale);
   ctx.strokeStyle = 'rgba(130, 198, 232, 0.36)';
   ctx.lineWidth = 6;
   ctx.stroke();
 
   // Crisp Norse contour outline right on the playable edge
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  traceFloe(1);
   ctx.lineWidth = 3.2;
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
 
   // Inner frost ring & sunlit sheen highlight
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
+  traceFloe(0.85);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 0.85, ry * 0.85, 0, Math.PI * 1.06, Math.PI * 1.62);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
-  ctx.lineWidth = 3.2;
-  ctx.lineCap = 'round';
-  ctx.stroke();
+  if (!usePoly) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.85, ry * 0.85, 0, Math.PI * 1.06, Math.PI * 1.62);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
 
   ctx.restore();
 }

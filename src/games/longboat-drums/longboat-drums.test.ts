@@ -279,6 +279,37 @@ describe('Longboat Drums mini-game', () => {
     expect(state.boats[0]!.streak).toBe(2);
   });
 
+  it('tracks the player boat with smooth camera pan, auto zoom-out on pack spread, and deterministic passing icebergs', () => {
+    const rng = createRng(555);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+      ...s,
+      isBot: idx !== 0,
+    }));
+    const config: RoundConfig = {
+      seats,
+      seed: 555,
+      durationSec: 42,
+      arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+      mode: 'quick',
+    };
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+    expect(state.icebergs.length).toBeGreaterThanOrEqual(20);
+    const initialCamX = state.camX;
+    const initialSpan = state.camSpan;
+
+    // Advance seat 0 and spread rivals ahead & behind within frame range -> camera follows & auto zooms out
+    state.boats[0]!.distance = 320;
+    state.boats[1]!.distance = 485;
+    state.boats[2]!.distance = 185;
+    const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+    for (let t = 0; t < 45; t++) {
+      state = longboatDrumsGame.step(state, FIXED_DT, idle, rng).state as LongboatDrumsState;
+    }
+
+    expect(state.camX).toBeGreaterThan(initialCamX + 350);
+    expect(state.camSpan).toBeGreaterThan(initialSpan + 90);
+  });
+
   it(
     'Monte Carlo balance: expert beats casual & clumsy, clumsy progresses well, and 4 identical seats are fair',
     () => {

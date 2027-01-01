@@ -203,50 +203,7 @@ body {
   text-shadow: 0 1.5px 0 var(--vg-outline);
 }
 
-.vg-seat-pills {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.vg-seat-pill {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 6px;
-  min-height: 46px;
-  border-radius: 13px;
-  background: var(--vg-parchment);
-  border: 3px solid var(--seat-color);
-  box-shadow: 0 2px 0 var(--vg-outline);
-  min-width: 0;
-}
-
-.vg-seat-pill.is-bot {
-  opacity: 0.78;
-  background: #F4E6C8;
-  border-color: rgba(44, 34, 48, 0.45);
-}
-
-.vg-seat-avatar {
-  width: 38px;
-  height: 38px;
-  display: block;
-}
-
-.vg-seat-bot-badge {
-  position: absolute;
-  right: 3px;
-  bottom: 2px;
-  font-size: 0.78rem;
-  line-height: 1;
-  background: var(--vg-parchment);
-  border: 1.5px solid var(--vg-outline);
-  border-radius: 6px;
-  padding: 1px 2px;
-}
-
+.vg-seat-card,
 .vg-cup-card {
   justify-content: center;
   gap: 12px;
@@ -629,7 +586,7 @@ body {
   right: calc(12px + var(--vg-safe-right));
 }
 
-/* ================= 360° JOYSTICK PADS (Sea Serpent 1P & 2P) ================= */
+/* ================= 360° JOYSTICK PADS (Sea Serpent 1P–4P) ================= */
 .vg-joy-zone {
   position: absolute;
   pointer-events: none;
@@ -655,26 +612,41 @@ body {
   bottom: calc(10px + var(--vg-safe-bottom));
 }
 
-/* 2P portrait: full-width color-coded opposite-end split zones (P1 bottom coral, P2 top blue) */
+/* 2P portrait: clean standalone circular joysticks at opposite ends (no enclosing rectangle) */
 .vg-hud-root[data-layout='portrait'] .vg-joy-zone-p1 {
-  left: calc(12px + var(--vg-safe-left));
-  right: calc(12px + var(--vg-safe-right));
-  bottom: calc(6px + var(--vg-safe-bottom));
-  padding: 3px 12px;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--seat-color) 20%, rgba(255, 247, 230, 0.35));
-  border: 2.5px solid color-mix(in srgb, var(--seat-color) 72%, var(--vg-outline));
+  left: 50%;
+  right: auto;
+  bottom: calc(10px + var(--vg-safe-bottom));
+  transform: translateX(-50%);
 }
 
 .vg-hud-root[data-layout='portrait'] .vg-joy-zone-p2 {
-  top: calc(56px + var(--vg-safe-top));
+  top: calc(60px + var(--vg-safe-top));
   bottom: auto;
-  left: calc(12px + var(--vg-safe-left));
-  right: calc(12px + var(--vg-safe-right));
-  padding: 3px 12px;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--seat-color) 20%, rgba(255, 247, 230, 0.35));
-  border: 2.5px solid color-mix(in srgb, var(--seat-color) 72%, var(--vg-outline));
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+
+/* 3–4P corner circular joysticks (portrait & landscape) */
+.vg-joy-zone-bl {
+  left: calc(14px + var(--vg-safe-left));
+  bottom: calc(10px + var(--vg-safe-bottom));
+}
+
+.vg-joy-zone-br {
+  right: calc(14px + var(--vg-safe-right));
+  bottom: calc(10px + var(--vg-safe-bottom));
+}
+
+.vg-joy-zone-tl {
+  left: calc(14px + var(--vg-safe-left));
+  top: calc(60px + var(--vg-safe-top));
+}
+
+.vg-joy-zone-tr {
+  right: calc(14px + var(--vg-safe-right));
+  top: calc(60px + var(--vg-safe-top));
 }
 
 .vg-joy-pad {
@@ -699,9 +671,17 @@ body {
   cursor: grab;
 }
 
-.vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-pad {
+.vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-pad,
+.vg-hud-root[data-layout='portrait'][data-humans='3'] .vg-joy-pad,
+.vg-hud-root[data-layout='portrait'][data-humans='4'] .vg-joy-pad {
   width: 74px;
   height: 74px;
+}
+
+.vg-hud-root[data-layout='landscape'][data-humans='3'] .vg-joy-pad,
+.vg-hud-root[data-layout='landscape'][data-humans='4'] .vg-joy-pad {
+  width: 80px;
+  height: 80px;
 }
 
 .vg-joy-pad.is-pressed {
@@ -762,10 +742,19 @@ body {
   will-change: transform;
 }
 
-.vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-knob {
+.vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-knob,
+.vg-hud-root[data-layout='portrait'][data-humans='3'] .vg-joy-knob,
+.vg-hud-root[data-layout='portrait'][data-humans='4'] .vg-joy-knob {
   width: 34px;
   height: 34px;
   font-size: 0.95rem;
+}
+
+.vg-hud-root[data-layout='landscape'][data-humans='3'] .vg-joy-knob,
+.vg-hud-root[data-layout='landscape'][data-humans='4'] .vg-joy-knob {
+  width: 36px;
+  height: 36px;
+  font-size: 1rem;
 }
 
 /* ================= PHONE LANDSCAPE ROTATE PROMPT ================= */
@@ -1214,18 +1203,4 @@ body {
   }
 }
 
-@media (max-width: 420px) {
-  .vg-seat-pills {
-    gap: 5px;
-  }
 
-  .vg-seat-pill {
-    padding: 3px 4px;
-    min-height: 42px;
-  }
-
-  .vg-seat-avatar {
-    width: 34px;
-    height: 34px;
-  }
-}

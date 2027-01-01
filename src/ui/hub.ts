@@ -1,4 +1,4 @@
-import { NORSE_ART, VIKING_CHARACTERS } from '../art/index.ts';
+import { NORSE_ART } from '../art/index.ts';
 import type { AnyMiniGame, GameId } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
 
@@ -94,52 +94,7 @@ export function renderHubView(
     countGroup.appendChild(btn);
   }
   seatHeader.append(seatLabel, countGroup);
-
-  const seatPills = document.createElement('div');
-  seatPills.className = 'vg-seat-pills';
-  for (let i = 0; i < 4; i++) {
-    const spec = VIKING_CHARACTERS[i]!;
-    const isHuman = i < state.selectedHumans;
-    const pill = document.createElement('div');
-    pill.className = `vg-seat-pill${isHuman ? ' is-human' : ' is-bot'}`;
-    pill.dataset.seat = String(i);
-    pill.style.setProperty('--seat-color', spec.color);
-    pill.style.setProperty('--seat-text', spec.textOnColor);
-    pill.setAttribute(
-      'aria-label',
-      isHuman ? `${i18n.t('humanSeat')} ${i + 1}` : `${i18n.t('botSeat')} ${i + 1}`,
-    );
-
-    const avatar = document.createElement('canvas');
-    avatar.className = 'vg-seat-avatar';
-    avatar.width = 72;
-    avatar.height = 72;
-    avatar.setAttribute('aria-hidden', 'true');
-    const actx = avatar.getContext('2d');
-    if (actx) {
-      NORSE_ART.drawVikingAvatar(actx, {
-        x: 36,
-        y: 42,
-        radius: 24,
-        seatIndex: i,
-        mood: isHuman ? 'happy' : 'focused',
-        showShadow: false,
-        showEmblem: true,
-      });
-    }
-    pill.appendChild(avatar);
-
-    if (!isHuman) {
-      const botTag = document.createElement('span');
-      botTag.className = 'vg-seat-bot-badge';
-      botTag.setAttribute('aria-hidden', 'true');
-      botTag.textContent = '🤖';
-      pill.appendChild(botTag);
-    }
-
-    seatPills.appendChild(pill);
-  }
-  seatCard.append(seatHeader, seatPills);
+  seatCard.append(seatHeader);
 
   // Viking Cup Panel
   const cupCard = document.createElement('div');
