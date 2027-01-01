@@ -48,9 +48,9 @@ FEEDBACK_MAX_PER_DAY = 4
 FEEDBACK_QUOTA_FLOOR = 40
 
 COOLDOWN_SEC = 30 * 60
-IDLE_INTERVAL_SEC = 48 * 3600
-IDLE_QUOTA_FLOOR = 25
-META_EVERY_N_IDLE = 4
+IMPROVE_INTERVAL_SEC = 48 * 3600
+IMPROVE_QUOTA_FLOOR = 25
+META_EVERY_N_IMPROVE = 4
 META_QUOTA_FLOOR = 15
 
 DREAM_QUOTA_FLOOR = 15
@@ -71,7 +71,7 @@ USAGE_TIMEOUT_SEC = 60
 
 PROMPT_FILES: dict[str, str] = {
     "feedback": "feedback.md",
-    "idle": "improve.md",
+    "improve": "improve.md",
     "meta": "meta.md",
 }
 
@@ -147,10 +147,10 @@ def default_state() -> dict[str, Any]:
     return {
         "armed": False,
         "last_run_at": None,
-        "last_idle_at": None,
+        "last_improve_at": None,
         "feedback_day": None,
         "feedback_runs_today": 0,
-        "idle_runs_completed": 0,
+        "improve_runs_completed": 0,
         "last_dream_day": None,
         "attempts": {},
         "last_quota_alert_at": {},
@@ -162,18 +162,36 @@ def load_state(state_file: Path) -> dict[str, Any]:
     state = default_state()
     if not state_file.is_file():
         return state
+    loaded: dict[str, Any] = {}
     try:
-        loaded = json.loads(state_file.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
+        raw = json.loads(state_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            loaded = raw
             state.update(loaded)
     except (OSError, json.JSONDecodeError) as exc:
         LOGGER.warning("Failed to load %s, using defaults: %s", state_file, exc)
+
+    # Seamlessly migrate legacy "idle" state keys in-place without resetting timers.
+    if "last_idle_at" in state:
+        legacy_last = state.pop("last_idle_at")
+        if "last_improve_at" not in loaded and legacy_last is not None:
+            state["last_improve_at"] = legacy_last
+    if "idle_runs_completed" in state:
+        legacy_count = state.pop("idle_runs_completed")
+        if "improve_runs_completed" not in loaded and legacy_count is not None:
+            state["improve_runs_completed"] = legacy_count
+
     if not isinstance(state.get("attempts"), dict):
         state["attempts"] = {}
-    if not isinstance(state.get("last_quota_alert_at"), dict):
-        state["last_quota_alert_at"] = {}
-    if not isinstance(state.get("last_prompt_alert_at"), dict):
-        state["last_prompt_alert_at"] = {}
+    for alert_map_key in ("last_quota_alert_at", "last_prompt_alert_at"):
+        alert_map = state.get(alert_map_key)
+        if not isinstance(alert_map, dict):
+            state[alert_map_key] = {}
+            continue
+        if "idle" in alert_map:
+            legacy_ts = alert_map.pop("idle")
+            if "improve" not in alert_map and legacy_ts is not None:
+                alert_map["improve"] = legacy_ts
     return state
 
 
@@ -725,15 +743,15 @@ class VikingLoop:
                 # Pending tickets are actively waiting in the 15m/60m debounce window.
                 return None, 0
 
-        # Track last_idle_at separately from last_run_at so feedback runs never starve idle/meta.
-        last_idle_at = state.get("last_idle_at")
-        if last_idle_at is None:
-            last_idle_at = last_run_at
-        if isinstance(last_idle_at, (int, float)) and (now_ts - last_idle_at) >= IDLE_INTERVAL_SEC:
-            next_idle_num = int(state.get("idle_runs_completed", 0)) + 1
-            if next_idle_num % META_EVERY_N_IDLE == 0:
+        # Track last_improve_at separately from last_run_at so feedback runs never starve improve/meta.
+        last_improve_at = state.get("last_improve_at")
+        if last_improve_at is None:
+            last_improve_at = last_run_at
+        if isinstance(last_improve_at, (int, float)) and (now_ts - last_improve_at) >= IMPROVE_INTERVAL_SEC:
+            next_improve_num = int(state.get("improve_runs_completed", 0)) + 1
+            if next_improve_num % META_EVERY_N_IMPROVE == 0:
                 return "meta", META_QUOTA_FLOOR
-            return "idle", IDLE_QUOTA_FLOOR
+            return "improve", IMPROVE_QUOTA_FLOOR
 
         return None, 0
 
@@ -755,8 +773,8 @@ class VikingLoop:
 
             if state.get("last_run_at") is None:
                 state["last_run_at"] = now.timestamp()
-            if state.get("last_idle_at") is None:
-                state["last_idle_at"] = now.timestamp()
+            if state.get("last_improve_at") is None:
+                state["last_improve_at"] = now.timestamp()
 
             # Pre-clean any already poisoned tickets before choosing work.
             pending = list_pending_tickets(self.config.pending_dir)
@@ -817,9 +835,9 @@ class VikingLoop:
                             attempts.pop(ticket_name, None)
                     if still_pending:
                         self._quarantine_poison_tickets(state, still_pending, end_now)
-                elif mode in ("idle", "meta"):
-                    state["idle_runs_completed"] = int(state.get("idle_runs_completed", 0)) + 1
-                    state["last_idle_at"] = end_now.timestamp()
+                elif mode in ("improve", "meta"):
+                    state["improve_runs_completed"] = int(state.get("improve_runs_completed", 0)) + 1
+                    state["last_improve_at"] = end_now.timestamp()
 
                 save_state(self.config.state_file, state)
                 if timed_out:
@@ -852,8 +870,8 @@ class VikingLoop:
             state["armed"] = armed
             if armed and state.get("last_run_at") is None:
                 state["last_run_at"] = self.now_fn().timestamp()
-            if armed and state.get("last_idle_at") is None:
-                state["last_idle_at"] = self.now_fn().timestamp()
+            if armed and state.get("last_improve_at") is None:
+                state["last_improve_at"] = self.now_fn().timestamp()
             save_state(self.config.state_file, state)
             return state
         finally:
@@ -897,7 +915,7 @@ def main(argv: list[str] | None = None) -> int:
                     "armed": state.get("armed", False),
                     "pending_count": len(pending),
                     "feedback_runs_today": state.get("feedback_runs_today", 0),
-                    "idle_runs_completed": state.get("idle_runs_completed", 0),
+                    "improve_runs_completed": state.get("improve_runs_completed", 0),
                     "last_dream_day": state.get("last_dream_day"),
                     "attempts": state.get("attempts", {}),
                 },
