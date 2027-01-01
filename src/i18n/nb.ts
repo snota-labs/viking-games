@@ -39,7 +39,7 @@ export const nb: Record<I18nKey, string> = {
   rotateBody: 'Vikingspill fungerer best stående på mobil.',
   rotateContinue: 'Spill liggende',
   game_sea_serpent_name: 'Sjøormen',
-  game_sea_serpent_desc: 'Styr og voks med bær og fisk',
+  game_sea_serpent_desc: 'Styr og voks med skjell og fisk',
   game_fjord_hockey_name: 'Fjordhockey',
   game_fjord_hockey_desc: 'Skyv skjoldet og lag mål',
   game_shield_bash_name: 'Skjolddytt',

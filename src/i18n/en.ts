@@ -37,7 +37,7 @@ export const en = {
   rotateBody: 'Viking Games plays best upright on phones.',
   rotateContinue: 'Play sideways',
   game_sea_serpent_name: 'Sea Serpent',
-  game_sea_serpent_desc: 'Steer & grow with berries and fish',
+  game_sea_serpent_desc: 'Steer & grow with shells and fish',
   game_fjord_hockey_name: 'Fjord Hockey',
   game_fjord_hockey_desc: 'Slide your shield to score goals',
   game_shield_bash_name: 'Shield Bash',

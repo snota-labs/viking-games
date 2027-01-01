@@ -39,7 +39,7 @@ export const de: Record<I18nKey, string> = {
   rotateBody: 'Wikingerspiele spielt sich auf dem Handy am besten hochkant.',
   rotateContinue: 'Quer spielen',
   game_sea_serpent_name: 'Seeschlange',
-  game_sea_serpent_desc: 'Steuere & wachse mit Beeren und Fisch',
+  game_sea_serpent_desc: 'Steuere & wachse mit Muscheln und Fisch',
   game_fjord_hockey_name: 'Fjord-Hockey',
   game_fjord_hockey_desc: 'Schiebe deinen Schild und schieß Tore',
   game_shield_bash_name: 'Schildschubs',

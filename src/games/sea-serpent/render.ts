@@ -223,6 +223,141 @@ function drawIslet(
   ctx.restore();
 }
 
+function drawScallopShell(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  showRipple: boolean,
+): void {
+  if (showRipple) {
+    // Soft luminous coral water glow + floating ripple
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 200, 212, 0.34)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.56, r * 1.06, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(216, 241, 252, 0.46)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+
+  // Sunlit rosy-coral fluted scallop fan
+  const grad = ctx.createLinearGradient(-r * 0.4, -r, r * 0.5, r * 0.85);
+  grad.addColorStop(0, '#FFE4EC');
+  grad.addColorStop(0.42, '#F4728C');
+  grad.addColorStop(1, '#D64566');
+
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.4, r * 0.72);
+  ctx.lineTo(r * 0.4, r * 0.72);
+  ctx.lineTo(r * 0.26, r * 0.46);
+  ctx.quadraticCurveTo(r * 1.02, r * 0.26, r * 0.96, -r * 0.2);
+  ctx.quadraticCurveTo(r * 0.82, -r * 0.62, r * 0.52, -r * 0.56);
+  ctx.quadraticCurveTo(r * 0.42, -r * 0.95, r * 0.14, -r * 0.8);
+  ctx.quadraticCurveTo(0, -r * 1.06, -r * 0.14, -r * 0.8);
+  ctx.quadraticCurveTo(-r * 0.42, -r * 0.95, -r * 0.52, -r * 0.56);
+  ctx.quadraticCurveTo(-r * 0.82, -r * 0.62, -r * 0.96, -r * 0.2);
+  ctx.quadraticCurveTo(-r * 1.02, r * 0.26, -r * 0.26, r * 0.46);
+  ctx.closePath();
+
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.3;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Radial fluted scallop ribs fanning from the hinge
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(92, 24, 48, 0.45)';
+  const ribTargets: readonly [number, number][] = [
+    [-r * 0.5, -r * 0.46],
+    [0, -r * 0.7],
+    [r * 0.5, -r * 0.46],
+  ];
+  for (const [tx, ty] of ribTargets) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.46);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+  }
+
+  // Pearl-cream specular sheen along the upper-left fan
+  ctx.beginPath();
+  ctx.arc(-r * 0.28, -r * 0.34, r * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fill();
+}
+
+function drawSpiralShell(ctx: CanvasRenderingContext2D, r: number): void {
+  // Soft pearly sea-lavender water glow + floating ripple
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(221, 214, 254, 0.38)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.56, r * 1.06, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(216, 241, 252, 0.46)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.rotate(-0.34);
+
+  // Pearly lavender-cream Nordic spiral conch silhouette
+  const grad = ctx.createRadialGradient(-r * 0.28, -r * 0.26, r * 0.14, 0, 0, r * 1.15);
+  grad.addColorStop(0, '#FAF7FF');
+  grad.addColorStop(0.5, '#C7B6FA');
+  grad.addColorStop(1, '#8B6CE8');
+
+  ctx.beginPath();
+  ctx.moveTo(r * 1.06, -r * 0.12);
+  ctx.quadraticCurveTo(r * 0.68, -r * 0.56, r * 0.36, -r * 0.46);
+  ctx.quadraticCurveTo(r * 0.08, -r * 0.96, -r * 0.46, -r * 0.74);
+  ctx.quadraticCurveTo(-r * 1.06, -r * 0.44, -r * 0.92, r * 0.24);
+  ctx.quadraticCurveTo(-r * 0.74, r * 0.88, -r * 0.04, r * 0.76);
+  ctx.quadraticCurveTo(r * 0.42, r * 0.66, r * 0.56, r * 0.3);
+  ctx.quadraticCurveTo(r * 0.82, r * 0.22, r * 1.06, -r * 0.12);
+  ctx.closePath();
+
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.3;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Curved whorl band ridges + coiled pearl spiral
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 1.7;
+  ctx.strokeStyle = 'rgba(76, 46, 138, 0.58)';
+
+  ctx.beginPath();
+  ctx.moveTo(r * 0.36, -r * 0.44);
+  ctx.quadraticCurveTo(r * 0.14, r * 0.04, r * 0.48, r * 0.32);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(r * 0.68, -r * 0.32);
+  ctx.quadraticCurveTo(r * 0.56, -r * 0.02, r * 0.76, r * 0.14);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(-r * 0.34, 0, r * 0.34, -0.4, Math.PI * 1.25);
+  ctx.stroke();
+
+  // Luminous mother-of-pearl sheen
+  ctx.beginPath();
+  ctx.arc(-r * 0.36, -r * 0.26, r * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawCollectible(
   ctx: CanvasRenderingContext2D,
   item: CollectibleItem,
@@ -237,7 +372,7 @@ function drawCollectible(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (item.kind === 'berry' || item.kind === 'pearl') {
+  if (item.kind === 'shell' || item.kind === 'pearl') {
     ctx.translate(item.x, item.y);
     if (rotatedArena) {
       ctx.rotate(Math.PI / 2);
@@ -247,38 +382,13 @@ function drawCollectible(
     ctx.translate(item.x, item.y + bob);
   }
 
-  if (item.kind === 'berry') {
-    // Soft glow halo
-    ctx.beginPath();
-    ctx.arc(0, 0, item.radius + 5, 0, Math.PI * 2);
-    ctx.fillStyle = item.variant === 0
-      ? 'rgba(255, 168, 180, 0.32)'
-      : 'rgba(196, 181, 253, 0.34)';
-    ctx.fill();
-
-    // Leaf
-    ctx.beginPath();
-    ctx.ellipse(4, -item.radius + 1, 6, 3.2, -0.45, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.leafGreen;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-
-    // Plump Nordic berry
-    ctx.beginPath();
-    ctx.arc(0, 1, item.radius - 1, 0, Math.PI * 2);
-    ctx.fillStyle = item.variant === 0 ? PALETTE.berryRed : PALETTE.berryPurple;
-    ctx.fill();
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-
-    // Highlight glint
-    ctx.beginPath();
-    ctx.arc(-3, -2, 2.7, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.fill();
+  if (item.kind === 'shell') {
+    const drawRadius = item.radius + 1.4;
+    if (item.variant === 0) {
+      drawScallopShell(ctx, drawRadius, true);
+    } else {
+      drawSpiralShell(ctx, drawRadius);
+    }
   } else if (item.kind === 'pearl') {
     const pulse = 1 + Math.sin(timeSec * 7 + item.phase) * 0.1;
     ctx.scale(pulse, pulse);
@@ -767,14 +877,20 @@ export function renderSeaSerpentCardArt(
   art.drawEmblem(ctx, 'star', -4, 0, 5.5, spec.textOnColor, PALETTE.outline);
   ctx.restore();
 
-  // Glowing golden star-pearl & fish
+  // Glowing golden star-pearl, coral scallop shell & leaping fish
   ctx.beginPath();
-  ctx.arc(w * 0.28, h * 0.32, 9, 0, Math.PI * 2);
+  ctx.arc(w * 0.24, h * 0.31, 8.5, 0, Math.PI * 2);
   ctx.fillStyle = PALETTE.gold;
   ctx.fill();
   ctx.lineWidth = 2.4;
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
-  art.drawVikingFood(ctx, 'fish', w * 0.56, h * 0.3, 15);
+
+  ctx.save();
+  ctx.translate(w * 0.82, h * 0.76);
+  drawScallopShell(ctx, 10.5, false);
+  ctx.restore();
+
+  art.drawVikingFood(ctx, 'fish', w * 0.54, h * 0.3, 15);
   ctx.restore();
 }
