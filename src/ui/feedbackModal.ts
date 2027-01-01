@@ -43,6 +43,11 @@ export function renderFeedbackModal(
   closeBtn.setAttribute('aria-label', i18n.t('close'));
   closeBtn.textContent = '✕';
   const handleClose = (): void => {
+    textarea.blur();
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && typeof activeEl.blur === 'function') {
+      activeEl.blur();
+    }
     window.scrollTo(0, 0);
     opts.onClose();
   };

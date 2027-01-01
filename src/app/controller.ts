@@ -5,6 +5,7 @@ import { InputManager } from '../engine/input.ts';
 import { FixedTimestepLoop } from '../engine/loop.ts';
 import { createRng, type SeededRng } from '../engine/rng.ts';
 import { CanvasStage } from '../engine/stage.ts';
+import { ViewportGuard } from '../engine/viewportGuard.ts';
 import {
   buildCupPlaylist,
   getCompatiblePlayableGames,
@@ -53,6 +54,7 @@ export class AppController {
   private readonly fx: FxSystem;
   private readonly input: InputManager;
   private readonly loop: FixedTimestepLoop;
+  private readonly viewportGuard: ViewportGuard;
 
   private screen: AppScreen = 'hub';
   private selectedHumans = 1;
@@ -111,8 +113,10 @@ export class AppController {
     });
 
     document.documentElement.lang = this.i18n.getLocale();
-    window.addEventListener('resize', this.handleResize);
-    window.addEventListener('orientationchange', this.handleResize);
+    this.viewportGuard = new ViewportGuard({
+      rootEl: canvas.parentElement,
+      onSync: this.handleResize,
+    });
     window.addEventListener('languagechange', this.handleLanguageSync);
     document.addEventListener('visibilitychange', this.handleVisibilityLanguageSync);
     document.addEventListener('pointerdown', this.handleGlobalGesture, { passive: true });
@@ -317,6 +321,7 @@ export class AppController {
     this.input.setActive(false);
     this.audio.setPaused(false);
     this.fx.clear();
+    this.viewportGuard.resetViewport({ settle: true });
 
     const games = getCompatiblePlayableGames(this.selectedHumans);
     const canStartCup = games.length > 0;
@@ -405,6 +410,7 @@ export class AppController {
     this.fx.clear();
 
     this.stage.configureLayout(game.inputMode, clampedHumans);
+    this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
     this.audio.setPaused(false);
 
@@ -658,6 +664,7 @@ export class AppController {
         if (returnTo === 'paused' || returnTo === 'podium') {
           this.activeOverlay?.removeAttribute('hidden');
         }
+        this.viewportGuard.resetViewport({ settle: true });
       },
     });
   }

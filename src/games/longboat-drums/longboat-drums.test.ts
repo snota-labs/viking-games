@@ -100,13 +100,13 @@ describe('Longboat Drums mini-game', () => {
     expect(runA.state.finished).toBe(true);
   });
 
-  it('maps press = right drumstick and release = left drumstick with speedup on rhythm and slowdown on mistime', () => {
+  it('maps press = left drumstick and release = right drumstick with speedup on rhythm and slowdown on mistime', () => {
     const rng = createRng(202);
     const config = makeConfig(202);
     let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
 
-    expect(expectedHandForBeat(1)).toBe('right');
-    expect(expectedHandForBeat(2)).toBe('left');
+    expect(expectedHandForBeat(1)).toBe('left');
+    expect(expectedHandForBeat(2)).toBe('right');
 
     // Seat 0: executes clean alternating PRESS on odd beats, RELEASE on even beats
     // Seat 1: mistimes off-beat presses repeatedly
@@ -180,7 +180,7 @@ describe('Longboat Drums mini-game', () => {
     const config = makeConfig(303);
     let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
 
-    // Advance until right on beat 1 (RIGHT beat)
+    // Advance until right on beat 1 (LEFT beat)
     for (let t = 0; t < 60; t++) {
       const b0 = state.boats[0]!;
       const distToBeat1 = Math.abs(1 - b0.beatCursor) * b0.beatIntervalSec;
@@ -199,7 +199,7 @@ describe('Longboat Drums mini-game', () => {
       if (state.boats[0]!.lastHitBeatIndex >= 1) break;
     }
 
-    expect(state.boats[0]!.rightHits).toBe(1);
+    expect(state.boats[0]!.leftHits).toBe(1);
     expect(state.boats[0]!.misses).toBe(0);
     expect(state.boats[0]!.streak).toBe(1);
   });
@@ -221,7 +221,7 @@ describe('Longboat Drums mini-game', () => {
       } else if (pressedAtTick !== -1 && t - pressedAtTick < 5) {
         inp0 = { ...inp0, pressed: true, holdSec: (t - pressedAtTick) * FIXED_DT };
       } else if (pressedAtTick !== -1 && t - pressedAtTick === 5) {
-        // Release 5 ticks (~83ms) later: must NOT trigger a premature left-hand miss!
+        // Release 5 ticks (~83ms) later: must NOT trigger a premature right-hand miss!
         inp0 = { ...inp0, pressed: false, justReleased: true };
       }
 
@@ -236,8 +236,8 @@ describe('Longboat Drums mini-game', () => {
     }
 
     expect(pressedAtTick).toBeGreaterThanOrEqual(0);
-    expect(state.boats[0]!.rightHits).toBe(1);
-    expect(state.boats[0]!.leftHits).toBe(0);
+    expect(state.boats[0]!.leftHits).toBe(1);
+    expect(state.boats[0]!.rightHits).toBe(0);
     expect(state.boats[0]!.misses).toBe(0);
     expect(state.boats[0]!.streak).toBe(1);
     expect(state.boats[0]!.wobbleTimer).toBe(0);
@@ -312,6 +312,39 @@ describe('Longboat Drums mini-game', () => {
 
     expect(state.camX).toBeGreaterThan(initialCamX + 350);
     expect(state.camSpan).toBeGreaterThan(initialSpan + 90);
+  });
+
+  it('glides renderZoom continuously across rival-range and finish-line approach without sudden snaps', () => {
+    const rng = createRng(556);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+      ...s,
+      isBot: idx !== 0,
+    }));
+    const config: RoundConfig = {
+      seats,
+      seed: 556,
+      durationSec: 42,
+      arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+      mode: 'quick',
+    };
+    let state = longboatDrumsGame.createInitialState(config, rng) as LongboatDrumsState;
+    let prevZoom = computeRenderCamera(state, true).renderZoom;
+    let maxZoomStep = 0;
+
+    for (let t = 0; t < 1800; t++) {
+      const inputs = config.seats.map((seat, idx) =>
+        longboatDrumsGame.computeBotInput(state, seat.seatIndex, idx === 0 ? 'expert' : seat.botProfile, rng),
+      );
+      const res = longboatDrumsGame.step(state, FIXED_DT, inputs, rng);
+      state = res.state as LongboatDrumsState;
+      const zoom = computeRenderCamera(state, true).renderZoom;
+      maxZoomStep = Math.max(maxZoomStep, Math.abs(zoom - prevZoom));
+      prevZoom = zoom;
+      if (res.finished) break;
+    }
+
+    // Per-60Hz-frame zoom delta stays silky smooth (< 0.025 per tick) across the whole race
+    expect(maxZoomStep).toBeLessThan(0.025);
   });
 
   it('never clips the finish line or leading/trailing human boats when one player pulls far ahead (1P–4P, portrait & landscape)', () => {

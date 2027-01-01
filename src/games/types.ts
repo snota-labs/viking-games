@@ -102,6 +102,7 @@ export type GameEvent =
       hand: 'left' | 'right';
       quality: 'perfect' | 'good' | 'miss';
       seatIndex?: number;
+      isBot?: boolean;
     }
   | { type: 'bonk'; x: number; y: number; intensity?: number }
   | { type: 'splash'; x: number; y: number; color?: string }

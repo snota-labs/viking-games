@@ -134,16 +134,19 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       expect(dragStep3[0]?.dx).toBe(10);
       expect(dragStep3[0]?.dy).toBe(5);
 
-      // Bound pad .is-pressed is cleared cleanly on blur/resetAll
+      // Bound pad .is-pressed and .is-release-strike toggle cleanly on press/release & clear on blur
       let pressedClass = false;
+      let releaseStrikeClass = false;
       const mockPad = {
         ...createMockEventTarget(),
         classList: {
           add(cls: string) {
             if (cls === 'is-pressed') pressedClass = true;
+            if (cls === 'is-release-strike') releaseStrikeClass = true;
           },
           remove(cls: string) {
             if (cls === 'is-pressed') pressedClass = false;
+            if (cls === 'is-release-strike') releaseStrikeClass = false;
           },
         },
       };
@@ -156,10 +159,33 @@ describe('InputManager 60Hz latching & delta consumption', () => {
         preventDefault() {},
       });
       expect(pressedClass).toBe(true);
+      expect(releaseStrikeClass).toBe(false);
 
-      // Blur resets stuck pointer state & visual .is-pressed cleanly
+      // Release triggers right-stick strike class cleanly
+      mockPad.dispatch('pointerup', {
+        type: 'pointerup',
+        pointerId: 15,
+        clientX: 100,
+        clientY: 500,
+        preventDefault() {},
+      });
+      expect(pressedClass).toBe(false);
+      expect(releaseStrikeClass).toBe(true);
+
+      // Re-press clears release strike and re-arms pressed state
+      mockPad.dispatch('pointerdown', {
+        pointerId: 16,
+        clientX: 100,
+        clientY: 500,
+        preventDefault() {},
+      });
+      expect(pressedClass).toBe(true);
+      expect(releaseStrikeClass).toBe(false);
+
+      // Blur resets stuck pointer state & visual classes cleanly
       mockWindow.dispatch('blur', {});
       expect(pressedClass).toBe(false);
+      expect(releaseStrikeClass).toBe(false);
       const afterBlur = input.consumeStepInputs(1, 1 / 60);
       expect(afterBlur[0]?.pressed).toBe(false);
       expect(afterBlur[0]?.pointerActive).toBe(false);

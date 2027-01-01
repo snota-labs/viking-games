@@ -55,7 +55,7 @@ export interface LongboatSeat {
   speed: number;
   cadenceLevel: number;
   beatIntervalSec: number;
-  /** Monotonically increasing beat timeline; odd integers = RIGHT (press), even = LEFT (release). */
+  /** Monotonically increasing beat timeline; odd integers = LEFT (press), even = RIGHT (release). */
   beatCursor: number;
   lastHitBeatIndex: number;
   lastOverholdBeatIndex: number;
@@ -85,7 +85,9 @@ export interface LongboatDrumsState {
   boats: LongboatSeat[];
   icebergs: readonly FjordIceberg[];
   camX: number;
+  camXVel: number;
   camSpan: number;
+  camSpanVel: number;
   elapsedSec: number;
   durationSec: number;
   frenzy: boolean;
@@ -95,7 +97,28 @@ export interface LongboatDrumsState {
 }
 
 export function expectedHandForBeat(beatIndex: number): DrumHand {
-  return beatIndex % 2 === 1 ? 'right' : 'left';
+  return beatIndex % 2 === 1 ? 'left' : 'right';
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Exact analytical critically damped spring step (C1 smooth velocity, zero overshoot). */
+function stepCriticallyDamped(
+  value: number,
+  vel: number,
+  target: number,
+  omega: number,
+  dt: number,
+): { value: number; vel: number } {
+  const delta = value - target;
+  const exp = Math.exp(-omega * dt);
+  const nextDelta = (delta + (vel + omega * delta) * dt) * exp;
+  const nextVel = (vel - omega * (vel + omega * delta) * dt) * exp;
+  return { value: target + nextDelta, vel: nextVel };
 }
 
 function computeBeatInterval(cadenceLevel: number, frenzy: boolean): number {
@@ -124,22 +147,35 @@ export function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: num
   if (humanBoats.length === 1) {
     const hero = humanBoats[0]!;
     const heroX = boatWorldX(hero.distance);
-    let minFrame = heroX - 155;
-    let maxFrame = Math.min(WORLD_FINISH_X + 125, heroX + 265);
+    const baseMin = heroX - 155;
+    const baseMax = Math.min(WORLD_FINISH_X + 125, heroX + 265);
+    let minFrame = baseMin;
+    let maxFrame = baseMax;
 
-    // Auto zoom-out gently to include nearby rivals battling alongside the player
+    // Smoothly blend nearby rivals into the frame (zero discontinuous threshold jump!)
     for (const other of boats) {
       if (other.seatIndex === hero.seatIndex) continue;
       const ox = boatWorldX(other.distance);
-      if (Math.abs(ox - heroX) <= 340) {
-        minFrame = Math.min(minFrame, ox - 110);
-        maxFrame = Math.max(maxFrame, Math.min(WORLD_FINISH_X + 125, ox + 125));
+      const weight = smoothstep(440, 220, Math.abs(ox - heroX));
+      if (weight > 0) {
+        const rivalMin = ox - 110;
+        const rivalMax = Math.min(WORLD_FINISH_X + 125, ox + 125);
+        if (rivalMin < baseMin) {
+          minFrame = Math.min(minFrame, baseMin + (rivalMin - baseMin) * weight);
+        }
+        if (rivalMax > baseMax) {
+          maxFrame = Math.max(maxFrame, baseMax + (rivalMax - baseMax) * weight);
+        }
       }
     }
 
-    // Pull checkered finish banner + gold flags cleanly into view during the final sprint
-    if (WORLD_FINISH_X - heroX <= 520) {
-      maxFrame = Math.max(maxFrame, WORLD_FINISH_X + 115);
+    // Smoothly glide the checkered finish banner + gold flags into view during the final approach
+    const finishWeight = smoothstep(740, 340, WORLD_FINISH_X - heroX);
+    if (finishWeight > 0) {
+      const finishGoal = WORLD_FINISH_X + 115;
+      if (finishGoal > maxFrame) {
+        maxFrame = maxFrame + (finishGoal - maxFrame) * finishWeight;
+      }
     }
 
     const span = Math.max(500, Math.min(WORLD_RACE_LEN + 360, maxFrame - minFrame));
@@ -154,7 +190,7 @@ export function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: num
     };
   }
 
-  // 2P–4P (or all-bot demo): frame every human boat AND pull the finish line into view
+  // 2P–4P (or all-bot demo): frame every human boat AND smoothly pull the finish line into view
   // so pulling far ahead NEVER clips the leader or pushes the finish line off-screen.
   const tracked = humanBoats.length > 0 ? humanBoats : boats;
   let minX = Infinity;
@@ -170,8 +206,12 @@ export function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: num
 
   const frameLeft = minX - 135;
   let frameRight = Math.min(WORLD_FINISH_X + 135, maxX + 195);
-  if (WORLD_FINISH_X - maxX <= 540) {
-    frameRight = Math.max(frameRight, WORLD_FINISH_X + 115);
+  const finishWeight = smoothstep(740, 340, WORLD_FINISH_X - maxX);
+  if (finishWeight > 0) {
+    const finishGoal = WORLD_FINISH_X + 115;
+    if (finishGoal > frameRight) {
+      frameRight = frameRight + (finishGoal - frameRight) * finishWeight;
+    }
   }
 
   const span = Math.max(540, Math.min(WORLD_RACE_LEN + 380, frameRight - frameLeft));
@@ -233,8 +273,12 @@ export function computeRenderCamera(
     }
     const reqLeft = minX - 95;
     let reqRight = maxX + 105;
-    if (WORLD_FINISH_X - maxX <= 540) {
-      reqRight = Math.max(reqRight, WORLD_FINISH_X + 75);
+    const finishWeight = smoothstep(740, 340, WORLD_FINISH_X - maxX);
+    if (finishWeight > 0) {
+      const finishReq = WORLD_FINISH_X + 75;
+      if (finishReq > reqRight) {
+        reqRight = reqRight + (finishReq - reqRight) * finishWeight;
+      }
     }
     const reqSpan = reqRight - reqLeft;
     if (reqSpan > ARENA_WIDTH / renderZoom) {
@@ -335,7 +379,9 @@ function createInitialState(config: RoundConfig, rng: SeededRng): LongboatDrumsS
     boats,
     icebergs,
     camX: initialCam.camX,
+    camXVel: 0,
     camSpan: initialCam.camSpan,
+    camSpanVel: 0,
     elapsedSec: 0,
     durationSec: config.durationSec,
     frenzy: false,
@@ -400,6 +446,7 @@ function applyDrumStrike(
         hand,
         quality: 'perfect',
         seatIndex: boat.seatIndex,
+        isBot: !boat.isHuman,
       });
       events.push({
         type: 'sparkle',
@@ -424,6 +471,7 @@ function applyDrumStrike(
         hand,
         quality: 'good',
         seatIndex: boat.seatIndex,
+        isBot: !boat.isHuman,
       });
     }
   } else {
@@ -441,6 +489,7 @@ function applyDrumStrike(
       hand,
       quality: 'miss',
       seatIndex: boat.seatIndex,
+      isBot: !boat.isHuman,
     });
     events.push({
       type: 'splash',
@@ -508,7 +557,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       boat.beatCursor += dt / boat.beatIntervalSec;
 
       if (inp) {
-        // Signature mechanic: Press = Right Drumstick, Release = Left Drumstick.
+        // Signature mechanic: Press = Left Drumstick, Release = Right Drumstick.
         // Handle sub-tick taps (justPressed && justReleased in same tick) cleanly without double-penalizing!
         if (inp.justPressed && inp.justReleased) {
           const targetBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
@@ -518,7 +567,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
           if (offsetSec <= goodSec) {
             applyDrumStrike(boat, expected, frenzy, prev.camX, prev.camSpan, events);
           } else {
-            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events);
           }
         } else if (inp.justPressed) {
           const targetBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
@@ -526,11 +575,11 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
           const offsetSec = Math.abs(targetBeat - boat.beatCursor) * boat.beatIntervalSec;
           const { goodSec } = getTimingWindows(boat.beatIntervalSec);
           // Forgiving floor: tapping cleanly on an even (↑) beat still rows forward as a Good hit,
-          // while Press (↓) + Hold + Release (↑) unlocks full Perfect streaks!
-          if (expected === 'left' && offsetSec <= goodSec) {
-            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events, true);
+          // while Press (↓, left stick) + Hold + Release (↑, right stick) unlocks full Perfect streaks!
+          if (expected === 'right' && offsetSec <= goodSec) {
+            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events, true);
           } else {
-            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events);
           }
         } else if (inp.justReleased) {
           // Real touchscreen quick-taps (60–170ms) lift shortly after a successful press:
@@ -539,7 +588,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
             boat.holdSec < 0.18 &&
             boat.beatCursor - boat.lastHitBeatIndex < 0.36;
           if (!isQuickTapLift) {
-            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events);
           }
         }
 
@@ -547,7 +596,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
         boat.holdSec = inp.pressed ? boat.holdSec + dt : 0;
       }
 
-      // Over-hold detection: holding past an unhit LEFT (even) beat triggers a comical oar-drag splash
+      // Over-hold detection: holding past an unhit RIGHT (even) beat triggers a comical oar-drag splash
       const passedBeat = Math.floor(boat.beatCursor - 0.48);
       if (passedBeat >= 1) {
         if (
@@ -578,7 +627,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
         }
       }
 
-      // Sync botNextBeatIndex so bots ALWAYS alternate odd (RIGHT press) when unpressed and even (LEFT release) when pressed
+      // Sync botNextBeatIndex so bots ALWAYS alternate odd (LEFT press) when unpressed and even (RIGHT release) when pressed
       const minUpcoming = Math.max(1, Math.floor(boat.beatCursor - 0.25) + 1);
       const wantOdd = !boat.pressed;
       const needReplan =
@@ -608,15 +657,19 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       boat.oarPhase += dt * (2.8 + boat.speed * 0.2);
     }
 
-    // Smooth camera tracking & automatic zoom-out framing (snappier when zooming out to prevent edge clipping)
+    // Critically damped camera tracking & zoom framing (C1 continuous velocity, zero overshoot, zero sudden snaps)
     const targetCam = computeCameraTarget(boats);
-    const camFollow = 1 - Math.exp(-7.0 * dt);
-    const zoomFollow =
-      targetCam.camSpan > prev.camSpan
-        ? 1 - Math.exp(-7.5 * dt)
-        : 1 - Math.exp(-3.5 * dt);
-    const camX = prev.camX + (targetCam.camX - prev.camX) * camFollow;
-    const camSpan = prev.camSpan + (targetCam.camSpan - prev.camSpan) * zoomFollow;
+    const nextCamX = stepCriticallyDamped(prev.camX, prev.camXVel, targetCam.camX, 5.4, dt);
+    const zoomOmega = targetCam.camSpan > prev.camSpan ? 4.8 : 2.8;
+    const nextCamSpan = stepCriticallyDamped(
+      prev.camSpan,
+      prev.camSpanVel,
+      targetCam.camSpan,
+      zoomOmega,
+      dt,
+    );
+    const camX = nextCamX.value;
+    const camSpan = nextCamSpan.value;
 
     // Check finish line crossing
     let winnerSeat: number | null = prev.winnerSeat;
@@ -651,7 +704,9 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
         boats,
         icebergs: prev.icebergs,
         camX,
+        camXVel: nextCamX.vel,
         camSpan,
+        camSpanVel: nextCamSpan.vel,
         elapsedSec: Math.min(prev.durationSec, elapsedSec),
         durationSec: prev.durationSec,
         frenzy,
@@ -689,7 +744,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     const triggerNow = timeUntilBeat <= -(offsetSec + tinyJitter);
 
     if (!boat.pressed) {
-      // Waiting to PRESS on an odd (RIGHT) beat
+      // Waiting to PRESS on an odd (LEFT) beat
       if (targetBeat % 2 === 1 && triggerNow) {
         return {
           ...base,
@@ -701,7 +756,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       return base;
     }
 
-    // Currently holding; waiting to RELEASE on an even (LEFT) beat
+    // Currently holding; waiting to RELEASE on an even (RIGHT) beat
     if (targetBeat % 2 === 0 && triggerNow) {
       return {
         ...base,
@@ -905,10 +960,10 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(dx - 11, dy - 11);
-    ctx.lineTo(dx + 4, dy + 4);
-    ctx.moveTo(dx + 11, dy - 11);
-    ctx.lineTo(dx - 4, dy + 4);
+    ctx.moveTo(dx - 11, dy + 11);
+    ctx.lineTo(dx - 2, dy - 3);
+    ctx.moveTo(dx + 11, dy + 11);
+    ctx.lineTo(dx + 2, dy - 3);
     ctx.stroke();
     ctx.restore();
   },
@@ -955,7 +1010,7 @@ const ICEBERG_OUTLINES: readonly (readonly (readonly [number, number])[])[] = [
 function drawArcticRaceWater(
   ctx: CanvasRenderingContext2D,
   camX: number,
-  renderZoom: number,
+  _renderZoom: number,
   timeSec: number,
   frenzy: boolean,
 ): void {
@@ -979,8 +1034,8 @@ function drawArcticRaceWater(
   ctx.fillStyle = waterGrad;
   ctx.fillRect(-2000, -2400, 5000, 5400);
 
-  // Subtle scrolling layered depth currents (parallax wave texture across entire viewport)
-  const parallaxShift = -(camX * renderZoom * 0.45) % 240;
+  // Zoom-independent scrolling layered depth currents (keeps water gliding steadily during zoom transitions)
+  const parallaxShift = -(camX * 0.45) % 240;
   ctx.fillStyle = frenzy
     ? 'rgba(255, 240, 186, 0.08)'
     : 'rgba(182, 232, 252, 0.075)';
@@ -999,7 +1054,7 @@ function drawArcticRaceWater(
   }
 
   // Sunlit curved water caustic arcs scrolling smoothly with camera motion
-  const rippleShift = -(camX * renderZoom * 0.72) % 190;
+  const rippleShift = -(camX * 0.72) % 190;
   ctx.strokeStyle = frenzy
     ? 'rgba(255, 236, 174, 0.25)'
     : 'rgba(216, 241, 252, 0.22)';
@@ -1022,7 +1077,7 @@ function drawArcticRaceWater(
   ctx.fillStyle = frenzy
     ? 'rgba(255, 244, 198, 0.42)'
     : 'rgba(235, 250, 255, 0.34)';
-  const sparkleShift = -(camX * renderZoom * 0.85) % 260;
+  const sparkleShift = -(camX * 0.85) % 260;
   for (let row = -10; row <= 18; row++) {
     for (let col = -3; col <= 9; col++) {
       const phase = timeSec * 2.4 + row * 1.7 + col * 2.3;

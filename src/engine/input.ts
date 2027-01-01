@@ -48,6 +48,7 @@ export class InputManager {
   private onFirstGesture?: () => void;
   private readonly boundElements = new Map<HTMLElement, () => void>();
   private readonly boundKnobs = new Set<HTMLElement>();
+  private readonly releaseStrikeTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
   private readonly cleanups: (() => void)[] = [];
 
   constructor(
@@ -100,8 +101,13 @@ export class InputManager {
     this.pointerSeatMap.clear();
     this.pointerTypeMap.clear();
     this.pressedDirectionKeys.clear();
+    for (const timer of this.releaseStrikeTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.releaseStrikeTimers.clear();
     for (const el of this.boundElements.keys()) {
       el.classList.remove('is-pressed');
+      el.classList.remove('is-release-strike');
     }
     for (const knob of this.boundKnobs) {
       knob.style.transform = '';
@@ -147,15 +153,33 @@ export class InputManager {
       } catch {
         // Ignore capture failures on synthetic events.
       }
+      const prevTimer = this.releaseStrikeTimers.get(el);
+      if (prevTimer !== undefined) {
+        clearTimeout(prevTimer);
+        this.releaseStrikeTimers.delete(el);
+      }
+      el.classList.remove('is-release-strike');
       const pt = this.stage.clientToArena(e.clientX, e.clientY);
       this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
       el.classList.add('is-pressed');
     };
 
     const onEnd = (e: PointerEvent): void => {
+      const wasActive = this.pointerSeatMap.get(e.pointerId) === seatIndex;
       this.pointerUpById(e.pointerId);
       if ((this.seats[seatIndex]?.activePointerIds.size ?? 0) === 0) {
         el.classList.remove('is-pressed');
+        if (wasActive && this.active && e.type === 'pointerup') {
+          el.classList.remove('is-release-strike');
+          el.classList.add('is-release-strike');
+          const prevTimer = this.releaseStrikeTimers.get(el);
+          if (prevTimer !== undefined) clearTimeout(prevTimer);
+          const timer = setTimeout(() => {
+            el.classList.remove('is-release-strike');
+            this.releaseStrikeTimers.delete(el);
+          }, 180);
+          this.releaseStrikeTimers.set(el, timer);
+        }
       }
     };
 
@@ -169,6 +193,11 @@ export class InputManager {
       el.removeEventListener('pointerup', onEnd);
       el.removeEventListener('pointercancel', onEnd);
       el.removeEventListener('lostpointercapture', onEnd);
+      const prevTimer = this.releaseStrikeTimers.get(el);
+      if (prevTimer !== undefined) {
+        clearTimeout(prevTimer);
+        this.releaseStrikeTimers.delete(el);
+      }
       this.boundElements.delete(el);
     };
     this.boundElements.set(el, cleanup);
