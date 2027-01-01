@@ -12,6 +12,10 @@ import {
   type SeatInput,
 } from '../types.ts';
 import {
+  WORLD_FINISH_X,
+  boatWorldX,
+  computeDrumHudLayout,
+  computeRenderCamera,
   expectedHandForBeat,
   longboatDrumsGame,
   type LongboatDrumsState,
@@ -308,6 +312,100 @@ describe('Longboat Drums mini-game', () => {
 
     expect(state.camX).toBeGreaterThan(initialCamX + 350);
     expect(state.camSpan).toBeGreaterThan(initialSpan + 90);
+  });
+
+  it('never clips the finish line or leading/trailing human boats when one player pulls far ahead (1P–4P, portrait & landscape)', () => {
+    const rng = createRng(666);
+    const makeHumanState = (humanCount: number, distances: readonly [number, number, number, number]): LongboatDrumsState => {
+      const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+        ...s,
+        isBot: idx >= humanCount,
+      }));
+      const state = longboatDrumsGame.createInitialState(
+        {
+          seats,
+          seed: 666,
+          durationSec: 42,
+          arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+          mode: 'quick',
+        },
+        rng,
+      ) as LongboatDrumsState;
+      for (let i = 0; i < 4; i++) {
+        state.boats[i]!.distance = distances[i]!;
+      }
+      return state;
+    };
+
+    // 2P extreme lead: P1 at finish (1000) while P2 trails far back (220)
+    const state2P = makeHumanState(2, [1000, 220, 780, 960]);
+    for (const isPortrait of [true, false]) {
+      const cam = computeRenderCamera(state2P, isPortrait);
+      const p1X = boatWorldX(state2P.boats[0]!.distance);
+      const p2X = boatWorldX(state2P.boats[1]!.distance);
+      expect(cam.visibleMinX).toBeLessThanOrEqual(p2X - 60);
+      expect(cam.visibleMaxX).toBeGreaterThanOrEqual(p1X + 60);
+      // Finish banner + fluttering gold flags (WORLD_FINISH_X..WORLD_FINISH_X+48) must remain on-screen!
+      expect(cam.visibleMaxX).toBeGreaterThanOrEqual(WORLD_FINISH_X + 55);
+    }
+
+    // 1P finish sprint: hero at finish while bots lag behind
+    const state1P = makeHumanState(1, [995, 420, 510, 380]);
+    for (const isPortrait of [true, false]) {
+      const cam = computeRenderCamera(state1P, isPortrait);
+      const heroX = boatWorldX(state1P.boats[0]!.distance);
+      expect(cam.visibleMinX).toBeLessThanOrEqual(heroX - 60);
+      expect(cam.visibleMaxX).toBeGreaterThanOrEqual(WORLD_FINISH_X + 55);
+    }
+
+    // 4P full-course spread: leader at finish, trailer near start
+    const state4P = makeHumanState(4, [990, 620, 410, 120]);
+    for (const isPortrait of [true, false]) {
+      const cam = computeRenderCamera(state4P, isPortrait);
+      expect(cam.visibleMinX).toBeLessThanOrEqual(boatWorldX(120) - 60);
+      expect(cam.visibleMaxX).toBeGreaterThanOrEqual(WORLD_FINISH_X + 55);
+    }
+  });
+
+  it('places control-adjacent rhythm bars next to each human player control across 1P–4P and portrait/landscape', () => {
+    const portraitBounds = { left: 0, right: ARENA_WIDTH, top: -320, bottom: 940 };
+    const landscapeBounds = { left: 0, right: ARENA_WIDTH, top: 0, bottom: ARENA_HEIGHT };
+
+    // 1P portrait: single upright bar anchored near bottom control
+    const p1Portrait = computeDrumHudLayout([{ seatIndex: 0 }], true, portraitBounds);
+    expect(p1Portrait.bars).toHaveLength(1);
+    expect(p1Portrait.bars[0]!.rotated180).toBe(false);
+    expect(p1Portrait.bars[0]!.centerY).toBeGreaterThan(portraitBounds.bottom - 90);
+
+    // 2P portrait: P1 bottom upright, P2 top rotated 180° right beside P2's rotated drum
+    const p2Portrait = computeDrumHudLayout([{ seatIndex: 0 }, { seatIndex: 1 }], true, portraitBounds);
+    expect(p2Portrait.bars).toHaveLength(2);
+    expect(p2Portrait.bars[0]!.rotated180).toBe(false);
+    expect(p2Portrait.bars[0]!.centerY).toBeGreaterThan(portraitBounds.bottom - 90);
+    expect(p2Portrait.bars[1]!.rotated180).toBe(true);
+    expect(p2Portrait.bars[1]!.centerY).toBeLessThan(portraitBounds.top + 90);
+    expect(p2Portrait.progressStripY).toBeGreaterThan(p2Portrait.bars[1]!.centerY + p2Portrait.bars[1]!.barH / 2);
+
+    // 2P landscape: side-by-side non-overlapping bottom-left & bottom-right bars
+    const p2Landscape = computeDrumHudLayout([{ seatIndex: 0 }, { seatIndex: 1 }], false, landscapeBounds);
+    expect(p2Landscape.bars).toHaveLength(2);
+    const leftBarRight = p2Landscape.bars[0]!.centerX + p2Landscape.bars[0]!.barW / 2;
+    const rightBarLeft = p2Landscape.bars[1]!.centerX - p2Landscape.bars[1]!.barW / 2;
+    expect(leftBarRight).toBeLessThan(rightBarLeft - 20);
+
+    // 4P portrait & landscape: 4 distinct non-overlapping bars
+    const p4Portrait = computeDrumHudLayout(
+      [{ seatIndex: 0 }, { seatIndex: 1 }, { seatIndex: 2 }, { seatIndex: 3 }],
+      true,
+      portraitBounds,
+    );
+    expect(p4Portrait.bars).toHaveLength(4);
+    const p4Landscape = computeDrumHudLayout(
+      [{ seatIndex: 0 }, { seatIndex: 1 }, { seatIndex: 2 }, { seatIndex: 3 }],
+      false,
+      landscapeBounds,
+    );
+    expect(p4Landscape.bars).toHaveLength(4);
   });
 
   it(

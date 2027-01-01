@@ -1,4 +1,9 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, type InputMode } from '../games/types.ts';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  type InputMode,
+  type VisibleArenaBounds,
+} from '../games/types.ts';
 
 export interface ArenaRect {
   readonly x: number;
@@ -15,6 +20,7 @@ export interface StageMetrics {
   readonly layout: 'landscape' | 'portrait';
   readonly rotatedArena: boolean;
   readonly arenaRect: ArenaRect;
+  readonly visibleArena: VisibleArenaBounds;
 }
 
 export interface StageInsets {
@@ -126,14 +132,14 @@ export class CanvasStage {
 
     if (this.inputMode === 'one-button') {
       if (this.humanCount >= 3) {
-        topPad = layout === 'portrait' ? 148 : 88;
-        bottomPad = layout === 'portrait' ? 132 : 108;
+        topPad = layout === 'portrait' ? 156 : 88;
+        bottomPad = layout === 'portrait' ? 112 : 108;
       } else if (this.humanCount === 2) {
-        topPad = layout === 'portrait' ? 148 : 74;
-        bottomPad = layout === 'portrait' ? 104 : 104;
+        topPad = layout === 'portrait' ? 182 : 74;
+        bottomPad = layout === 'portrait' ? 114 : 108;
       } else {
         topPad = 72;
-        bottomPad = layout === 'portrait' ? 120 : 88;
+        bottomPad = layout === 'portrait' ? 124 : 108;
       }
     } else if (this.inputMode === 'drag-halves') {
       topPad = 62;
@@ -204,6 +210,15 @@ export class CanvasStage {
     const x = contentX - padX;
     const y = contentY - padY;
 
+    const visibleArena: VisibleArenaBounds = rotatedArena
+      ? { left: 0, right: ARENA_WIDTH, top: 0, bottom: ARENA_HEIGHT }
+      : {
+          left: (this.insets.left - x) / scale,
+          right: (cssWidth - this.insets.right - x) / scale,
+          top: (this.insets.top - y) / scale,
+          bottom: (cssHeight - this.insets.bottom - y) / scale,
+        };
+
     return {
       cssWidth,
       cssHeight,
@@ -211,6 +226,7 @@ export class CanvasStage {
       layout,
       rotatedArena,
       arenaRect: { x, y, width: drawW, height: drawH, scale },
+      visibleArena,
     };
   }
 

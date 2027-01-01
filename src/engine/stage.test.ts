@@ -130,6 +130,13 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       expect(r4Portrait.bottom).toBeGreaterThanOrEqual(98.5);
       expect(r4Portrait.left).toBeCloseTo(12, 1);
       expect(r4Portrait.right).toBeCloseTo(12, 1);
+
+      // one-button portrait exposes accurate visibleArena bounds between top & bottom control zones
+      stage.configureLayout('one-button', 2);
+      const m2 = stage.getMetrics();
+      expect(m2.visibleArena.top).toBeLessThan(0);
+      expect(m2.visibleArena.bottom).toBeGreaterThan(620);
+      expect(m2.visibleArena.bottom - m2.visibleArena.top).toBeGreaterThan(1400);
     } finally {
       g.window = prevWin;
       g.document = prevDoc;

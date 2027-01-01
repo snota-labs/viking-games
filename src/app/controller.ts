@@ -428,6 +428,7 @@ export class AppController {
       : undefined;
 
     this.activeHud = mountGameHud(this.uiLayer, {
+      gameId: game.id,
       seats,
       humanCount: clampedHumans,
       inputMode: game.inputMode,
@@ -726,6 +727,7 @@ export class AppController {
           timeSec: elapsedSec,
           alpha,
           locale: this.i18n.getLocale(),
+          visibleArena: metrics.visibleArena,
         },
         NORSE_ART,
       );

@@ -145,6 +145,13 @@ export interface RoundResult {
   readonly stats?: Readonly<Record<string, number | string | boolean>>;
 }
 
+export interface VisibleArenaBounds {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
 export interface RenderView {
   readonly arenaWidth: number;
   readonly arenaHeight: number;
@@ -153,6 +160,7 @@ export interface RenderView {
   readonly timeSec: number;
   readonly alpha: number;
   readonly locale: Locale;
+  readonly visibleArena?: VisibleArenaBounds;
 }
 
 export interface ControlHintSpec {
