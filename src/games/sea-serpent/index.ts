@@ -561,7 +561,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
   titleKey: 'game_sea_serpent_name',
   descKey: 'game_sea_serpent_desc',
   minHumanPlayers: 1,
-  maxHumanPlayers: 2,
+  maxHumanPlayers: 4,
   seatCount: () => 4,
   inputMode: 'drag-free',
   defaultDurationSec: 45,

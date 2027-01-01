@@ -156,9 +156,13 @@ export function mountGameHud(
       cleanups.push(input.bindSeatButton(i, pad));
     }
   } else if (inputMode === 'drag-free') {
-    // Dedicated 360° draggable joystick pads with color-coded split zones (1P bottom; 2P opposite ends in portrait / left-right in landscape)
+    // Dedicated 360° circular joystick pads (1P bottom-center; 2P opposite ends in portrait / left-right in landscape; 3-4P corners)
     const zoneClasses =
-      humanCount === 1 ? ['vg-joy-zone-1p'] : ['vg-joy-zone-p1', 'vg-joy-zone-p2'];
+      humanCount === 1
+        ? ['vg-joy-zone-1p']
+        : humanCount === 2
+          ? ['vg-joy-zone-p1', 'vg-joy-zone-p2']
+          : ['vg-joy-zone-bl', 'vg-joy-zone-br', 'vg-joy-zone-tl', 'vg-joy-zone-tr'];
 
     for (let i = 0; i < humanCount; i++) {
       const spec = getVikingSpec(i);

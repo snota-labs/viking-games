@@ -169,11 +169,11 @@ describe('Sea Serpent headless simulation', () => {
     expect(state.serpents[0]!.score).toBeGreaterThanOrEqual(0);
   });
 
-  it('supports simultaneous 2P human steering on seats 0 and 1', () => {
+  it('supports simultaneous 4P human steering on seats 0 through 3', () => {
     const rng = createRng(777);
-    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s) => ({
       ...s,
-      isBot: idx >= 2,
+      isBot: false,
     }));
     let state = seaSerpentGame.createInitialState(
       {
@@ -186,12 +186,12 @@ describe('Sea Serpent headless simulation', () => {
       rng,
     ) as SeaSerpentState;
 
-    expect(seaSerpentGame.maxHumanPlayers).toBe(2);
-    expect(state.serpents[0]?.isHuman).toBe(true);
-    expect(state.serpents[1]?.isHuman).toBe(true);
-    expect(state.serpents[2]?.isHuman).toBe(false);
+    expect(seaSerpentGame.maxHumanPlayers).toBe(4);
+    for (let i = 0; i < 4; i++) {
+      expect(state.serpents[i]?.isHuman).toBe(true);
+    }
 
-    // Seat 0 steers right (0 rad) and Seat 1 steers down (+PI/2) simultaneously from external joystick pads
+    // All 4 human seats steer simultaneously from external corner joystick pads
     const p1Right: SeatInput = {
       ...createIdleSeatInput(0),
       pressed: true,
@@ -210,12 +210,30 @@ describe('Sea Serpent headless simulation', () => {
       x: 1080,
       y: 346,
     };
+    const p3Up: SeatInput = {
+      ...createIdleSeatInput(2),
+      pressed: true,
+      pointerActive: true,
+      originX: -80,
+      originY: 120,
+      x: -80,
+      y: 84,
+    };
+    const p4Left: SeatInput = {
+      ...createIdleSeatInput(3),
+      pressed: true,
+      pointerActive: true,
+      originX: 1080,
+      originY: 120,
+      x: 1044,
+      y: 120,
+    };
 
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 36; i++) {
       const res = seaSerpentGame.step(
         state,
         FIXED_DT,
-        [p1Right, p2Down, createIdleSeatInput(2), createIdleSeatInput(3)],
+        [p1Right, p2Down, p3Up, p4Left],
         rng,
       );
       state = res.state as SeaSerpentState;
@@ -223,9 +241,12 @@ describe('Sea Serpent headless simulation', () => {
 
     expect(Math.abs(state.serpents[0]!.angle)).toBeLessThan(0.15);
     expect(Math.abs(state.serpents[1]!.angle - Math.PI / 2)).toBeLessThan(0.15);
+    expect(Math.abs(state.serpents[2]!.angle + Math.PI / 2)).toBeLessThan(0.15);
+    expect(Math.abs(Math.abs(state.serpents[3]!.angle) - Math.PI)).toBeLessThan(0.15);
     // External DOM pad origins suppress duplicate canvas floating ring
-    expect(state.serpents[0]!.showJoyHint).toBe(false);
-    expect(state.serpents[1]!.showJoyHint).toBe(false);
+    for (let i = 0; i < 4; i++) {
+      expect(state.serpents[i]!.showJoyHint).toBe(false);
+    }
   });
 
   it('steers accurately on keyboard Up -> Left rollover without anchor drift', () => {

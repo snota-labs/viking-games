@@ -146,10 +146,10 @@ export class CanvasStage {
       // while strictly clearing the top HUD bar and bottom safe area.
       centerInViewportY = true;
     } else {
-      // drag-free (Sea Serpent): reserve clean space for visible 360° joystick pad(s)
+      // drag-free (Sea Serpent): reserve clean space for circular 360° joystick pad(s)
       // and match side margins to the 12px controller zones in portrait.
-      leftPad = layout === 'portrait' ? 12 : 16;
-      rightPad = layout === 'portrait' ? 12 : 16;
+      leftPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 108 : 16;
+      rightPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 108 : 16;
       canonicalContentW = 916;
       canonicalContentH = 612;
       if (this.humanCount >= 2 && layout === 'portrait') {
@@ -158,6 +158,9 @@ export class CanvasStage {
       } else if (layout === 'portrait') {
         topPad = 62;
         bottomPad = 114;
+      } else if (this.humanCount >= 3) {
+        topPad = 64;
+        bottomPad = 20;
       } else {
         topPad = 62;
         bottomPad = 112;

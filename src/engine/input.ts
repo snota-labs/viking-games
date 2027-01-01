@@ -449,7 +449,15 @@ export class InputManager {
       if (this.humanCount === 1) {
         return 0;
       }
-      return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
+      if (this.humanCount === 2) {
+        return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
+      }
+      // 3-4P quadrant fallback matching corner joystick layout (accounting for -90° rotated portrait arena)
+      const rotated = this.stage.getMetrics().rotatedArena;
+      const top = rotated ? arenaX >= ARENA_WIDTH / 2 : arenaY < ARENA_HEIGHT / 2;
+      const right = rotated ? arenaY >= ARENA_HEIGHT / 2 : arenaX >= ARENA_WIDTH / 2;
+      const idx = top ? (right ? 3 : 2) : right ? 1 : 0;
+      return idx < this.humanCount ? idx : null;
     }
     if (this.inputMode === 'drag-halves') {
       if (this.humanCount === 1) {

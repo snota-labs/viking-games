@@ -120,6 +120,16 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       expect(r2Safe.bottom).toBeGreaterThanOrEqual(99 + 34 - 0.5);
       expect(r2Safe.left).toBeLessThanOrEqual(16);
       expect(r2Safe.right).toBeLessThanOrEqual(16);
+
+      // 4P portrait reserves the same balanced top/bottom zones for 4 corner circular joysticks
+      safeTop = 0;
+      safeBottom = 0;
+      stage.configureLayout('drag-free', 4);
+      const r4Portrait = measureRim(stage.getMetrics());
+      expect(r4Portrait.top).toBeGreaterThanOrEqual(148.5);
+      expect(r4Portrait.bottom).toBeGreaterThanOrEqual(98.5);
+      expect(r4Portrait.left).toBeCloseTo(12, 1);
+      expect(r4Portrait.right).toBeCloseTo(12, 1);
     } finally {
       g.window = prevWin;
       g.document = prevDoc;
