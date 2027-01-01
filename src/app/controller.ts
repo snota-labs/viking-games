@@ -2,7 +2,7 @@ import { NORSE_ART, getVikingSpec } from '../art/index.ts';
 import { NorseAudioEngine } from '../engine/audio.ts';
 import { FxSystem } from '../engine/fx.ts';
 import { InputManager } from '../engine/input.ts';
-import { FixedTimestepLoop } from '../engine/loop.ts';
+import { FIXED_DT, FixedTimestepLoop } from '../engine/loop.ts';
 import { createRng, type SeededRng } from '../engine/rng.ts';
 import { CanvasStage } from '../engine/stage.ts';
 import { ViewportGuard } from '../engine/viewportGuard.ts';
@@ -42,6 +42,7 @@ import {
   type CupSession,
 } from './cup.ts';
 import { captureCanvasSnapshot } from './feedback.ts';
+import { buildMatchSeats } from './seats.ts';
 import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
 
 const HINT_DURATION_SEC = 2.0;
@@ -145,6 +146,9 @@ export class AppController {
       setLocale: (locale: Locale) => {
         this.manualTestLocale = true;
         this.i18n.setLocale(locale);
+      },
+      stepFrames: (frames: number) => {
+        this.stepDeterministicFrames(frames);
       },
     });
 
@@ -255,33 +259,20 @@ export class AppController {
   }
 
   private buildSeats(totalSeats: number, humanCount: number): SeatConfig[] {
-    const seats: SeatConfig[] = [];
-    // Friendly, varied bot lineup so solo & family players face playful + casual opponents (never a wall of 3 identical sharpshooters)
-    const botCount = Math.max(0, totalSeats - humanCount);
-    const botProfiles: readonly ('clumsy' | 'casual')[] =
-      botCount >= 3
-        ? ['clumsy', 'casual', 'clumsy']
-        : botCount === 2
-          ? ['clumsy', 'casual']
-          : totalSeats === 2
-            ? ['casual']
-            : ['clumsy'];
-    let botIdx = 0;
-    for (let i = 0; i < totalSeats; i++) {
-      const spec = getVikingSpec(i);
-      const isBot = i >= humanCount;
-      const botProfile = isBot ? (botProfiles[botIdx++] ?? 'clumsy') : 'casual';
-      seats.push({
-        seatIndex: i,
-        isBot,
-        botProfile,
-        name: spec.name,
-        color: spec.color,
-        textOnColor: spec.textOnColor,
-        emblemSymbol: spec.emblemSymbol,
-      });
+    return buildMatchSeats(totalSeats, humanCount);
+  }
+
+  private stepDeterministicFrames(frames: number): void {
+    if (!Number.isFinite(frames)) return;
+    const count = Math.max(0, Math.min(5400, Math.floor(frames)));
+    if (count === 0) return;
+    for (let i = 0; i < count; i++) {
+      if (this.screen !== 'playing') break;
+      this.backdropTimeSec += FIXED_DT;
+      this.fixedStep(FIXED_DT);
     }
-    return seats;
+    this.renderFrame(0, 0, this.backdropTimeSec);
+    this.loop.resetAccumulator();
   }
 
   private clearToast(): void {
@@ -721,7 +712,7 @@ export class AppController {
     }
   }
 
-  private renderFrame(alpha: number, frameDt: number, elapsedSec: number): void {
+  private renderFrame(alpha: number, frameDt: number, _elapsedSec: number): void {
     if (this.screen !== 'paused') {
       this.backdropTimeSec += frameDt;
     }
@@ -742,7 +733,7 @@ export class AppController {
           arenaHeight: ARENA_HEIGHT,
           layout: metrics.layout,
           rotatedArena: metrics.rotatedArena,
-          timeSec: elapsedSec,
+          timeSec: this.backdropTimeSec,
           alpha,
           locale: this.i18n.getLocale(),
           visibleArena: metrics.visibleArena,

@@ -565,9 +565,9 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
       if (profile === 'expert') {
         fireProb = bestTargetValue >= 2 ? 0.92 : 0.38;
       } else if (profile === 'casual') {
-        fireProb = bestTargetValue >= 2 ? 0.085 : 0.065;
+        fireProb = bestTargetValue >= 2 ? 0.068 : 0.052;
       } else {
-        fireProb = 0.042;
+        fireProb = 0.028;
       }
       if (rng.chance(fireProb)) {
         return { ...base, pressed: true, justPressed: true, bufferedPress: true };
@@ -576,7 +576,7 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
     }
 
     // Impatient occasional off-target throws for casual/clumsy bots
-    const wildProb = profile === 'expert' ? 0.0 : profile === 'casual' ? 0.012 : 0.022;
+    const wildProb = profile === 'expert' ? 0.0 : profile === 'casual' ? 0.012 : 0.015;
     if (rng.chance(wildProb)) {
       return { ...base, pressed: true, justPressed: true, bufferedPress: true };
     }

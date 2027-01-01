@@ -33,6 +33,7 @@ export interface VikingTestHook {
   setSeed(seed: number): void;
   skipHint(): void;
   setLocale(locale: Locale): void;
+  stepFrames(frames: number): void;
 }
 
 declare global {

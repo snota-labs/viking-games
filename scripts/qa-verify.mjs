@@ -1,0 +1,947 @@
+#!/usr/bin/env node
+/**
+ * Reusable Viking Games Playwright E2E, Ergonomics, Feedback Contract & Motion Filmstrip QA Harness.
+ *
+ * Serves `dist/` locally under `/viking-games/` (matching live Caddy routing), runs a single
+ * RAM-safe headless Chromium instance, verifies functional flows + DOM/touch geometry + Feedback
+ * API schema across locales (`en`, `nb`, `de`) and viewports (iPhone portrait, iPhone Max portrait,
+ * iPad landscape, phone landscape rotate prompt), and optionally captures visual QA screenshots
+ * and 6-frame motion filmstrip contact sheets for kinematics inspection.
+ *
+ * Usage:
+ *   node scripts/qa-verify.mjs [--screenshots] [--filmstrip[=game1,game2]] [--out /tmp/viking-qa]
+ */
+
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(REPO_ROOT, 'dist');
+const BASE_PATH = '/viking-games';
+
+const ALL_GAMES = [
+  'sea-serpent',
+  'fjord-hockey',
+  'shield-bash',
+  'longboat-drums',
+  'feast-grab',
+  'axe-toss',
+];
+const ALL_LOCALES = ['en', 'nb', 'de'];
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+};
+
+function parseArgs(argv) {
+  const opts = {
+    screenshots: false,
+    filmstripGames: [],
+    outDir: '/tmp/viking-qa',
+    locales: ALL_LOCALES,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--screenshots') {
+      opts.screenshots = true;
+    } else if (arg === '--filmstrip') {
+      opts.filmstripGames = ['longboat-drums', 'shield-bash'];
+    } else if (arg.startsWith('--filmstrip=')) {
+      opts.filmstripGames = arg
+        .slice('--filmstrip='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (arg === '--out' && argv[i + 1]) {
+      opts.outDir = path.resolve(argv[++i]);
+    } else if (arg.startsWith('--out=')) {
+      opts.outDir = path.resolve(arg.slice('--out='.length));
+    } else if (arg.startsWith('--locales=')) {
+      opts.locales = arg
+        .slice('--locales='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+  return opts;
+}
+
+function loadPlaywright() {
+  if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync('/opt/playwright-browsers')) {
+    process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/playwright-browsers';
+  }
+  const req = createRequire(import.meta.url);
+  const candidates = [
+    process.env.NODE_PATH ? path.join(process.env.NODE_PATH, 'playwright') : null,
+    '/opt/playwright/node_modules/playwright',
+    'playwright',
+  ].filter(Boolean);
+
+  for (const modPath of candidates) {
+    try {
+      return req(modPath);
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error(
+    'Playwright not found. Set NODE_PATH=/opt/playwright/node_modules or install playwright.',
+  );
+}
+
+function assert(cond, message) {
+  if (!cond) {
+    throw new Error(`QA Assertion Failed: ${message}`);
+  }
+}
+
+function startStaticServer(distDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      let pathname = reqUrl.pathname;
+
+      if (pathname === BASE_PATH) {
+        res.writeHead(302, { Location: `${BASE_PATH}/` });
+        res.end();
+        return;
+      }
+
+      if (!pathname.startsWith(`${BASE_PATH}/`)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
+        return;
+      }
+
+      let relPath;
+      try {
+        relPath = decodeURIComponent(pathname.slice(`${BASE_PATH}/`.length));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('Bad request');
+        return;
+      }
+      if (!relPath || relPath.endsWith('/')) {
+        relPath = path.join(relPath, 'index.html');
+      }
+      const absPath = path.resolve(distDir, relPath);
+      if (!absPath.startsWith(distDir + path.sep) && absPath !== distDir) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden');
+        return;
+      }
+
+      fs.readFile(absPath, (err, data) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(absPath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream' });
+        res.end(data);
+      });
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      resolve({
+        server,
+        baseUrl: `http://127.0.0.1:${port}${BASE_PATH}/`,
+      });
+    });
+  });
+}
+
+function validateFeedbackRequest(req, { expectScreenshot }) {
+  const headers = req.headers();
+  const contentType = headers['content-type'] ?? '';
+  assert(
+    contentType.toLowerCase().includes('application/json'),
+    `Feedback Content-Type must be application/json, got: ${contentType}`,
+  );
+  const customHeaders = Object.keys(headers).filter((h) => h.startsWith('x-'));
+  assert(
+    customHeaders.length === 0,
+    `Feedback request must not send custom x-* headers, got: ${customHeaders.join(', ')}`,
+  );
+
+  const rawBody = req.postData() ?? '';
+  assert(
+    Buffer.byteLength(rawBody, 'utf8') <= 750 * 1024,
+    `Feedback raw JSON body exceeds 750 KB (${Buffer.byteLength(rawBody, 'utf8')} B)`,
+  );
+  const body = JSON.parse(rawBody);
+  const keys = Object.keys(body).sort();
+  assert(
+    JSON.stringify(keys) === JSON.stringify(['category', 'context', 'message', 'screenshot_png_b64']),
+    `Feedback payload keys mismatch: ${JSON.stringify(keys)}`,
+  );
+  assert(body.category === 'other', `Expected feedback category 'other', got ${body.category}`);
+  assert(
+    typeof body.message === 'string' && body.message.length <= 300,
+    `Feedback message invalid or >300 chars (${String(body.message).length})`,
+  );
+  assert(
+    typeof body.context === 'object' && body.context !== null && !Array.isArray(body.context),
+    'Feedback context must be a plain JSON object',
+  );
+  const ctxBytes = Buffer.byteLength(JSON.stringify(body.context), 'utf8');
+  assert(ctxBytes <= 4096, `Feedback context exceeds 4096 bytes (${ctxBytes})`);
+  assert(typeof body.screenshot_png_b64 === 'string', 'screenshot_png_b64 must be a string');
+
+  if (expectScreenshot) {
+    assert(
+      body.screenshot_png_b64.length > 100 && body.screenshot_png_b64.length <= 700_000,
+      `Expected valid gameplay screenshot_png_b64 length (100..700000), got ${body.screenshot_png_b64.length}`,
+    );
+    assert(
+      body.screenshot_png_b64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(body.screenshot_png_b64),
+      'screenshot_png_b64 failed strict base64 format check',
+    );
+    const decoded = Buffer.from(body.screenshot_png_b64, 'base64');
+    assert(decoded.length <= 500 * 1024, `Decoded PNG exceeds 500 KB (${decoded.length} B)`);
+    const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert(
+      decoded.subarray(0, 8).equals(pngMagic),
+      'screenshot_png_b64 does not decode to a valid PNG header',
+    );
+    return { decodedBytes: decoded.length, ctxBytes };
+  } else {
+    assert(
+      body.screenshot_png_b64 === '',
+      `Expected empty screenshot_png_b64 from Hub, got length ${body.screenshot_png_b64.length}`,
+    );
+    return { decodedBytes: 0, ctxBytes };
+  }
+}
+
+async function checkViewportIntegrity(page, label) {
+  const metrics = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const canvas = document.querySelector('canvas.vg-canvas') ?? document.querySelector('canvas');
+    const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
+    const overflowContainers = [];
+    for (const sel of ['.vg-hub', '.vg-modal']) {
+      for (const el of document.querySelectorAll(sel)) {
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') continue;
+        if (el.scrollWidth > el.clientWidth + 1) {
+          overflowContainers.push(`${sel}(${el.scrollWidth}>${el.clientWidth})`);
+        }
+      }
+    }
+    return {
+      innerW: window.innerWidth,
+      innerH: window.innerHeight,
+      scrollW: doc.scrollWidth,
+      clientW: doc.clientWidth,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      canvasW: canvasRect ? Math.round(canvasRect.width) : 0,
+      canvasH: canvasRect ? Math.round(canvasRect.height) : 0,
+      overflowContainers,
+    };
+  });
+  assert(
+    metrics.scrollW <= metrics.clientW + 1,
+    `[${label}] Horizontal overflow: scrollWidth=${metrics.scrollW} > clientWidth=${metrics.clientW}`,
+  );
+  assert(
+    metrics.overflowContainers.length === 0,
+    `[${label}] Container horizontal overflow: ${metrics.overflowContainers.join(', ')}`,
+  );
+  assert(
+    Math.abs(metrics.scrollX) <= 1 && Math.abs(metrics.scrollY) <= 1,
+    `[${label}] Unexpected page scroll drift: (${metrics.scrollX}, ${metrics.scrollY})`,
+  );
+  assert(
+    metrics.canvasW >= metrics.innerW - 2 && metrics.canvasH >= metrics.innerH - 2,
+    `[${label}] Canvas does not fill viewport (${metrics.canvasW}x${metrics.canvasH} vs ${metrics.innerW}x${metrics.innerH})`,
+  );
+}
+
+async function checkNoButtonOverlaps(page, containerSelector, itemSelector, label) {
+  const issues = await page.evaluate(
+    ({ cSel, iSel }) => {
+      const container = document.querySelector(cSel);
+      if (!container) return [`Missing container ${cSel}`];
+      const els = Array.from(container.querySelectorAll(iSel)).filter((el) => {
+        const style = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      });
+      const errs = [];
+      const rects = els.map((el) => ({
+        text: (el.textContent ?? '').trim().slice(0, 28),
+        r: el.getBoundingClientRect(),
+      }));
+      for (let i = 0; i < rects.length; i++) {
+        const a = rects[i];
+        if (a.r.left < -1 || a.r.right > window.innerWidth + 1) {
+          errs.push(`Clipped horizontally: "${a.text}" [${Math.round(a.r.left)}..${Math.round(a.r.right)}]`);
+        }
+        if (a.r.width < 32 || a.r.height < 32) {
+          errs.push(`Too small touch target (${Math.round(a.r.width)}x${Math.round(a.r.height)}): "${a.text}"`);
+        }
+        for (let j = i + 1; j < rects.length; j++) {
+          const b = rects[j];
+          const overlapX = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+          const overlapY = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+          if (overlapX > 2 && overlapY > 2) {
+            errs.push(`Overlap (${Math.round(overlapX)}x${Math.round(overlapY)}px): "${a.text}" vs "${b.text}"`);
+          }
+        }
+      }
+      return errs;
+    },
+    { cSel: containerSelector, iSel: itemSelector },
+  );
+  assert(issues.length === 0, `[${label}] UI geometry issues:\n  - ${issues.join('\n  - ')}`);
+}
+
+async function checkHudControlGeometry(page, { expectPortrait2P, label }) {
+  const result = await page.evaluate((isPortrait2P) => {
+    const visibleRect = (el) => {
+      if (!el || el.hidden) return null;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) {
+        return null;
+      }
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1 ? r : null;
+    };
+
+    const hudNodes = Array.from(
+      document.querySelectorAll(
+        '.vg-score-chip, .vg-hud-timer, .vg-hud-cup-pill, .vg-frenzy-pill, .vg-hud-btn',
+      ),
+    );
+    const controlNodes = Array.from(
+      document.querySelectorAll('.vg-corner-pad, .vg-joy-pad'),
+    );
+
+    const hudRects = hudNodes
+      .map((el) => ({ cls: el.className, r: visibleRect(el) }))
+      .filter((x) => x.r !== null);
+    const controlRects = controlNodes
+      .map((el) => ({
+        seat: el.getAttribute('data-seat-pad') ?? el.getAttribute('data-seat-joystick') ?? '?',
+        cls: el.className,
+        r: visibleRect(el),
+      }))
+      .filter((x) => x.r !== null);
+
+    const issues = [];
+    for (let i = 0; i < hudRects.length; i++) {
+      const h = hudRects[i];
+      if (h.r.left < -1 || h.r.right > window.innerWidth + 1) {
+        issues.push(`HUD element clipped horizontally (${h.cls})`);
+      }
+      for (let j = i + 1; j < hudRects.length; j++) {
+        const other = hudRects[j];
+        const ox = Math.min(h.r.right, other.r.right) - Math.max(h.r.left, other.r.left);
+        const oy = Math.min(h.r.bottom, other.r.bottom) - Math.max(h.r.top, other.r.top);
+        if (ox > 2 && oy > 2) {
+          issues.push(`HUD (${h.cls}) overlaps HUD (${other.cls}) by ${Math.round(ox)}x${Math.round(oy)}px`);
+        }
+      }
+      for (const c of controlRects) {
+        const ox = Math.min(h.r.right, c.r.right) - Math.max(h.r.left, c.r.left);
+        const oy = Math.min(h.r.bottom, c.r.bottom) - Math.max(h.r.top, c.r.top);
+        if (ox > 2 && oy > 2) {
+          issues.push(
+            `HUD (${h.cls}) overlaps seat ${c.seat} control by ${Math.round(ox)}x${Math.round(oy)}px`,
+          );
+        }
+      }
+    }
+
+    for (let i = 0; i < controlRects.length; i++) {
+      const a = controlRects[i];
+      if (a.r.width < 42 || a.r.height < 42) {
+        issues.push(`Control seat ${a.seat} below 42px touch floor (${Math.round(a.r.width)}x${Math.round(a.r.height)})`);
+      }
+      if (a.r.left < -2 || a.r.right > window.innerWidth + 2 || a.r.top < -2 || a.r.bottom > window.innerHeight + 2) {
+        issues.push(`Control seat ${a.seat} clipped outside viewport`);
+      }
+      for (let j = i + 1; j < controlRects.length; j++) {
+        const b = controlRects[j];
+        const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (ox > 2 && oy > 2) {
+          issues.push(`Control seat ${a.seat} overlaps seat ${b.seat}`);
+        }
+      }
+    }
+
+    if (isPortrait2P) {
+      if (controlRects.length !== 2) {
+        issues.push(`2P portrait expected exactly 2 seat controls, found ${controlRects.length}`);
+      } else {
+        const p1 = controlRects.find((c) => c.seat === '0');
+        const p2 = controlRects.find((c) => c.seat === '1');
+        if (p1 && p2) {
+          const p1Cy = (p1.r.top + p1.r.bottom) / 2;
+          const p2Cy = (p2.r.top + p2.r.bottom) / 2;
+          if (p1Cy <= window.innerHeight * 0.55) {
+            issues.push(`2P portrait P1 control not in bottom half (cy=${Math.round(p1Cy)})`);
+          }
+          if (p2Cy >= window.innerHeight * 0.45) {
+            issues.push(`2P portrait P2 control not in top half (cy=${Math.round(p2Cy)})`);
+          }
+        }
+      }
+    }
+
+    return { issues, controlCount: controlRects.length };
+  }, expectPortrait2P);
+
+  assert(
+    result.issues.length === 0,
+    `[${label}] HUD/Control geometry issues:\n  - ${result.issues.join('\n  - ')}`,
+  );
+}
+
+async function captureMotionFilmstrip(page, gameId, outPath) {
+  // Launch game in 1P portrait, advance into active action, then capture 6 evenly spaced frames
+  await page.evaluate(() => {
+    window.__VIKING_TEST__?.setSeed(4242);
+  });
+  await page.locator(`[data-game-id="${gameId}"]`).click();
+  await page.evaluate(() => window.__VIKING_TEST__?.skipHint());
+
+  // Warm up into lively gameplay (bots moving, oars rowing / shields charging)
+  await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(90));
+
+  const frameStep = gameId === 'longboat-drums' ? 8 : 16;
+  const frameB64s = [];
+  for (let i = 0; i < 6; i++) {
+    if (i > 0) {
+      await page.evaluate((step) => window.__VIKING_TEST__?.stepFrames(step), frameStep);
+    }
+    const buf = await page.screenshot({ type: 'png' });
+    frameB64s.push({
+      label: `t+${Math.round(((i * frameStep) / 60) * 1000)}ms (f+${i * frameStep})`,
+      b64: buf.toString('base64'),
+    });
+  }
+
+  // Stitch the 6 frames into a clean 3x2 labeled contact sheet via offscreen Canvas inside Chromium
+  const stitchedB64 = await page.evaluate(
+    async ({ frames, title }) => {
+      const imgs = await Promise.all(
+        frames.map(
+          (f) =>
+            new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => resolve({ img, label: f.label });
+              img.onerror = reject;
+              img.src = `data:image/png;base64,${f.b64}`;
+            }),
+        ),
+      );
+      const cols = 3;
+      const rows = 2;
+      const tileW = 260;
+      const aspect = imgs[0].img.height / Math.max(1, imgs[0].img.width);
+      const tileH = Math.round(tileW * aspect);
+      const pad = 14;
+      const headerH = 44;
+      const labelH = 26;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cols * tileW + (cols + 1) * pad;
+      canvas.height = headerH + rows * (tileH + labelH) + (rows + 1) * pad;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#182230';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#FFF5DF';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(`Motion Filmstrip: ${title}`, pad, 29);
+
+      imgs.forEach(({ img, label }, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const x = pad + col * (tileW + pad);
+        const y = headerH + pad + row * (tileH + labelH + pad);
+        ctx.drawImage(img, x, y, tileW, tileH);
+        ctx.strokeStyle = '#F6C343';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, tileW, tileH);
+        ctx.fillStyle = '#E8F2FA';
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText(label, x + 6, y + tileH + 18);
+      });
+
+      return canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+    },
+    { frames: frameB64s, title: gameId },
+  );
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, Buffer.from(stitchedB64, 'base64'));
+
+  // Return cleanly to Hub
+  await page.locator('[data-action="pause"]').click();
+  await page.locator('[data-action="home"]').click();
+}
+
+async function run() {
+  const opts = parseArgs(process.argv.slice(2));
+  assert(
+    fs.existsSync(path.join(DIST_DIR, 'index.html')),
+    'dist/index.html missing — run `npm run build` first.',
+  );
+
+  if (opts.screenshots || opts.filmstripGames.length > 0) {
+    fs.mkdirSync(opts.outDir, { recursive: true });
+  }
+
+  const playwright = loadPlaywright();
+  const { server, baseUrl } = await startStaticServer(DIST_DIR);
+  const consoleErrors = [];
+  const pageErrors = [];
+  const failedRequests = [];
+  let feedbackPosts = [];
+  let browser;
+
+  try {
+    browser = await playwright.chromium.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
+
+    const attachGuards = (page) => {
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (err) => {
+        pageErrors.push(String(err));
+      });
+      page.on('response', (res) => {
+        if (res.status() >= 400 && !res.url().includes('/api/feedback')) {
+          failedRequests.push(`${res.status()} ${res.url()}`);
+        }
+      });
+    };
+
+    const routeFeedback = async (page) => {
+      await page.route('**/viking-games/api/feedback', async (route) => {
+        const req = route.request();
+        feedbackPosts.push(req);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true }),
+        });
+      });
+    };
+
+    // ------------------------------------------------------------------
+    // 1. iPhone Portrait (390x844): Hub, Locales, Player Filter, Feedback
+    // ------------------------------------------------------------------
+    const portraitCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const page = await portraitCtx.newPage();
+    attachGuards(page);
+    await routeFeedback(page);
+
+    await page.goto(`${baseUrl}?lang=en`, { waitUntil: 'networkidle' });
+    await checkViewportIntegrity(page, 'Hub portrait 390x844 en');
+
+    // Verify player-count filtering on Hub: 1P/2P => 6 cards, 3P/4P => 5 cards
+    for (const [players, expectedCards] of [
+      [1, 6],
+      [2, 6],
+      [3, 5],
+      [4, 5],
+      [1, 6],
+    ]) {
+      await page.locator(`[data-players="${players}"]`).click();
+      const count = await page.locator('.vg-game-card').count();
+      assert(
+        count === expectedCards,
+        `Hub ${players}P expected ${expectedCards} cards, got ${count}`,
+      );
+    }
+
+    // Verify all 3 locales on Hub with zero overflow/clipping/overlap
+    for (const loc of opts.locales) {
+      await page.evaluate((l) => window.__VIKING_TEST__?.setLocale(l), loc);
+      await checkViewportIntegrity(page, `Hub portrait ${loc}`);
+      await checkNoButtonOverlaps(page, '.vg-hub-header', 'button', `Hub header ${loc}`);
+      await checkNoButtonOverlaps(page, '.vg-setup-row', 'button', `Hub setup ${loc}`);
+      await checkNoButtonOverlaps(page, '.vg-game-grid', '.vg-game-card', `Hub grid ${loc}`);
+      if (opts.screenshots) {
+        await page.screenshot({ path: path.join(opts.outDir, `hub-portrait-${loc}.png`) });
+      }
+    }
+    await page.evaluate(() => window.__VIKING_TEST__?.setLocale('en'));
+
+    // Hub Feedback API contract + iOS textarea blur/scroll reset guard
+    feedbackPosts = [];
+    await page.locator('[data-action="open-feedback"]').click();
+    assert(
+      await page.locator('[data-action="submit-feedback"]').isDisabled(),
+      'Hub Feedback submit must be disabled while message is empty',
+    );
+    if (opts.screenshots) {
+      await page.screenshot({ path: path.join(opts.outDir, 'feedback-modal-portrait.png') });
+    }
+    await page.locator('.vg-textarea').fill('QA harness verification note from Hub');
+    await page.locator('[data-action="submit-feedback"]').click();
+    await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+    assert(feedbackPosts.length === 1, `Expected 1 Hub feedback POST, got ${feedbackPosts.length}`);
+    validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
+    await checkViewportIntegrity(page, 'Post-Hub-Feedback scroll reset');
+
+    // ------------------------------------------------------------------
+    // 2. All 6 Mini-Games in 1P Portrait (390x844): Controls, Pause, Feedback
+    // ------------------------------------------------------------------
+    for (const gameId of ALL_GAMES) {
+      await page.evaluate(() => window.__VIKING_TEST__?.setSeed(1337));
+      await page.locator(`[data-game-id="${gameId}"]`).click();
+      await page.locator('[data-screen="hint"]').waitFor({ state: 'visible', timeout: 2000 });
+      await page.evaluate(() => window.__VIKING_TEST__?.skipHint());
+
+      const snap1 = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+      assert(snap1?.screen === 'playing', `${gameId} failed to enter playing screen`);
+
+      // Step a bit and exercise real pointer interaction
+      await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
+      await checkViewportIntegrity(page, `${gameId} 1P portrait`);
+      await checkHudControlGeometry(page, {
+        expectPortrait2P: false,
+        label: `${gameId} 1P portrait`,
+      });
+
+      const pad = page.locator('[data-seat-pad="0"]');
+      const joy = page.locator('[data-seat-joystick="0"]');
+      if ((await pad.count()) > 0) {
+        const box = await pad.boundingBox();
+        if (box) {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(8));
+          await page.mouse.up();
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(8));
+        }
+      } else if ((await joy.count()) > 0) {
+        const box = await joy.boundingBox();
+        if (box) {
+          const cx = box.x + box.width / 2;
+          const cy = box.y + box.height / 2;
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          await page.mouse.move(cx + 26, cy - 12, { steps: 4 });
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
+          await page.mouse.up();
+        }
+      } else {
+        // drag-halves (Fjord Hockey): drag in bottom half
+        await page.mouse.move(195, 650);
+        await page.mouse.down();
+        await page.mouse.move(250, 590, { steps: 4 });
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
+        await page.mouse.up();
+      }
+
+      if (opts.screenshots) {
+        await page.screenshot({ path: path.join(opts.outDir, `game-${gameId}-1p-portrait.png`) });
+      }
+
+      // Pause freeze check + Feedback from Pause returns to Pause
+      await page.locator('[data-action="pause"]').click();
+      await page.locator('[data-screen="paused"]').waitFor({ state: 'visible', timeout: 2000 });
+      const tBefore = await page.evaluate(() => window.__VIKING_TEST__?.getState().timeLeftSec);
+      await page.waitForTimeout(350);
+      const tAfter = await page.evaluate(() => window.__VIKING_TEST__?.getState().timeLeftSec);
+      assert(
+        Math.abs(tBefore - tAfter) < 0.001,
+        `${gameId} timer did not freeze while paused (${tBefore} -> ${tAfter})`,
+      );
+
+      if (gameId === 'longboat-drums') {
+        if (opts.screenshots) {
+          await page.screenshot({ path: path.join(opts.outDir, 'pause-portrait.png') });
+        }
+        feedbackPosts = [];
+        await page.locator('[data-action="open-feedback"]').click();
+        await page.locator('.vg-textarea').fill('QA verification note from Pause');
+        await page.locator('[data-action="submit-feedback"]').click();
+        await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+        assert(feedbackPosts.length === 1, 'Expected 1 Pause feedback POST');
+        validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: true });
+        const afterClose = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+        assert(
+          afterClose?.screen === 'paused',
+          `Closing Pause Feedback should return to paused, got ${afterClose?.screen}`,
+        );
+      } else {
+        await page.locator('[data-action="open-feedback"]').click();
+        await page.locator('[data-action="close-feedback"]').click();
+        const afterClose = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+        assert(afterClose?.screen === 'paused', `${gameId} close Feedback must return to paused`);
+      }
+
+      await page.locator('[data-action="resume"]').click();
+      assert(
+        (await page.evaluate(() => window.__VIKING_TEST__?.getState().screen)) === 'playing',
+        `${gameId} resume failed`,
+      );
+
+      await page.locator('[data-action="pause"]').click();
+      await page.locator('[data-action="home"]').click();
+      await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Full 3-Round Viking Cup Flow: Frenzy, Leader Crown, Cup Champion, Podium Feedback
+    // ------------------------------------------------------------------
+    await page.evaluate(() => window.__VIKING_TEST__?.setSeed(202701));
+    await page.locator('[data-cup="3"]').click();
+    for (let round = 1; round <= 3; round++) {
+      await page.evaluate(() => window.__VIKING_TEST__?.skipHint());
+      const cupState = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+      assert(
+        cupState?.cup?.active && cupState.cup.currentRound === round,
+        `Cup round mismatch: expected ${round}, got ${cupState?.cup?.currentRound}`,
+      );
+      if (round >= 2) {
+        const seatedLeaders = (cupState.cup.leaders ?? []).filter(
+          (idx) => idx < (cupState.scores?.length ?? 0),
+        );
+        const crownCount = await page.locator('.vg-leader-crown').count();
+        assert(
+          crownCount === seatedLeaders.length,
+          `Cup Round ${round} expected ${seatedLeaders.length} leader crown(s) on seated Vikings, got ${crownCount}`,
+        );
+      }
+      // Check geometry mid-round and inside final-10s Frenzy window (when still playing)
+      await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
+      await checkHudControlGeometry(page, {
+        expectPortrait2P: false,
+        label: `Cup R${round} (${cupState?.activeGameId})`,
+      });
+      const toFrenzyFrames = await page.evaluate(() => {
+        const s = window.__VIKING_TEST__?.getState();
+        if (!s || s.screen !== 'playing' || s.timeLeftSec <= 10) return 0;
+        return Math.max(0, Math.round((s.timeLeftSec - 7) * 60));
+      });
+      if (toFrenzyFrames > 0) {
+        await page.evaluate((n) => window.__VIKING_TEST__?.stepFrames(n), toFrenzyFrames);
+        const frenzySnap = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+        if (frenzySnap?.screen === 'playing') {
+          await checkHudControlGeometry(page, {
+            expectPortrait2P: false,
+            label: `Cup R${round} Frenzy (${frenzySnap.activeGameId})`,
+          });
+        }
+      }
+      // Advance cleanly to Podium via deterministic simulation
+      await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(5400));
+      await page.locator('[data-screen="podium"]').waitFor({ state: 'visible', timeout: 3000 });
+      await checkNoButtonOverlaps(
+        page,
+        '.vg-podium-modal .vg-modal-actions',
+        'button',
+        `Podium R${round} actions`,
+      );
+
+      if (round < 3) {
+        await page.locator('[data-action="next-round"]').click();
+      } else {
+        assert(
+          (await page.locator('.vg-podium-modal.is-cup-final').count()) === 1,
+          'Final Cup round missing is-cup-final ceremony styling',
+        );
+        if (opts.screenshots) {
+          await page.screenshot({ path: path.join(opts.outDir, 'podium-cup-final-portrait.png') });
+        }
+        // Verify Podium Feedback API screenshot contract
+        feedbackPosts = [];
+        await page.locator('[data-action="open-feedback"]').click();
+        await page.locator('.vg-textarea').fill('QA verification note from Podium');
+        await page.locator('[data-action="submit-feedback"]').click();
+        await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+        assert(feedbackPosts.length === 1, 'Expected 1 Podium feedback POST');
+        validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: true });
+        await page.locator('[data-action="home"]').click();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Optional 6-Frame Motion Filmstrips (in 1P Portrait)
+    // ------------------------------------------------------------------
+    for (const loc of opts.locales) {
+      assert(ALL_LOCALES.includes(loc), `Unknown --locales value: ${loc}`);
+    }
+    for (const gameId of opts.filmstripGames) {
+      assert(ALL_GAMES.includes(gameId), `Unknown --filmstrip game ID: ${gameId}`);
+      await captureMotionFilmstrip(
+        page,
+        gameId,
+        path.join(opts.outDir, `filmstrip-${gameId}.png`),
+      );
+    }
+
+    await portraitCtx.close();
+
+    // ------------------------------------------------------------------
+    // 5. iPhone Pro Max Portrait (440x956): 2P Face-to-Face Controls Audit
+    // ------------------------------------------------------------------
+    const p2Ctx = await browser.newContext({
+      viewport: { width: 440, height: 956 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const p2Page = await p2Ctx.newPage();
+    attachGuards(p2Page);
+    await p2Page.goto(`${baseUrl}?lang=nb`, { waitUntil: 'networkidle' });
+    await p2Page.locator('[data-players="2"]').click();
+
+    for (const gameId of ALL_GAMES) {
+      await p2Page.evaluate(() => window.__VIKING_TEST__?.setSeed(7777));
+      await p2Page.locator(`[data-game-id="${gameId}"]`).click();
+      await p2Page.evaluate(() => window.__VIKING_TEST__?.skipHint());
+      await p2Page.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
+      await checkViewportIntegrity(p2Page, `${gameId} 2P portrait 440x956`);
+      await checkHudControlGeometry(p2Page, {
+        expectPortrait2P: gameId !== 'fjord-hockey',
+        label: `${gameId} 2P portrait 440x956`,
+      });
+      if (opts.screenshots) {
+        await p2Page.screenshot({
+          path: path.join(opts.outDir, `game-${gameId}-2p-portrait.png`),
+        });
+      }
+      await p2Page.locator('[data-action="pause"]').click();
+      await p2Page.locator('[data-action="home"]').click();
+    }
+    await p2Ctx.close();
+
+    // ------------------------------------------------------------------
+    // 6. Phone Landscape Rotate Prompt (844x390 coarse touch)
+    // ------------------------------------------------------------------
+    const phoneLandCtx = await browser.newContext({
+      viewport: { width: 844, height: 390 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const phoneLandPage = await phoneLandCtx.newPage();
+    attachGuards(phoneLandPage);
+    await phoneLandPage.goto(`${baseUrl}?lang=de`, { waitUntil: 'networkidle' });
+    const rotateVisible = await phoneLandPage.evaluate(() => {
+      const el = document.querySelector('[data-role="rotate-prompt"]');
+      return el ? window.getComputedStyle(el).display !== 'none' : false;
+    });
+    assert(rotateVisible, 'Phone landscape (844x390 touch) must display rotate-to-portrait prompt');
+    await phoneLandPage.locator('[data-action="dismiss-rotate"]').click();
+    const rotateAfterDismiss = await phoneLandPage.evaluate(() => {
+      const el = document.querySelector('[data-role="rotate-prompt"]');
+      return el ? window.getComputedStyle(el).display !== 'none' : false;
+    });
+    assert(!rotateAfterDismiss, 'Rotate prompt failed to dismiss');
+    await phoneLandCtx.close();
+
+    // ------------------------------------------------------------------
+    // 7. iPad Landscape (1024x768): No rotate prompt, 4P Layout & German Strings
+    // ------------------------------------------------------------------
+    const ipadCtx = await browser.newContext({
+      viewport: { width: 1024, height: 768 },
+      hasTouch: true,
+      isMobile: false,
+      deviceScaleFactor: 2,
+    });
+    const ipadPage = await ipadCtx.newPage();
+    attachGuards(ipadPage);
+    await ipadPage.goto(`${baseUrl}?lang=de`, { waitUntil: 'networkidle' });
+    const ipadRotate = await ipadPage.evaluate(() => {
+      const el = document.querySelector('[data-role="rotate-prompt"]');
+      return el ? window.getComputedStyle(el).display !== 'none' : false;
+    });
+    assert(!ipadRotate, 'iPad landscape (1024x768) must NOT show phone rotate prompt');
+    await checkViewportIntegrity(ipadPage, 'Hub iPad landscape de');
+    await checkNoButtonOverlaps(ipadPage, '.vg-game-grid', '.vg-game-card', 'Hub iPad grid de');
+    if (opts.screenshots) {
+      await ipadPage.screenshot({ path: path.join(opts.outDir, 'hub-landscape-de.png') });
+    }
+
+    // 4P iPad check on Sea Serpent & Longboat Drums
+    await ipadPage.locator('[data-players="4"]').click();
+    for (const gameId of ['sea-serpent', 'longboat-drums']) {
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8888));
+      await ipadPage.locator(`[data-game-id="${gameId}"]`).click();
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
+      await checkViewportIntegrity(ipadPage, `${gameId} 4P iPad landscape`);
+      await checkHudControlGeometry(ipadPage, {
+        expectPortrait2P: false,
+        label: `${gameId} 4P iPad landscape`,
+      });
+      if (opts.screenshots) {
+        await ipadPage.screenshot({
+          path: path.join(opts.outDir, `game-${gameId}-4p-landscape.png`),
+        });
+      }
+      await ipadPage.locator('[data-action="pause"]').click();
+      await ipadPage.locator('[data-action="home"]').click();
+    }
+    await ipadCtx.close();
+
+    assert(consoleErrors.length === 0, `Console errors:\n  ${consoleErrors.join('\n  ')}`);
+    assert(pageErrors.length === 0, `Page errors:\n  ${pageErrors.join('\n  ')}`);
+    assert(failedRequests.length === 0, `Failed HTTP requests:\n  ${failedRequests.join('\n  ')}`);
+
+    console.log(
+      `PASS: Viking Games QA verified (6 games, ${opts.locales.join('/')}, 1P/2P/4P portrait+landscape, 3-round Cup, Feedback API contract).`,
+    );
+    if (opts.screenshots || opts.filmstripGames.length > 0) {
+      console.log(`Artifacts written to: ${opts.outDir}`);
+    }
+  } finally {
+    try {
+      if (browser) {
+        await browser.close();
+      }
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
+    }
+  }
+}
+
+run().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

@@ -1641,19 +1641,22 @@ body {
     left: calc(8px + var(--vg-safe-left));
     right: calc(8px + var(--vg-safe-right));
     align-items: flex-start;
-    gap: 5px;
+    gap: 4px;
   }
 
   .vg-hud-scores {
-    gap: 4px;
+    gap: 3px;
     flex-wrap: nowrap;
+    min-width: 0;
+    flex-shrink: 1;
     padding-top: 5px;
   }
 
   .vg-score-chip {
-    padding: 3px 5px;
-    gap: 3px;
-    font-size: 0.76rem;
+    padding: 2px 4px;
+    gap: 2px;
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
   }
 
   .vg-leader-crown {
@@ -1663,7 +1666,8 @@ body {
   }
 
   .vg-hud-actions {
-    gap: 5px;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .vg-hud-btn {
@@ -1700,17 +1704,17 @@ body {
   }
 
   .vg-hud-timer {
-    padding: 3px 9px;
-    font-size: 0.86rem;
-    min-width: 44px;
+    padding: 3px 6px;
+    font-size: 0.82rem;
+    min-width: 38px;
   }
 
   .vg-hud-timer-wrap {
     flex-direction: column;
     align-items: center;
     gap: 3px;
-    width: 46px;
-    flex: 0 0 46px;
+    width: 42px;
+    flex: 0 0 42px;
     overflow: visible;
     padding-top: 5px;
   }
