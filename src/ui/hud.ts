@@ -70,16 +70,16 @@ function createNorseDrumArt(): SVGSVGElement {
     });
   }
 
-  // Cheerful wooden drumsticks angled onto the parchment drumhead (animate inward on press)
+  // Wooden drumsticks held from the player's side (handles at bottom, beaters striking upward onto the drumhead)
   const leftStick = add('g', { class: 'vg-drum-stick vg-drum-stick-l' });
-  add('line', { x1: '21', y1: '23', x2: '41', y2: '43', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, leftStick);
-  add('line', { x1: '21', y1: '23', x2: '41', y2: '43', stroke: '#E0A45A', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, leftStick);
-  add('circle', { cx: '42', cy: '44', r: '4.6', fill: '#F6C343', stroke: '#2C2230', 'stroke-width': '2' }, leftStick);
+  add('line', { x1: '20', y1: '81', x2: '41', y2: '53', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, leftStick);
+  add('line', { x1: '20', y1: '81', x2: '41', y2: '53', stroke: '#E0A45A', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, leftStick);
+  add('circle', { cx: '42', cy: '51', r: '4.6', fill: '#F6C343', stroke: '#2C2230', 'stroke-width': '2' }, leftStick);
 
   const rightStick = add('g', { class: 'vg-drum-stick vg-drum-stick-r' });
-  add('line', { x1: '79', y1: '23', x2: '59', y2: '43', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, rightStick);
-  add('line', { x1: '79', y1: '23', x2: '59', y2: '43', stroke: '#F4E6C8', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, rightStick);
-  add('circle', { cx: '58', cy: '44', r: '4.6', fill: '#9CDCF4', stroke: '#2C2230', 'stroke-width': '2' }, rightStick);
+  add('line', { x1: '80', y1: '81', x2: '59', y2: '53', stroke: '#2C2230', 'stroke-width': '7', 'stroke-linecap': 'round' }, rightStick);
+  add('line', { x1: '80', y1: '81', x2: '59', y2: '53', stroke: '#F4E6C8', 'stroke-width': '3.6', 'stroke-linecap': 'round' }, rightStick);
+  add('circle', { cx: '58', cy: '51', r: '4.6', fill: '#9CDCF4', stroke: '#2C2230', 'stroke-width': '2' }, rightStick);
 
   return svg;
 }

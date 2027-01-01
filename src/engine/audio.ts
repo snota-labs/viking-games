@@ -213,15 +213,7 @@ export class NorseAudioEngine {
         break;
       }
       case 'drum': {
-        const base = event.hand === 'right' ? 148 : 118;
-        const vol = event.quality === 'perfect' ? 0.26 : event.quality === 'good' ? 0.2 : 0.11;
-        // Deep parchment drumhead thump + crisp carved oak rim overtone
-        this.tone(ctx, base, base * 0.55, 0.13, 'sine', vol);
-        this.tone(ctx, base * 2.35, base * 1.15, 0.045, 'triangle', vol * 0.34);
-        this.noiseBurst(ctx, 0.028, 1650, vol * 0.22);
-        if (event.quality === 'perfect') {
-          this.tone(ctx, 640, 760, 0.08, 'triangle', 0.12);
-        }
+        this.playNorseDrum(ctx, event.hand, event.quality, Boolean(event.isBot));
         break;
       }
       case 'bonk': {
@@ -267,6 +259,103 @@ export class NorseAudioEngine {
         this.tone(ctx, 300, 190, 0.15, 'triangle', 0.14);
         break;
       }
+    }
+  }
+
+  private playNorseDrum(
+    ctx: AudioContext,
+    hand: 'left' | 'right',
+    quality: 'perfect' | 'good' | 'miss',
+    isBot: boolean,
+  ): void {
+    const now = ctx.currentTime;
+    // Distinct musical fifth tuning: Left (press) = deep resonant bass "DUM", Right (release) = crisp taut "TAK"
+    const isLeft = hand === 'left';
+    const bodyFreq = isLeft ? 112 : 168;
+    const attackFreq = isLeft ? 182 : 268;
+    const tailFreq = isLeft ? 96 : 150;
+    const botScale = isBot ? 0.22 : 1;
+
+    if (quality === 'miss') {
+      // Muted, damped edge thud
+      const vol = 0.11 * botScale;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bodyFreq * 0.85, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(48, bodyFreq * 0.52), now + 0.085);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+      this.noiseBurst(ctx, 0.022, isLeft ? 520 : 880, vol * 0.45);
+      return;
+    }
+
+    const isPerfect = quality === 'perfect';
+    const vol = (isPerfect ? 0.28 : 0.21) * botScale;
+    const bodyDecay = (isLeft ? 0.22 : 0.175) * (isPerfect ? 1.08 : 0.88);
+
+    // 1. Primary taut rawhide drumhead body with fast 2ms strike & realistic skin pitch settle
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime(attackFreq, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(bodyFreq, now + (isLeft ? 0.032 : 0.024));
+    bodyOsc.frequency.exponentialRampToValueAtTime(tailFreq, now + bodyDecay);
+
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.linearRampToValueAtTime(vol, now + 0.0025);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + bodyDecay);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + bodyDecay + 0.02);
+
+    // 2. Authentic circular-membrane (1,1) mode overtone (~1.59x fundamental, warm acoustic resonance)
+    const modeOsc = ctx.createOscillator();
+    const modeGain = ctx.createGain();
+    const modeDecay = isLeft ? 0.085 : 0.075;
+    modeOsc.type = 'triangle';
+    modeOsc.frequency.setValueAtTime(bodyFreq * 1.72, now);
+    modeOsc.frequency.exponentialRampToValueAtTime(bodyFreq * 1.59, now + modeDecay);
+
+    modeGain.gain.setValueAtTime(0.0001, now);
+    modeGain.gain.linearRampToValueAtTime(vol * (isLeft ? 0.34 : 0.42), now + 0.002);
+    modeGain.gain.exponentialRampToValueAtTime(0.0001, now + modeDecay);
+
+    modeOsc.connect(modeGain);
+    modeGain.connect(ctx.destination);
+    modeOsc.start(now);
+    modeOsc.stop(now + modeDecay + 0.015);
+
+    // 3. Tactile drumstick beater / carved oak rim attack transient
+    this.noiseBurst(
+      ctx,
+      isLeft ? 0.024 : 0.018,
+      isLeft ? 780 : 1950,
+      vol * (isLeft ? 0.32 : 0.38),
+    );
+
+    // 4. Subtle crisp oak hoop knock on Perfect hits (preserves distinct left/right drum pitch!)
+    if (isPerfect && !isBot) {
+      const rimOsc = ctx.createOscillator();
+      const rimGain = ctx.createGain();
+      const rimFreq = isLeft ? 336 : 504;
+      rimOsc.type = 'triangle';
+      rimOsc.frequency.setValueAtTime(rimFreq, now);
+      rimOsc.frequency.exponentialRampToValueAtTime(rimFreq * 0.86, now + 0.048);
+      rimGain.gain.setValueAtTime(0.0001, now);
+      rimGain.gain.linearRampToValueAtTime(0.075, now + 0.002);
+      rimGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+      rimOsc.connect(rimGain);
+      rimGain.connect(ctx.destination);
+      rimOsc.start(now);
+      rimOsc.stop(now + 0.06);
     }
   }
 

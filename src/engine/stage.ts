@@ -88,8 +88,16 @@ export class CanvasStage {
   }
 
   resize(): StageMetrics {
-    const cssWidth = Math.max(320, Math.round(window.innerWidth || this.canvas.clientWidth || 1024));
-    const cssHeight = Math.max(320, Math.round(window.innerHeight || this.canvas.clientHeight || 768));
+    const clientW = this.canvas.clientWidth;
+    const clientH = this.canvas.clientHeight;
+    const cssWidth = Math.max(
+      320,
+      Math.round((clientW >= 200 ? clientW : 0) || window.innerWidth || 1024),
+    );
+    const cssHeight = Math.max(
+      320,
+      Math.round((clientH >= 200 ? clientH : 0) || window.innerHeight || 768),
+    );
     const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
     const pixelW = Math.round(cssWidth * dpr);
