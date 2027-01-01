@@ -112,12 +112,77 @@ function drawGoalNet(
   ctx.restore();
 }
 
+function drawFjordRinkSurround(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  frenzy: boolean,
+  rotatedArena: boolean,
+): void {
+  const cx = ARENA_WIDTH / 2;
+  const cy = ARENA_HEIGHT / 2;
+  const w = RINK_RIGHT - RINK_LEFT;
+  const h = RINK_BOTTOM - RINK_TOP;
+
+  ctx.save();
+
+  // Full-viewport top-down glacial arctic fjord water surrounding the frozen wooden rink
+  const waterGrad = ctx.createRadialGradient(cx, cy, 240, cx, cy, 1180);
+  if (frenzy) {
+    waterGrad.addColorStop(0, '#2F88C2');
+    waterGrad.addColorStop(0.55, '#1F629B');
+    waterGrad.addColorStop(1, '#144170');
+  } else {
+    waterGrad.addColorStop(0, '#2A7DB8');
+    waterGrad.addColorStop(0.55, '#1B558B');
+    waterGrad.addColorStop(1, '#113A66');
+  }
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(-2400, -2400, 6000, 6000);
+
+  // Upright horizontal arctic fjord wavelets (always horizontal on screen, even in portrait)
+  ctx.save();
+  if (rotatedArena) {
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 2);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.strokeStyle = frenzy
+    ? 'rgba(255, 236, 174, 0.19)'
+    : 'rgba(216, 241, 252, 0.17)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let row = -12; row <= 20; row++) {
+    const baseY = cy + row * 80;
+    const shift = Math.sin(timeSec * 1.1 + row * 0.85) * 24;
+    for (let col = -6; col <= 7; col++) {
+      const x = cx + col * 174 + ((row & 1) * 87) + shift - 20;
+      const waveLen = 36 + (((row * 5 + col * 3) & 3) * 10);
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.quadraticCurveTo(x + waveLen * 0.5, baseY - 6, x + waveLen, baseY);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Soft glacial ice-shelf reflection halo grounding the wooden rink boards into the fjord
+  ctx.fillStyle = 'rgba(130, 218, 246, 0.22)';
+  ctx.beginPath();
+  ctx.roundRect(RINK_LEFT - 26, RINK_TOP - 24, w + 52, h + 50, RINK_CORNER_R + 22);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawIceRink(
   ctx: CanvasRenderingContext2D,
   state: FjordHockeyState,
   timeSec: number,
+  rotatedArena: boolean,
   art: NorseArt,
 ): void {
+  drawFjordRinkSurround(ctx, timeSec, state.frenzy, rotatedArena);
+
   const w = RINK_RIGHT - RINK_LEFT;
   const h = RINK_BOTTOM - RINK_TOP;
   const cx = ARENA_WIDTH / 2;
@@ -481,7 +546,7 @@ export function renderFjordHockey(
   view: RenderView,
   art: NorseArt,
 ): void {
-  drawIceRink(ctx, state, view.timeSec, art);
+  drawIceRink(ctx, state, view.timeSec, view.rotatedArena, art);
 
   for (const bumper of state.bumpers) {
     drawBumperStar(ctx, bumper, view.timeSec, art);

@@ -612,6 +612,140 @@ function drawPlatterItems(
   }
 }
 
+function drawFeastHallFloor(
+  ctx: CanvasRenderingContext2D,
+  frenzy: boolean,
+  timeSec: number,
+): void {
+  ctx.save();
+
+  // Warm sunlit Nordic Feast Hall timber floor covering full viewport (portrait, landscape, ultrawide)
+  const floorGrad = ctx.createRadialGradient(
+    FEAST_PLATTER_CX,
+    FEAST_PLATTER_CY,
+    80,
+    FEAST_PLATTER_CX,
+    FEAST_PLATTER_CY,
+    980,
+  );
+  if (frenzy) {
+    floorGrad.addColorStop(0, '#A56C3E');
+    floorGrad.addColorStop(0.45, '#824F2A');
+    floorGrad.addColorStop(1, '#583219');
+  } else {
+    floorGrad.addColorStop(0, '#966037');
+    floorGrad.addColorStop(0.48, '#774726');
+    floorGrad.addColorStop(1, '#4E2C16');
+  }
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(-2400, -2400, 6000, 6000);
+
+  // Subtle horizontal honey-oak floorboard planks with staggered joints
+  const plankH = 68;
+  for (let row = -32; row <= 44; row++) {
+    const py = row * plankH;
+    const tone = ((row % 3) + 3) % 3;
+    if (tone === 0) {
+      ctx.fillStyle = 'rgba(255, 232, 192, 0.045)';
+      ctx.fillRect(-2400, py, 6000, plankH);
+    } else if (tone === 2) {
+      ctx.fillStyle = 'rgba(40, 20, 10, 0.065)';
+      ctx.fillRect(-2400, py, 6000, plankH);
+    }
+
+    // Plank seam
+    ctx.strokeStyle = 'rgba(44, 24, 14, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-2400, py);
+    ctx.lineTo(3600, py);
+    ctx.stroke();
+
+    // Soft top highlight along plank edge
+    ctx.strokeStyle = 'rgba(255, 236, 205, 0.07)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-2400, py + 2);
+    ctx.lineTo(3600, py + 2);
+    ctx.stroke();
+
+    // Staggered vertical plank joints
+    const offset = ((row * 173) % 360 + 360) % 360;
+    ctx.strokeStyle = 'rgba(44, 24, 14, 0.18)';
+    ctx.lineWidth = 1.8;
+    for (let jx = -2160 + offset; jx <= 3240; jx += 360) {
+      ctx.beginPath();
+      ctx.moveTo(jx, py);
+      ctx.lineTo(jx, py + plankH);
+      ctx.stroke();
+    }
+  }
+
+  // Gentle warm hearth-glow ambience pulsing softly during Fjord Frenzy
+  const glowAlpha = frenzy ? 0.2 + Math.sin(timeSec * 6) * 0.06 : 0.12;
+  const hearthGrad = ctx.createRadialGradient(
+    FEAST_PLATTER_CX,
+    FEAST_PLATTER_CY,
+    40,
+    FEAST_PLATTER_CX,
+    FEAST_PLATTER_CY,
+    540,
+  );
+  hearthGrad.addColorStop(0, `rgba(255, 224, 150, ${glowAlpha.toFixed(3)})`);
+  hearthGrad.addColorStop(1, 'rgba(255, 224, 150, 0)');
+  ctx.fillStyle = hearthGrad;
+  ctx.fillRect(-1000, -1000, 3000, 2600);
+
+  // Woven Nordic feast-hall hearth rug grounded beneath the banquet table
+  // Soft rug floor shadow
+  ctx.beginPath();
+  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 14, 434, 252, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(32, 16, 10, 0.34)';
+  ctx.fill();
+
+  // Outer berry-crimson woven wool border
+  ctx.beginPath();
+  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 8, 430, 246, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#8F3340';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Golden stitched trim ring
+  ctx.beginPath();
+  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 8, 408, 228, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = frenzy ? PALETTE.goldLight : PALETTE.gold;
+  ctx.lineWidth = 4;
+  ctx.setLineDash([16, 10]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Warm woven cream-linen rug center (clean desaturated backdrop behind Vikings & table)
+  ctx.beginPath();
+  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 8, 392, 214, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#E8D8BC';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(110, 68, 38, 0.35)';
+  ctx.stroke();
+
+  // Subtle decorative Nordic diamond weave inside the cream rug
+  ctx.strokeStyle = 'rgba(154, 96, 56, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 8, 358, 188, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Soft ambient floor shadow beneath banquet table legs
+  ctx.beginPath();
+  ctx.roundRect(222, 192, 556, 276, 36);
+  ctx.fillStyle = 'rgba(44, 24, 16, 0.24)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawVikingSeats(
   ctx: CanvasRenderingContext2D,
   art: NorseArt,
@@ -631,6 +765,21 @@ function drawVikingSeats(
           : state.phase === 'reveal'
             ? 'focused'
             : 'happy';
+
+    // Grounded floor shadow & cozy round wooden Viking bench stool beneath each seat
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y + 38, 44, 16, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34, 18, 12, 0.28)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y + 30, 38, 13, 0, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.woodPine;
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+    ctx.restore();
 
     // Viking avatar
     art.drawVikingAvatar(ctx, {
@@ -730,16 +879,8 @@ export function renderFeastGrab(
 ): void {
   const t = view.timeSec;
 
-  // Soft sunlit Nordic feast hall rug / wooden floor medallion underneath table
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(FEAST_PLATTER_CX, FEAST_PLATTER_CY + 8, 435, 250, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 247, 230, 0.22)';
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(255, 247, 230, 0.42)';
-  ctx.stroke();
-  ctx.restore();
+  // Full-viewport cozy Nordic Feast Hall wooden floor & woven Scandinavian hearth rug
+  drawFeastHallFloor(ctx, state.frenzy, t);
 
   // Banquet table + platter
   drawBanquetTable(ctx, art, state.frenzy, t);

@@ -76,58 +76,146 @@ function drawTargetBayEnvironment(
   frenzy: boolean,
   timeSec: number,
 ): void {
-  // Sunlit water bay boundary & sparkling range lanes
   ctx.save();
-  const bayGrad = ctx.createLinearGradient(0, AXE_BAY_TOP_Y - 12, 0, 495);
-  bayGrad.addColorStop(0, 'rgba(43, 108, 176, 0.42)');
-  bayGrad.addColorStop(0.5, 'rgba(59, 130, 196, 0.30)');
-  bayGrad.addColorStop(1, 'rgba(43, 108, 176, 0.45)');
-  ctx.fillStyle = bayGrad;
-  ctx.beginPath();
-  ctx.roundRect(26, AXE_BAY_TOP_Y - 8, ARENA_WIDTH - 52, 434, 24);
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = frenzy ? PALETTE.gold : 'rgba(216, 241, 252, 0.45)';
-  ctx.stroke();
 
-  // Subtle horizontal wave lane guides for the 3 target rows
-  ctx.strokeStyle = 'rgba(216, 241, 252, 0.25)';
-  ctx.lineWidth = 2.5;
-  ctx.setLineDash([14, 16]);
+  // 1. Full-viewport top-down sunlit Nordic fjord harbor water (matches Shield Bash & Longboat Drums)
+  const waterGrad = ctx.createRadialGradient(
+    ARENA_WIDTH * 0.5,
+    260,
+    70,
+    ARENA_WIDTH * 0.5,
+    300,
+    1120,
+  );
+  if (frenzy) {
+    waterGrad.addColorStop(0, '#56CAE8');
+    waterGrad.addColorStop(0.38, '#3294CE');
+    waterGrad.addColorStop(0.74, '#216AA6');
+    waterGrad.addColorStop(1, '#164A7E');
+  } else {
+    waterGrad.addColorStop(0, '#46B9DD');
+    waterGrad.addColorStop(0.38, '#2B85BE');
+    waterGrad.addColorStop(0.74, '#1E5E97');
+    waterGrad.addColorStop(1, '#144372');
+  }
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(-2400, -2400, 6000, 6000);
+
+  // 2. Organic curved sunlit water caustic wavelets across the fjord harbor expanse
+  ctx.strokeStyle = frenzy
+    ? 'rgba(255, 236, 174, 0.25)'
+    : 'rgba(216, 241, 252, 0.20)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let row = -12; row <= 22; row++) {
+    const baseY = 48 + row * 76;
+    const shift = Math.sin(timeSec * 1.15 + row * 0.85) * 26;
+    for (let col = -5; col <= 11; col++) {
+      const x = col * 170 + ((row & 1) * 85) + shift - 20;
+      const waveLen = 36 + (((row * 5 + col * 3) & 3) * 11);
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.quadraticCurveTo(x + waveLen * 0.5, baseY - 6, x + waveLen, baseY);
+      ctx.stroke();
+    }
+  }
+
+  // 3. Soft shimmering horizontal current guides along the 3 target lanes
+  ctx.strokeStyle = frenzy
+    ? 'rgba(255, 236, 174, 0.24)'
+    : 'rgba(216, 241, 252, 0.24)';
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash([18, 22]);
+  ctx.lineDashOffset = -timeSec * 14;
   for (const ly of [142, 250, 365]) {
     ctx.beginPath();
-    ctx.moveTo(64, ly + 18);
-    ctx.lineTo(ARENA_WIDTH - 64, ly + 18);
+    ctx.moveTo(64, ly + 22);
+    ctx.lineTo(ARENA_WIDTH - 64, ly + 22);
     ctx.stroke();
   }
   ctx.setLineDash([]);
 
-  // Wooden harbor buoy posts marking range left/right borders
+  // 4. Floating timber harbor boom logs & mooring ropes flanking the left/right bay boundaries
   for (const bx of [46, ARENA_WIDTH - 46]) {
+    // Submerged shadow under floating timber log
+    ctx.fillStyle = 'rgba(14, 38, 68, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(bx - 10, 128, 20, 266, 9);
+    ctx.fill();
+
+    // Soft water foam beside log
+    ctx.strokeStyle = 'rgba(216, 241, 252, 0.42)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(bx - 13, 124, 26, 268, 11);
+    ctx.stroke();
+
+    // Connecting nautical rope between harbor buoy posts
+    ctx.strokeStyle = PALETTE.woodBirch;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(bx, 136);
+    ctx.lineTo(bx, 386);
+    ctx.stroke();
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx - 3, 136);
+    ctx.lineTo(bx - 3, 386);
+    ctx.moveTo(bx + 3, 136);
+    ctx.lineTo(bx + 3, 386);
+    ctx.stroke();
+
+    // Wooden harbor buoy posts marking range left/right borders
     for (const by of [142, 250, 365]) {
       const bob = Math.sin(timeSec * 3.2 + by * 0.05) * 2.5;
       // Water ripple around post
       ctx.beginPath();
-      ctx.ellipse(bx, by + 20, 16, 6, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(216, 241, 252, 0.55)';
-      ctx.lineWidth = 2;
+      ctx.ellipse(bx, by + 20, 18, 7, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(216, 241, 252, 0.62)';
+      ctx.lineWidth = 2.2;
       ctx.stroke();
       // Wooden range post
       ctx.fillStyle = PALETTE.woodPine;
       ctx.strokeStyle = PALETTE.outline;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(bx - 8, by - 14 + bob, 16, 34, 5);
+      ctx.roundRect(bx - 9, by - 14 + bob, 18, 34, 5);
       ctx.fill();
       ctx.stroke();
-      // Red/gold painted buoy cap
-      ctx.fillStyle = by === 142 ? PALETTE.gold : PALETTE.parchment;
+      // Gold/cream painted buoy cap
+      ctx.fillStyle = by === 142 || frenzy ? PALETTE.gold : PALETTE.parchment;
       ctx.beginPath();
-      ctx.roundRect(bx - 9, by - 16 + bob, 18, 9, 4);
+      ctx.roundRect(bx - 10, by - 16 + bob, 20, 9, 4);
       ctx.fill();
       ctx.stroke();
     }
   }
+
+  // 5. Soft submerged water shadow + lapping foam along the Viking pier edge
+  ctx.fillStyle = 'rgba(14, 38, 68, 0.34)';
+  ctx.beginPath();
+  ctx.roundRect(38, 480, ARENA_WIDTH - 76, 36, 16);
+  ctx.fill();
+
+  const foamPulse = 0.45 + Math.sin(timeSec * 2.6) * 0.14;
+  ctx.strokeStyle = `rgba(216, 241, 252, ${foamPulse.toFixed(3)})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(54, 486);
+  ctx.lineTo(ARENA_WIDTH - 54, 486);
+  ctx.stroke();
+
+  if (frenzy) {
+    // Subtle golden harbor edge glow during Fjord Frenzy
+    const glow = 0.25 + Math.sin(timeSec * 7) * 0.12;
+    ctx.strokeStyle = `rgba(246, 195, 67, ${glow.toFixed(3)})`;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.roundRect(30, AXE_BAY_TOP_Y - 4, ARENA_WIDTH - 60, 412, 22);
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -146,6 +234,12 @@ function drawWoodenTarget(
   ctx.save();
   ctx.translate(target.x, target.y);
   ctx.scale(scale, scale);
+
+  // Submerged water shadow grounding every floating target into the fjord harbor
+  ctx.beginPath();
+  ctx.ellipse(0, r + 15, r * 1.05, 12, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(14, 38, 68, 0.30)';
+  ctx.fill();
 
   // Floating wooden wave raft / wooden piling underneath target
   if (target.kind === 'shield') {
@@ -590,7 +684,30 @@ export function renderAxeTossCardArt(
   h: number,
   art: NorseArt,
 ): void {
-  art.drawFjordBackdrop(ctx, w, h, 3.2);
+  // Cohesive top-down sunlit fjord harbor water matching in-game bay
+  const waterGrad = ctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+  waterGrad.addColorStop(0, '#46B9DD');
+  waterGrad.addColorStop(0.58, '#2A84BD');
+  waterGrad.addColorStop(1, '#164A7E');
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(216, 241, 252, 0.26)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (const [rx, ry, len] of [
+    [w * 0.08, h * 0.22, 24],
+    [w * 0.76, h * 0.26, 22],
+    [w * 0.12, h * 0.78, 26],
+    [w * 0.74, h * 0.82, 24],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.quadraticCurveTo(rx + len * 0.5, ry - 4, rx + len, ry);
+    ctx.stroke();
+  }
+  ctx.restore();
 
   // Wooden fjord post & concentric painted wooden bullseye shield (strictly non-violent target practice!)
   const cx = w * 0.5;
