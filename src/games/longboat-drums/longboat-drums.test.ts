@@ -15,6 +15,7 @@ import {
   WORLD_FINISH_X,
   boatWorldX,
   computeDrumHudLayout,
+  computeOarPose,
   computeRenderCamera,
   expectedHandForBeat,
   longboatDrumsGame,
@@ -410,14 +411,15 @@ describe('Longboat Drums mini-game', () => {
     expect(p1Portrait.bars[0]!.rotated180).toBe(false);
     expect(p1Portrait.bars[0]!.centerY).toBeGreaterThan(portraitBounds.bottom - 90);
 
-    // 2P portrait: P1 bottom upright, P2 top rotated 180° right beside P2's rotated drum
+    // 2P portrait: P1 bottom upright, P2 top rotated 180° right beside P2's rotated drum, lanes centered symmetrically
     const p2Portrait = computeDrumHudLayout([{ seatIndex: 0 }, { seatIndex: 1 }], true, portraitBounds);
     expect(p2Portrait.bars).toHaveLength(2);
     expect(p2Portrait.bars[0]!.rotated180).toBe(false);
     expect(p2Portrait.bars[0]!.centerY).toBeGreaterThan(portraitBounds.bottom - 90);
     expect(p2Portrait.bars[1]!.rotated180).toBe(true);
     expect(p2Portrait.bars[1]!.centerY).toBeLessThan(portraitBounds.top + 90);
-    expect(p2Portrait.progressStripY).toBeGreaterThan(p2Portrait.bars[1]!.centerY + p2Portrait.bars[1]!.barH / 2);
+    const expectedMidY = (p2Portrait.bars[0]!.centerY + p2Portrait.bars[1]!.centerY) * 0.5;
+    expect(Math.abs(p2Portrait.screenFocusY - expectedMidY)).toBeLessThan(1);
 
     // 2P landscape: side-by-side non-overlapping bottom-left & bottom-right bars
     const p2Landscape = computeDrumHudLayout([{ seatIndex: 0 }, { seatIndex: 1 }], false, landscapeBounds);
@@ -439,6 +441,42 @@ describe('Longboat Drums mini-game', () => {
       landscapeBounds,
     );
     expect(p4Landscape.bars).toHaveLength(4);
+  });
+
+  it('rows oars forward-propelling: submerged drive pulls backward (-X), aerial recovery swings forward (+X)', () => {
+    // Catch: forward reach (+X), entering water
+    const catchPose = computeOarPose(0);
+    expect(catchPose.sweepNorm).toBeCloseTo(1, 5);
+    expect(catchPose.submerged).toBeCloseTo(0, 5);
+
+    // Mid-drive (0 < phase < PI): deeply submerged and sweeping backward (-X) to push water astern
+    let prevSweep = catchPose.sweepNorm;
+    for (let step = 1; step < 16; step++) {
+      const phase = (step / 16) * Math.PI;
+      const pose = computeOarPose(phase);
+      expect(pose.submerged).toBeGreaterThan(0);
+      expect(pose.lift).toBe(0);
+      expect(pose.sweepVelocity).toBeLessThan(0);
+      expect(pose.sweepNorm).toBeLessThan(prevSweep);
+      prevSweep = pose.sweepNorm;
+    }
+
+    // Finish / extraction: rear reach (-X), exiting water
+    const finishPose = computeOarPose(Math.PI);
+    expect(finishPose.sweepNorm).toBeCloseTo(-1, 5);
+    expect(finishPose.submerged).toBeCloseTo(0, 5);
+
+    // Recovery (PI < phase < 2*PI): lifted clearly out of water and swinging forward (+X)
+    prevSweep = finishPose.sweepNorm;
+    for (let step = 1; step < 16; step++) {
+      const phase = Math.PI + (step / 16) * Math.PI;
+      const pose = computeOarPose(phase);
+      expect(pose.submerged).toBe(0);
+      expect(pose.lift).toBeGreaterThan(0);
+      expect(pose.sweepVelocity).toBeGreaterThan(0);
+      expect(pose.sweepNorm).toBeGreaterThan(prevSweep);
+      prevSweep = pose.sweepNorm;
+    }
   });
 
   it(

@@ -169,7 +169,7 @@ export function computeCameraTarget(boats: readonly LongboatSeat[]): { camX: num
       }
     }
 
-    // Smoothly glide the checkered finish banner + gold flags into view during the final approach
+    // Smoothly glide the Viking finish flag gate into view during the final approach
     const finishWeight = smoothstep(740, 340, WORLD_FINISH_X - heroX);
     if (finishWeight > 0) {
       const finishGoal = WORLD_FINISH_X + 115;
@@ -851,17 +851,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       art,
     );
 
-    // 4. Screen-space Top Mini-Race Progress Strip (all 4 Viking pips racing toward checkered flag)
-    drawRaceProgressStrip(
-      ctx,
-      state.boats,
-      isPortrait,
-      hudLayout.progressStripY,
-      hudLayout.progressStripW,
-      art,
-    );
-
-    // 5. Control-adjacent Rhythm Drum Bars for every human player (1P–4P, portrait & landscape)
+    // 4. Control-adjacent Rhythm Drum Bars for every human player (1P–4P, portrait & landscape)
     for (const bar of hudLayout.bars) {
       const boat = state.boats[bar.seatIndex];
       if (!boat) continue;
@@ -898,24 +888,31 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       ctx.stroke();
     }
 
-    // Mini colorful Viking longboat with bold oars cruising across the fjord
+    // Mini colorful Viking longboat with forward-catching oars and organic seafoam wake
     const cx = w * 0.54;
     const cy = h * 0.6;
-    ctx.strokeStyle = 'rgba(216, 241, 252, 0.78)';
+    ctx.strokeStyle = 'rgba(232, 249, 255, 0.78)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(cx - 58, cy + 8);
-    ctx.lineTo(cx - 26, cy + 8);
+    ctx.moveTo(cx - 26, cy + 12);
+    ctx.quadraticCurveTo(cx - 46, cy + 15, cx - 64, cy + 20);
+    ctx.moveTo(cx - 28, cy + 5);
+    ctx.quadraticCurveTo(cx - 44, cy + 2, cx - 58, cy - 3);
     ctx.stroke();
 
-    // Bold oars dipping into water
+    // Bold oars reaching forward to catch & pull through water
     for (let o = 0; o < 3; o++) {
       const ox = cx - 18 + o * 16;
+      ctx.beginPath();
+      ctx.ellipse(ox + 6, cy + 24, 6, 2.5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(232, 249, 255, 0.65)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
       ctx.strokeStyle = PALETTE.outline;
       ctx.lineWidth = 5;
       ctx.beginPath();
       ctx.moveTo(ox, cy + 6);
-      ctx.lineTo(ox - 6, cy + 24);
+      ctx.lineTo(ox + 6, cy + 24);
       ctx.stroke();
       ctx.strokeStyle = PALETTE.woodBirch;
       ctx.lineWidth = 2.6;
@@ -1283,37 +1280,180 @@ function drawFjordRaceCourse(
     }
   }
 
-  // Festive checkered Finish Banner spanning all 4 lanes!
-  if (WORLD_FINISH_X >= visibleMinX - 100 && WORLD_FINISH_X <= visibleMaxX + 100) {
-    const checkerSize = 14;
-    const cols = 2;
-    const rows = Math.floor((bottomY - topY) / checkerSize);
-    const bannerTop = topY;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? PALETTE.parchment : PALETTE.outline;
-        ctx.fillRect(
-          WORLD_FINISH_X + c * checkerSize,
-          bannerTop + r * checkerSize,
-          checkerSize,
-          checkerSize,
-        );
-      }
-    }
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.lineWidth = 2.8;
-    ctx.strokeRect(WORLD_FINISH_X, bannerTop, cols * checkerSize, rows * checkerSize);
+  // Norse Fjord Finish Gate: floating Viking flagposts, nautical pennant line & gilded buoys
+  if (WORLD_FINISH_X >= visibleMinX - 110 && WORLD_FINISH_X <= visibleMaxX + 120) {
+    const gateTop = topY - 8;
+    const gateBottom = bottomY + 8;
 
-    // Fluttering golden Norse finish flags at top & bottom posts
-    for (const fy of [bannerTop - 4, bannerTop + rows * checkerSize + 4]) {
-      const wave = Math.sin(timeSec * 6.5 + fy) * 5;
+    // Gentle sunlit water sheen beneath the finish threshold
+    const sheenGrad = ctx.createLinearGradient(WORLD_FINISH_X - 14, 0, WORLD_FINISH_X + 18, 0);
+    sheenGrad.addColorStop(0, 'rgba(255, 247, 230, 0)');
+    sheenGrad.addColorStop(0.5, 'rgba(255, 247, 230, 0.2)');
+    sheenGrad.addColorStop(1, 'rgba(255, 247, 230, 0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(WORLD_FINISH_X - 14, gateTop, 32, gateBottom - gateTop);
+
+    // Floating nautical braided rope stretched between top & bottom Viking flagposts
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 5.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(WORLD_FINISH_X, gateTop);
+    ctx.lineTo(WORLD_FINISH_X, gateBottom);
+    ctx.stroke();
+
+    ctx.strokeStyle = PALETTE.woodBirch;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(WORLD_FINISH_X, gateTop);
+    ctx.lineTo(WORLD_FINISH_X, gateBottom);
+    ctx.stroke();
+
+    // Festive mini Norse bunting pennants fluttering in the fjord breeze along the rope
+    // (stop above the bottom flagpole finial so the grand bottom Viking banner stays unobstructed)
+    const pennantColors = [PALETTE.gold, '#D9463E', PALETTE.parchment] as const;
+    const pennantStep = 28;
+    let pIdx = 0;
+    for (let py = gateTop + 22; py <= gateBottom - 58; py += pennantStep) {
+      const flutter = Math.sin(timeSec * 6.8 + py * 0.045) * 3.2;
       ctx.beginPath();
-      ctx.moveTo(WORLD_FINISH_X + 14, fy);
-      ctx.lineTo(WORLD_FINISH_X + 48, fy - 9 + wave);
-      ctx.lineTo(WORLD_FINISH_X + 38, fy + 8 + wave);
+      ctx.moveTo(WORLD_FINISH_X + 1, py - 6.5);
+      ctx.lineTo(WORLD_FINISH_X + 17, py + flutter);
+      ctx.lineTo(WORLD_FINISH_X + 1, py + 6.5);
       ctx.closePath();
+      ctx.fillStyle = pennantColors[pIdx % pennantColors.length]!;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+      pIdx += 1;
+    }
+
+    // Gilded wooden buoys marking each lane divider along the finish rope
+    for (let i = 0; i < 3; i++) {
+      const divY = (LANE_YS[i]! + LANE_YS[i + 1]!) / 2;
+      const bob = Math.sin(timeSec * 3.1 + i * 1.4) * 2.2;
+      ctx.beginPath();
+      ctx.ellipse(WORLD_FINISH_X, divY + bob + 2.5, 13, 5.5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(232, 249, 255, 0.52)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(WORLD_FINISH_X, divY + bob, 8.2, 0, Math.PI * 2);
       ctx.fillStyle = PALETTE.gold;
       ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(WORLD_FINISH_X - 2, divY + bob - 2, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+    }
+
+    // Two grand carved wooden Viking Flagposts with billowing crimson-and-gold swallowtail banners
+    for (const [postIdx, postY] of [
+      [0, gateTop],
+      [1, gateBottom],
+    ] as const) {
+      const bob = Math.sin(timeSec * 2.6 + postIdx * 2.1) * 2.2;
+      const baseY = postY + bob;
+      const poleTopY = baseY - 46;
+      const waveA = Math.sin(timeSec * 6.2 + postIdx * 1.7) * 4.2;
+      const waveB = Math.sin(timeSec * 6.2 + postIdx * 1.7 - 1.2) * 5.8;
+
+      // Floating timber-ring buoy base & water ripple
+      ctx.beginPath();
+      ctx.ellipse(WORLD_FINISH_X, baseY + 4, 21, 8.5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(232, 249, 255, 0.58)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(WORLD_FINISH_X, baseY + 1, 14, 7.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.woodPine;
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+
+      // Billowing Nordic swallowtail banner (crimson + golden Scandinavian cross trim)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(WORLD_FINISH_X + 2, poleTopY + 5);
+      ctx.quadraticCurveTo(
+        WORLD_FINISH_X + 25,
+        poleTopY + 1 + waveA,
+        WORLD_FINISH_X + 52,
+        poleTopY + 4 + waveB,
+      );
+      ctx.lineTo(WORLD_FINISH_X + 41, poleTopY + 16 + waveB * 0.85);
+      ctx.lineTo(WORLD_FINISH_X + 52, poleTopY + 28 + waveB);
+      ctx.quadraticCurveTo(
+        WORLD_FINISH_X + 25,
+        poleTopY + 25 + waveA,
+        WORLD_FINISH_X + 2,
+        poleTopY + 27,
+      );
+      ctx.closePath();
+      ctx.fillStyle = '#D9463E';
+      ctx.fill();
+
+      // Golden horizontal Norse banner stripe inside the swallowtail
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 5.4;
+      ctx.beginPath();
+      ctx.moveTo(WORLD_FINISH_X + 2, poleTopY + 16);
+      ctx.quadraticCurveTo(
+        WORLD_FINISH_X + 24,
+        poleTopY + 13 + waveA,
+        WORLD_FINISH_X + 46,
+        poleTopY + 16 + waveB * 0.85,
+      );
+      ctx.stroke();
+
+      // Vertical gold cross-bar near the hoist
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(WORLD_FINISH_X + 16, poleTopY + 2);
+      ctx.lineTo(WORLD_FINISH_X + 16, poleTopY + 30);
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp dark banner outline
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+      ctx.restore();
+
+      // Carved dark-oak flagpole
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 7.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(WORLD_FINISH_X, baseY + 1);
+      ctx.lineTo(WORLD_FINISH_X, poleTopY);
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE.woodDark;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(WORLD_FINISH_X, baseY + 1);
+      ctx.lineTo(WORLD_FINISH_X, poleTopY);
+      ctx.stroke();
+
+      // Gleaming golden Norse orb finial on top of the pole
+      ctx.beginPath();
+      ctx.arc(WORLD_FINISH_X, poleTopY - 2, 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.gold;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = PALETTE.outline;
       ctx.stroke();
     }
   }
@@ -1337,6 +1477,165 @@ function drawFjordRaceCourse(
   ctx.restore();
 }
 
+export interface OarPose {
+  /** Horizontal reach in [-1, +1]; +1 = forward catch toward bow (+X), -1 = rear finish toward stern (-X). */
+  readonly sweepNorm: number;
+  /** Immersion depth in [0, 1] during the in-water power drive (sin(phase) > 0, sweeping backward -X). */
+  readonly submerged: number;
+  /** Aerial lift height in [0, 1] during the feathered recovery stroke (sin(phase) <= 0, sweeping forward +X). */
+  readonly lift: number;
+  /** Instantaneous horizontal sweep velocity sign: negative (-X) while submerged (pushing water back to propel boat right). */
+  readonly sweepVelocity: number;
+}
+
+/**
+ * Physically accurate forward-rowing oar cycle for a longboat moving left-to-right (+X):
+ * - Catch (phase = 0): blade reaches forward (+X) and enters the water.
+ * - Drive (0 < phase < PI): blade stays submerged (submerged > 0) while pulling BACKWARD (-X) through water.
+ * - Extract (phase = PI): blade exits at the rear (-X) and feathers.
+ * - Recovery (PI < phase < 2*PI): blade lifts clearly into the air (lift > 0) while swinging FORWARD (+X) to catch.
+ */
+export function computeOarPose(phase: number): OarPose {
+  const driveWave = Math.sin(phase);
+  return {
+    sweepNorm: Math.cos(phase),
+    submerged: Math.max(0, driveWave),
+    lift: Math.max(0, -driveWave),
+    sweepVelocity: -driveWave,
+  };
+}
+
+function drawLongboatWaterWake(
+  ctx: CanvasRenderingContext2D,
+  seatIndex: number,
+  speedRatio: number,
+  frenzy: boolean,
+  timeSec: number,
+): void {
+  const wakeLen = 54 + speedRatio * 96 + (frenzy ? 12 : 0);
+  const spread = 17 + speedRatio * 13;
+  const waveSpeed = 7.2 + speedRatio * 4.4;
+  const seed = seatIndex * 1.9;
+
+  ctx.save();
+
+  // 1. Soft dark water-contact shadow grounding the longboat hull in the fjord
+  ctx.beginPath();
+  ctx.ellipse(2, 14, 46, 9.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(10, 38, 74, 0.34)';
+  ctx.fill();
+
+  // 2. Soft feathered Kelvin wake wash (fades smoothly to 0 before the tail — zero hard geometric cone edge)
+  const segments = 7;
+  const upperPts: [number, number][] = [];
+  const lowerPts: [number, number][] = [];
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const x = -28 - u * wakeLen;
+    const swell = Math.sin(u * 7.5 - timeSec * waveSpeed + seed) * (2.2 + u * 4.5);
+    const halfW = 9 + Math.pow(u, 0.78) * spread;
+    upperPts.push([x, 4 - halfW + swell * 0.75]);
+    lowerPts.push([x, 6 + halfW + swell]);
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(18, 12);
+  ctx.quadraticCurveTo(-8, 16, lowerPts[0]![0], lowerPts[0]![1]);
+  for (let i = 1; i < lowerPts.length; i++) {
+    const prev = lowerPts[i - 1]!;
+    const curr = lowerPts[i]!;
+    ctx.quadraticCurveTo((prev[0] + curr[0]) * 0.5, (prev[1] + curr[1]) * 0.5, curr[0], curr[1]);
+  }
+  const lastLower = lowerPts[lowerPts.length - 1]!;
+  const lastUpper = upperPts[upperPts.length - 1]!;
+  ctx.quadraticCurveTo(lastLower[0] - 14, (lastLower[1] + lastUpper[1]) * 0.5, lastUpper[0], lastUpper[1]);
+  for (let i = upperPts.length - 2; i >= 0; i--) {
+    const next = upperPts[i + 1]!;
+    const curr = upperPts[i]!;
+    ctx.quadraticCurveTo((next[0] + curr[0]) * 0.5, (next[1] + curr[1]) * 0.5, curr[0], curr[1]);
+  }
+  ctx.quadraticCurveTo(-8, -5, 18, -2);
+  ctx.closePath();
+
+  const washGrad = ctx.createLinearGradient(-22, 0, -28 - wakeLen * 0.88, 0);
+  washGrad.addColorStop(0, `rgba(186, 238, 255, ${(0.24 + speedRatio * 0.14).toFixed(2)})`);
+  washGrad.addColorStop(0.45, `rgba(164, 226, 250, ${(0.12 + speedRatio * 0.08).toFixed(2)})`);
+  washGrad.addColorStop(0.85, 'rgba(164, 226, 250, 0.02)');
+  washGrad.addColorStop(1, 'rgba(164, 226, 250, 0)');
+  ctx.fillStyle = washGrad;
+  ctx.fill();
+
+  // 3. Staggered, curling Kelvin wavelets peeling outward (distinct arched crests, never one continuous line!)
+  ctx.lineCap = 'round';
+  const waveletCount = 5;
+  for (const side of [-1, 1] as const) {
+    for (let c = 0; c < waveletCount; c++) {
+      const sideOffset = side === 1 ? 0.11 : 0;
+      const u = (c / waveletCount + sideOffset + timeSec * (0.58 + speedRatio * 0.58) + seatIndex * 0.17) % 1;
+      const arcSpan = 0.12 + u * 0.05;
+      const uEnd = Math.min(1, u + arcSpan);
+      const fade = Math.sin(u * Math.PI) * Math.pow(1 - u, 0.75);
+      if (fade <= 0.05) continue;
+
+      const x0 = -28 - u * wakeLen;
+      const x1 = -28 - uEnd * wakeLen;
+      // Curve each wavelet smoothly outward like a curling boat swell
+      const y0 = 5 + side * (8 + Math.pow(u, 0.78) * spread * 0.85);
+      const y1 = 5 + side * (12 + Math.pow(uEnd, 0.78) * spread * 1.15);
+      const ripple = Math.sin(u * 9 - timeSec * waveSpeed + seed + side) * 2.4;
+      const cx = x0 + (x1 - x0) * 0.42;
+      const cy = (y0 + y1) * 0.5 + side * (4.6 + u * 3.0) + ripple;
+
+      // Subtle shaded water trough tucked outside each curling wave crest
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + side * 3.0);
+      ctx.quadraticCurveTo(cx, cy + side * 3.6, x1, y1 + side * 2.8);
+      ctx.strokeStyle = `rgba(12, 50, 94, ${(fade * 0.26).toFixed(2)})`;
+      ctx.lineWidth = (3.0 + speedRatio * 1.5) * (1 - u * 0.35);
+      ctx.stroke();
+
+      // Crisp frothy arctic whitewater curl
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.strokeStyle = `rgba(244, 253, 255, ${(fade * (0.64 + speedRatio * 0.3)).toFixed(2)})`;
+      ctx.lineWidth = (2.6 + speedRatio * 1.8) * (1 - u * 0.42);
+      ctx.stroke();
+    }
+  }
+
+  // 4. Churning stern turbulence: undulating inner froth eddies & dissipating seafoam patches
+  const bubbleCount = 12;
+  for (let b = 0; b < bubbleCount; b++) {
+    const u = (b / bubbleCount + timeSec * (0.68 + speedRatio * 0.68) + seatIndex * 0.13) % 1;
+    const bx = -36 - u * wakeLen * 0.88;
+    const laneSpread = ((b % 5) - 2) * (2.6 + u * 5.8);
+    const sway = Math.sin(timeSec * 6.5 + b * 2.3 + seed) * (1.8 + u * 2.6);
+    const by = 5 + laneSpread + sway;
+    const rx = (2.4 + (b % 3) * 1.2 + speedRatio * 1.8) * (0.7 + u * 0.65);
+    const ry = rx * 0.52;
+    const alpha = Math.sin(Math.min(1, u * 3.5) * Math.PI * 0.5) * Math.pow(1 - u, 1.35) * (0.58 + speedRatio * 0.28);
+
+    if (b % 4 === 0) {
+      // Soft open foam ring eddy
+      ctx.beginPath();
+      ctx.ellipse(bx, by, rx * 1.25, ry * 1.25, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(232, 249, 255, ${(alpha * 0.72).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = b % 2 === 0
+        ? `rgba(246, 253, 255, ${alpha.toFixed(2)})`
+        : `rgba(198, 240, 255, ${(alpha * 0.88).toFixed(2)})`;
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawVikingLongboat(
   ctx: CanvasRenderingContext2D,
   boat: LongboatSeat,
@@ -1347,54 +1646,45 @@ function drawVikingLongboat(
 ): void {
   const spec = getVikingSpec(boat.seatIndex);
   const bx = boatWorldX(boat.distance);
-  const bob = Math.sin(timeSec * 4.2 + boat.seatIndex * 1.3) * 2.4;
+  const bob = Math.sin(timeSec * 4.2 + boat.seatIndex * 1.3) * 2.2;
   const wobbleRot =
     boat.wobbleTimer > 0 ? Math.sin(boat.wobbleTimer * 34) * 0.14 : 0;
   const speedRatio = Math.max(0, Math.min(1, (boat.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)));
+  // Tight rhythmic unison when drumming cleanly; brief playful stagger during mistime wobbles
+  const oarStagger = 0.1 + (boat.wobbleTimer > 0 ? (boat.wobbleTimer / 0.34) * 0.55 : 0);
 
   ctx.save();
   ctx.translate(bx, laneY - 6 + bob);
   ctx.scale(1.1, 1.1);
 
-  // Foaming V-wake spray behind stern
-  const wakeLen = 30 + speedRatio * 72;
-  ctx.strokeStyle =
-    boat.streak >= 4 || frenzy
-      ? 'rgba(255, 234, 162, 0.78)'
-      : 'rgba(224, 246, 255, 0.72)';
-  ctx.lineWidth = 3.6 + speedRatio * 2.8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-44, 7);
-  ctx.lineTo(-44 - wakeLen, 16);
-  ctx.moveTo(-42, -3);
-  ctx.lineTo(-42 - wakeLen * 0.88, -11);
-  ctx.stroke();
-
-  // Inner shimmering wake foam streaks
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(-46, 3);
-  ctx.lineTo(-46 - wakeLen * 0.65, 6);
-  ctx.moveTo(-46, -1);
-  ctx.lineTo(-46 - wakeLen * 0.55, -4);
-  ctx.stroke();
+  // Organic arctic Kelvin wake, curved wave crests & churning stern seafoam
+  drawLongboatWaterWake(ctx, boat.seatIndex, speedRatio, frenzy, timeSec);
 
   ctx.rotate(wobbleRot);
 
-  // Far-side upper rowing oars peeking smoothly behind the hull
+  // Far-side upper rowing oars (synchronized forward catch -> backward in-water power drive)
   for (let o = 0; o < 3; o++) {
-    const ox = -24 + o * 18;
-    const phase = boat.oarPhase + o * 0.28;
-    const sweep = Math.sin(phase) * 14;
-    const tipX = ox - 4 + sweep;
-    const tipY = -18 - Math.cos(phase) * 2.5;
+    const ox = -22 + o * 16.5;
+    const pose = computeOarPose(boat.oarPhase + o * oarStagger);
+    const tipX = ox + 2 + pose.sweepNorm * 12;
+    const tipY = pose.submerged > 0
+      ? -17 - pose.submerged * 4.5
+      : -17 + pose.lift * 4.0;
+
+    if (pose.submerged > 0.08) {
+      const s = pose.submerged;
+      ctx.beginPath();
+      ctx.ellipse(tipX - 3.5, tipY, 5.5 + s * 4.5, 2.2 + s * 1.4, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(232, 249, 255, ${(0.28 + s * 0.44).toFixed(2)})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = PALETTE.outline;
     ctx.lineWidth = 4.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ox, -4);
+    ctx.moveTo(ox, -5);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
     ctx.strokeStyle = PALETTE.woodPine;
@@ -1457,6 +1747,33 @@ function drawVikingLongboat(
   ctx.lineWidth = 2.6;
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
+
+  // Crisp parting bow wave & waterline foam curling along the prow
+  const bowPulse = Math.sin(timeSec * 8.2 + boat.seatIndex * 1.6) * 1.4;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(45, 7 + bowPulse * 0.4);
+  ctx.quadraticCurveTo(37, 17 + bowPulse * 0.6, 14, 18.5);
+  ctx.quadraticCurveTo(-2, 19.2, -14, 17.5);
+  ctx.strokeStyle = `rgba(244, 252, 255, ${(0.58 + speedRatio * 0.34).toFixed(2)})`;
+  ctx.lineWidth = 2.4 + speedRatio * 1.6;
+  ctx.stroke();
+
+  if (speedRatio > 0.22) {
+    const sprayAlpha = Math.min(0.85, (speedRatio - 0.2) * 1.1);
+    ctx.fillStyle = `rgba(244, 252, 255, ${sprayAlpha.toFixed(2)})`;
+    for (let d = 0; d < 3; d++) {
+      const du = (d / 3 + timeSec * 2.2 + boat.seatIndex * 0.31) % 1;
+      const dx = 44 - du * 14;
+      const dy = 10 - Math.sin(du * Math.PI) * (5 + speedRatio * 5) + du * 6;
+      const dr = (1.6 + speedRatio * 1.1) * (1 - du * 0.55);
+      ctx.beginPath();
+      ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 
   // 3 round Norse shields lining the side of the hull
   for (let s = 0; s < 3; s++) {
@@ -1536,54 +1853,93 @@ function drawVikingLongboat(
   ctx.fill();
   ctx.restore();
 
-  // Bold, unmistakable near-side rowing oars with wide paddle blades & rhythmic whitewater splashes!
+  // Near-side rowing oars: forward catch (+X) -> deep in-water backward pull (-X) -> lifted feathered recovery (+X)
   for (let o = 0; o < 4; o++) {
-    const ox = -28 + o * 17;
-    const phase = boat.oarPhase + o * 0.25;
-    const sweep = Math.sin(phase) * 16;
-    const dip = Math.cos(phase);
-    const tipX = ox - 5 + sweep;
-    const tipY = 27 + dip * 4.5;
+    const ox = -26 + o * 16.5;
+    const pose = computeOarPose(boat.oarPhase + o * oarStagger);
+    const tipX = ox + 3 + pose.sweepNorm * 14;
+    const tipY = pose.submerged > 0
+      ? 23.5 + pose.submerged * 6.5
+      : 23.5 - pose.lift * 6.5;
 
-    // Foaming oar-dip splash ring whenever blade pulls through the water
-    if (dip > -0.15) {
-      const splashStrength = Math.min(1, (dip + 0.15) * 0.9);
+    if (pose.submerged > 0.05) {
+      // Backward-streaming whitewater swirl & foam droplets pushed astern (-X) by the driving blade
+      const s = pose.submerged;
       ctx.beginPath();
-      ctx.ellipse(tipX - 2, tipY + 2, 7.5 + splashStrength * 5.5, 3.4 + splashStrength * 2.2, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(232, 249, 255, ${(0.35 + splashStrength * 0.45).toFixed(2)})`;
-      ctx.lineWidth = 2.4;
+      ctx.ellipse(tipX - 4.5, tipY + 1.5, 7 + s * 6.5, 2.8 + s * 2.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(216, 246, 255, ${(0.18 + s * 0.24).toFixed(2)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(242, 252, 255, ${(0.42 + s * 0.44).toFixed(2)})`;
+      ctx.lineWidth = 2.0;
       ctx.stroke();
+
+      // Trailing foam bubbles pushed behind the oar blade
+      ctx.fillStyle = `rgba(244, 252, 255, ${(0.45 + s * 0.35).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(tipX - 9 - s * 4, tipY + 1, 1.8 + s * 1.1, 0, Math.PI * 2);
+      ctx.arc(tipX - 14 - s * 5, tipY + 2.5, 1.3 + s * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Soft shadow on the fjord surface directly below the lifted recovering oar blade
+      const shadowAlpha = Math.max(0.08, 0.24 - pose.lift * 0.12);
+      ctx.beginPath();
+      ctx.ellipse(tipX, 25.5, 6.2, 2.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(10, 38, 74, ${shadowAlpha.toFixed(2)})`;
+      ctx.fill();
+
+      // Tiny glistening water droplets shaking off just after blade extraction at the rear
+      if (pose.sweepNorm < -0.35 && pose.lift < 0.65) {
+        const dropAlpha = (0.65 - pose.lift) * 1.1;
+        ctx.fillStyle = `rgba(235, 250, 255, ${Math.min(0.8, dropAlpha).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(tipX - 2, tipY + 5 + pose.lift * 6, 1.7, 0, Math.PI * 2);
+        ctx.arc(tipX + 2, tipY + 3 + pose.lift * 4, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Thick outlined birch oar shaft
     ctx.strokeStyle = PALETTE.outline;
-    ctx.lineWidth = 6.2;
+    ctx.lineWidth = 6.0;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ox, 9);
+    ctx.moveTo(ox, 8.5);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
     ctx.strokeStyle = PALETTE.woodBirch;
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 3.0;
     ctx.beginPath();
-    ctx.moveTo(ox, 9);
+    ctx.moveTo(ox, 8.5);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    // Wide rounded wooden oar blade at water tip
-    const bladeAngle = Math.atan2(tipY - 9, tipX - ox);
+    // Rounded wooden oar blade: full vertical catch in water, feathered slim profile in air
+    const bladeAngle = Math.atan2(tipY - 8.5, tipX - ox);
+    const bladeHalfH = pose.submerged > 0 ? 3.8 : 2.3;
     ctx.save();
     ctx.translate(tipX, tipY);
     ctx.rotate(bladeAngle);
     ctx.beginPath();
-    ctx.ellipse(2, 0, 6.2, 3.4, 0, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.parchment;
+    ctx.ellipse(2, 0, 6.4, bladeHalfH, 0, 0, Math.PI * 2);
+    ctx.fillStyle = pose.submerged > 0 ? '#E8E0C8' : PALETTE.parchment;
     ctx.fill();
     ctx.lineWidth = 1.8;
     ctx.strokeStyle = PALETTE.outline;
     ctx.stroke();
     ctx.restore();
+
+    // Crisp foreground whitewater splash arc cutting across the submerged blade
+    if (pose.submerged > 0.12) {
+      const s = pose.submerged;
+      ctx.beginPath();
+      ctx.moveTo(tipX - 5, tipY + 1);
+      ctx.quadraticCurveTo(tipX, tipY - 2.5 - s * 1.5, tipX + 5.5, tipY + 1.5);
+      ctx.strokeStyle = `rgba(248, 253, 255, ${(0.55 + s * 0.4).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -1600,8 +1956,6 @@ export interface BeatBarPlacement {
 
 export interface DrumHudLayout {
   readonly bars: readonly BeatBarPlacement[];
-  readonly progressStripY: number;
-  readonly progressStripW: number;
   readonly screenFocusY: number;
   readonly maxVerticalZoom: number;
 }
@@ -1619,8 +1973,6 @@ export function computeDrumHudLayout(
   };
   const humanCount = humanBoats.length;
   const bars: BeatBarPlacement[] = [];
-  let progressStripY: number;
-  let progressStripW: number;
   let topLaneBound: number;
   let bottomLaneBound: number;
 
@@ -1639,9 +1991,7 @@ export function computeDrumHudLayout(
         rotated180: false,
       });
     }
-    progressStripW = isPortrait ? 760 : 540;
-    progressStripY = va.top + (isPortrait ? 38 : 18);
-    topLaneBound = progressStripY + (isPortrait ? 34 : 20);
+    topLaneBound = va.top + (isPortrait ? 24 : 16);
     bottomLaneBound = humanBoats[0] ? barY - barH / 2 - (isPortrait ? 24 : 16) : va.bottom - 20;
   } else if (humanCount === 2) {
     if (isPortrait) {
@@ -1669,9 +2019,7 @@ export function computeDrumHudLayout(
           rotated180: true,
         },
       );
-      progressStripW = 720;
-      progressStripY = p2Y + barH / 2 + 38;
-      topLaneBound = progressStripY + 32;
+      topLaneBound = p2Y + barH / 2 + 24;
       bottomLaneBound = p1Y - barH / 2 - 24;
     } else {
       // Side-by-side 2P landscape: P1 bottom-left above P1 drum, P2 bottom-right above P2 drum
@@ -1696,9 +2044,7 @@ export function computeDrumHudLayout(
           rotated180: false,
         },
       );
-      progressStripW = 520;
-      progressStripY = va.top + 18;
-      topLaneBound = progressStripY + 20;
+      topLaneBound = va.top + 16;
       bottomLaneBound = barY - barH / 2 - 14;
     }
   } else if (isPortrait) {
@@ -1725,9 +2071,7 @@ export function computeDrumHudLayout(
         rotated180: false,
       });
     }
-    progressStripW = 720;
-    progressStripY = topY + barH / 2 + 36;
-    topLaneBound = progressStripY + 30;
+    topLaneBound = topY + barH / 2 + 22;
     bottomLaneBound = bottomY - barH / 2 - 22;
   } else {
     // 3P–4P landscape: P1/P2 above bottom corner drums, P3/P4 neatly below top corner drums
@@ -1752,8 +2096,6 @@ export function computeDrumHudLayout(
         rotated180: false,
       });
     }
-    progressStripW = 440;
-    progressStripY = va.top + 18;
     topLaneBound = topY + barH / 2 + 12;
     bottomLaneBound = bottomY - barH / 2 - 12;
   }
@@ -1764,89 +2106,9 @@ export function computeDrumHudLayout(
 
   return {
     bars,
-    progressStripY,
-    progressStripW,
     screenFocusY,
     maxVerticalZoom,
   };
-}
-
-/**
- * Compact screen-space Race Progress Strip (0%..100% + checkered finish badge) so players
- * always see exact positions of all 4 longboats while the camera stays zoomed in on the action.
- */
-function drawRaceProgressStrip(
-  ctx: CanvasRenderingContext2D,
-  boats: readonly LongboatSeat[],
-  isPortrait: boolean,
-  barY: number,
-  barW: number,
-  art: Parameters<NonNullable<typeof longboatDrumsGame.render>>[3],
-): void {
-  const barH = isPortrait ? 38 : 26;
-  const barLeft = ARENA_WIDTH / 2 - barW / 2;
-  const trackLeft = barLeft + (isPortrait ? 30 : 22);
-  const trackRight = barLeft + barW - (isPortrait ? 44 : 32);
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(20, 34, 58, 0.62)';
-  ctx.strokeStyle = 'rgba(255, 247, 230, 0.52)';
-  ctx.lineWidth = isPortrait ? 3.2 : 2.2;
-  ctx.beginPath();
-  ctx.roundRect(barLeft, barY - barH / 2, barW, barH, barH / 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Track rail
-  ctx.strokeStyle = 'rgba(216, 241, 252, 0.42)';
-  ctx.lineWidth = isPortrait ? 4.5 : 3;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(trackLeft, barY);
-  ctx.lineTo(trackRight, barY);
-  ctx.stroke();
-
-  // Tiny checkered finish emblem at right end
-  const sq = isPortrait ? 7 : 5;
-  const fx = trackRight + (isPortrait ? 10 : 7);
-  for (let r = 0; r < 2; r++) {
-    for (let c = 0; c < 2; c++) {
-      ctx.fillStyle = (r + c) % 2 === 0 ? PALETTE.parchment : PALETTE.outline;
-      ctx.fillRect(fx + c * sq, barY - sq + r * sq, sq, sq);
-    }
-  }
-  ctx.strokeStyle = PALETTE.outline;
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(fx, barY - sq, sq * 2, sq * 2);
-
-  // Draw bots first, human boats on top so the player's pip is always unobstructed
-  const sorted = [...boats].sort((a, b) => Number(a.isHuman) - Number(b.isHuman));
-  for (const b of sorted) {
-    const spec = getVikingSpec(b.seatIndex);
-    const ratio = Math.max(0, Math.min(1, b.distance / RACE_DISTANCE));
-    const px = trackLeft + ratio * (trackRight - trackLeft);
-    const pipR = isPortrait ? (b.isHuman ? 14 : 11) : b.isHuman ? 10 : 8;
-
-    ctx.beginPath();
-    ctx.arc(px, barY, pipR, 0, Math.PI * 2);
-    ctx.fillStyle = spec.color;
-    ctx.fill();
-    ctx.lineWidth = b.isHuman ? 3 : 2;
-    ctx.strokeStyle = b.isHuman ? PALETTE.goldLight : PALETTE.outline;
-    ctx.stroke();
-
-    art.drawEmblem(
-      ctx,
-      spec.emblem,
-      px,
-      barY,
-      pipR * 0.56,
-      spec.textOnColor,
-      PALETTE.outline,
-    );
-  }
-
-  ctx.restore();
 }
 
 /**
