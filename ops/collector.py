@@ -80,9 +80,10 @@ MAX_TRANSIENT_GEMINI_RETRIES = 6
 DEFAULT_OUTAGE_BACKOFF_BASE_SEC = 120.0
 MAX_OUTAGE_BACKOFF_SEC = 3600.0
 
-MAX_SUMMARY_LEN = 120
-MAX_VISUAL_NOTES_LEN = 200
-MAX_CONTEXT_NOTES_LEN = 200
+MAX_SUMMARY_LEN = 450
+MAX_VISUAL_NOTES_LEN = 350
+MAX_CONTEXT_NOTES_LEN = 350
+MAX_RUNAWAY_MULTIPLIER = 2
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8084
@@ -149,9 +150,9 @@ QUARANTINE_SYSTEM_PROMPT = (
     "Return strictly JSON with keys: "
     "\"safe\": true, "
     "\"category\": one of [\"bug\", \"difficulty\", \"controls\", \"visuals\", \"idea\", \"other\"], "
-    "\"summary\": string <= 120 chars, "
-    "\"visual_notes\": string <= 200 chars describing only game UI or visual issues seen in the screenshot (or empty string if no screenshot), "
-    "\"context_notes\": string <= 200 chars summarizing useful game, screen, locale or platform facts from context (or empty string)."
+    "\"summary\": string <= 350 chars preserving all concrete game points concisely, "
+    "\"visual_notes\": string <= 250 chars describing only game UI or visual issues seen in the screenshot (or empty string if no screenshot), "
+    "\"context_notes\": string <= 250 chars summarizing useful game, screen, locale or platform facts from context (or empty string)."
 )
 
 
@@ -493,6 +494,16 @@ def normalize_field_text(value: str) -> str:
     return " ".join(value.replace(";", ",").split()).strip()
 
 
+def truncate_at_word_boundary(text: str, max_len: int) -> str:
+    if len(text) <= max_len:
+        return text
+    clipped = text[: max_len + 1]
+    cut = clipped.rfind(" ")
+    if cut > 0:
+        return clipped[:cut].rstrip()
+    return text[:max_len].rstrip()
+
+
 def is_transient_gemini_error(exc: Exception) -> bool:
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code in (429, 500, 502, 503, 504)
@@ -539,11 +550,16 @@ def post_filter_ticket(candidate: Any) -> tuple[dict[str, str] | None, str | Non
         text = normalize_field_text(raw_val)
         if name == "summary" and not text:
             return None, "empty_summary"
-        if len(text) > caps[name]:
+        cap = caps[name]
+        if len(text) > cap * MAX_RUNAWAY_MULTIPLIER:
             return None, f"{name}_exceeds_length"
         for rule_name, pattern in FORBIDDEN_PATTERNS:
             if pattern.search(text):
                 return None, f"forbidden_{rule_name}_in_{name}"
+        if len(text) > cap:
+            text = truncate_at_word_boundary(text, cap)
+            if name == "summary" and not text:
+                return None, "empty_summary"
         cleaned[name] = text
 
     return cleaned, None
