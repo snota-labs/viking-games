@@ -1173,8 +1173,8 @@ class VikingLoopUnitTests(unittest.TestCase):
             self.assertNotIn("your global rules", prompt, f"Redundant global rules ref in {mode}")
         self.assertIn("fixed, deferred or declined", prompts["feedback"])
         self.assertIn("your memory", prompts["feedback"])
-        self.assertIn("proactive improvement pass", prompts["idle"])
-        self.assertIn("anything else that improves the game now or in the future", prompts["idle"])
+        self.assertIn("proactive improvement pass", prompts["improve"])
+        self.assertIn("anything else that improves the game now or in the future", prompts["improve"])
         self.assertIn("meta self-review pass", prompts["meta"])
         self.assertIn("your memory", prompts["meta"])
         loop = viking_loop.VikingLoop(self.config, now_fn=lambda: self.now)
@@ -1255,7 +1255,7 @@ class VikingLoopUnitTests(unittest.TestCase):
         # Set last_run_at > 30m ago and last_dream_day = today so dream doesn't run in this test
         st = viking_loop.load_state(self.config.state_file)
         st["last_run_at"] = self.now.timestamp() - 3600
-        st["last_idle_at"] = self.now.timestamp() - 3600
+        st["last_improve_at"] = self.now.timestamp() - 3600
         st["last_dream_day"] = self.now.date().isoformat()
         viking_loop.save_state(self.config.state_file, st)
 
@@ -1366,7 +1366,7 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertEqual(st["attempts"].get("arrived_during_run.json"), 1)
         self.assertTrue(any(a["event"] == "ticket_failed" for a in alerts))
 
-    def test_idle_48h_and_every_4th_meta_15_percent_floor(self) -> None:
+    def test_improve_48h_and_every_4th_meta_15_percent_floor(self) -> None:
         alerts: list[dict] = []
         usage_val = [20]
 
@@ -1387,32 +1387,60 @@ class VikingLoopUnitTests(unittest.TestCase):
         )
         loop.set_armed(True)
         st = viking_loop.load_state(self.config.state_file)
-        # Recent feedback run 1h ago (past 30m cooldown) MUST NOT starve 48h idle/meta!
+        # Recent feedback run 1h ago (past 30m cooldown) MUST NOT starve 48h improve/meta!
         st["last_run_at"] = self.now.timestamp() - 3600
-        st["last_idle_at"] = self.now.timestamp() - (49 * 3600)
+        st["last_improve_at"] = self.now.timestamp() - (49 * 3600)
         st["last_dream_day"] = self.now.date().isoformat()
-        st["idle_runs_completed"] = 2  # Next is 3rd idle -> needs 25% floor
+        st["improve_runs_completed"] = 2  # Next is 3rd improve -> needs 25% floor
         viking_loop.save_state(self.config.state_file, st)
 
-        # At 20% quota, regular idle (25% floor) skips and alerts
+        # At 20% quota, regular improve (25% floor) skips and alerts
         res = loop.tick()
-        self.assertTrue(res.startswith("idle_skipped_quota:"))
+        self.assertTrue(res.startswith("improve_skipped_quota:"))
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["event"], "quota_floor_hit")
 
         # Repeated tick within throttle window does NOT spam quota alert
         res2 = loop.tick()
-        self.assertTrue(res2.startswith("idle_skipped_quota:"))
+        self.assertTrue(res2.startswith("improve_skipped_quota:"))
         self.assertEqual(len(alerts), 1)
 
-        # When 3 idle runs are completed, 4th is meta with 15% floor -> succeeds at 20% even though last_run_at was 1h ago!
+        # When 3 improve runs are completed, 4th is meta with 15% floor -> succeeds at 20% even though last_run_at was 1h ago!
         st = viking_loop.load_state(self.config.state_file)
-        st["idle_runs_completed"] = 3
+        st["improve_runs_completed"] = 3
         viking_loop.save_state(self.config.state_file, st)
         self.assertEqual(loop.tick(), "meta_ok")
         st = viking_loop.load_state(self.config.state_file)
-        self.assertEqual(st["idle_runs_completed"], 4)
-        self.assertEqual(st["last_idle_at"], self.now.timestamp())
+        self.assertEqual(st["improve_runs_completed"], 4)
+        self.assertEqual(st["last_improve_at"], self.now.timestamp())
+
+    def test_load_state_migrates_legacy_idle_keys(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        legacy = {
+            "armed": True,
+            "last_run_at": 1700000100.0,
+            "last_idle_at": 1700000000.0,
+            "idle_runs_completed": 3,
+            "last_quota_alert_at": {"idle": 1700000050.0, "feedback": 1700000060.0},
+            "last_prompt_alert_at": {"idle": 1700000070.0},
+        }
+        self.config.state_file.write_text(json.dumps(legacy), encoding="utf-8")
+
+        migrated = viking_loop.load_state(self.config.state_file)
+        self.assertEqual(migrated["last_improve_at"], 1700000000.0)
+        self.assertEqual(migrated["improve_runs_completed"], 3)
+        self.assertNotIn("last_idle_at", migrated)
+        self.assertNotIn("idle_runs_completed", migrated)
+        self.assertEqual(migrated["last_quota_alert_at"], {"improve": 1700000050.0, "feedback": 1700000060.0})
+        self.assertEqual(migrated["last_prompt_alert_at"], {"improve": 1700000070.0})
+
+        # Saving persists migrated keys and removes legacy keys
+        viking_loop.save_state(self.config.state_file, migrated)
+        on_disk = json.loads(self.config.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["last_improve_at"], 1700000000.0)
+        self.assertEqual(on_disk["improve_runs_completed"], 3)
+        self.assertNotIn("last_idle_at", on_disk)
+        self.assertNotIn("idle_runs_completed", on_disk)
 
     def test_nightly_dream_without_conversations_and_timeout_cleanup(self) -> None:
         calls: list[list[str]] = []
@@ -1481,13 +1509,13 @@ class VikingLoopUnitTests(unittest.TestCase):
 
         # Log rotation keeps last 30 files
         for idx in range(35):
-            p = viking_loop.write_bounded_log(self.log_dir, f"20261228T0000{idx:02d}Z", "idle", f"log {idx}")
+            p = viking_loop.write_bounded_log(self.log_dir, f"20261228T0000{idx:02d}Z", "improve", f"log {idx}")
             os.utime(p, (1000 + idx, 1000 + idx))
         viking_loop.prune_logs(self.log_dir, 30)
         remaining = sorted(p.name for p in self.log_dir.glob("*.log"))
         self.assertEqual(len(remaining), 30)
-        self.assertNotIn("20261228T000000Z_idle.log", remaining)
-        self.assertIn("20261228T000034Z_idle.log", remaining)
+        self.assertNotIn("20261228T000000Z_improve.log", remaining)
+        self.assertIn("20261228T000034Z_improve.log", remaining)
 
     def test_load_prompt_fail_closed_and_throttled_alert(self) -> None:
         bad_prompts = self.root / "bad_prompts"
