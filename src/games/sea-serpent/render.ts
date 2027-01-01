@@ -21,11 +21,61 @@ function drawFjordBasin(
   ctx: CanvasRenderingContext2D,
   timeSec: number,
   frenzy: boolean,
+  rotatedArena: boolean,
 ): void {
   const w = WATER_RIGHT - WATER_LEFT;
   const h = WATER_BOTTOM - WATER_TOP;
+  const cx = ARENA_WIDTH * 0.5;
+  const cy = ARENA_HEIGHT * 0.5;
 
   ctx.save();
+
+  // Full-viewport deep arctic fjord surround behind the carved wooden lagoon frame
+  const outerGrad = ctx.createRadialGradient(cx, cy, 240, cx, cy, 1180);
+  if (frenzy) {
+    outerGrad.addColorStop(0, '#2777B0');
+    outerGrad.addColorStop(0.55, '#1B578F');
+    outerGrad.addColorStop(1, '#113A66');
+  } else {
+    outerGrad.addColorStop(0, '#246EA6');
+    outerGrad.addColorStop(0.55, '#184E82');
+    outerGrad.addColorStop(1, '#10355E');
+  }
+  ctx.fillStyle = outerGrad;
+  ctx.fillRect(-2400, -2400, 6000, 6000);
+
+  // Upright horizontal outer fjord swells (counter-rotated in portrait so waves always sit flat on screen)
+  ctx.save();
+  if (rotatedArena) {
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 2);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.strokeStyle = frenzy
+    ? 'rgba(255, 234, 168, 0.16)'
+    : 'rgba(216, 241, 252, 0.14)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let row = -12; row <= 20; row++) {
+    const baseY = cy + row * 82;
+    const shift = Math.sin(timeSec * 1.05 + row * 0.9) * 24;
+    for (let col = -6; col <= 7; col++) {
+      const x = cx + col * 176 + ((row & 1) * 88) + shift - 20;
+      const waveLen = 38 + (((row * 3 + col * 5) & 3) * 10);
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.quadraticCurveTo(x + waveLen * 0.5, baseY - 6, x + waveLen, baseY);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Submerged depth glow hugging the wooden lagoon rim
+  ctx.fillStyle = 'rgba(116, 214, 242, 0.18)';
+  ctx.beginPath();
+  ctx.roundRect(WATER_LEFT - 24, WATER_TOP - 22, w + 48, h + 46, WATER_CORNER_R + 20);
+  ctx.fill();
+
   // Cozy carved wooden & stone shoreline frame
   ctx.fillStyle = PALETTE.shadow;
   ctx.beginPath();
@@ -51,11 +101,11 @@ function drawFjordBasin(
 
   // Sunlit Nordic water gradient
   const waterGrad = ctx.createRadialGradient(
-    ARENA_WIDTH * 0.5,
+    cx,
     ARENA_HEIGHT * 0.42,
     40,
-    ARENA_WIDTH * 0.5,
-    ARENA_HEIGHT * 0.5,
+    cx,
+    cy,
     560,
   );
   if (frenzy) {
@@ -70,24 +120,35 @@ function drawFjordBasin(
   ctx.fillStyle = waterGrad;
   ctx.fillRect(WATER_LEFT, WATER_TOP, w, h);
 
-  // Soft sunlit caustic ribbons
+  // Soft sunlit caustic ribbons (always upright horizontally in screen space, including rotated portrait!)
+  ctx.save();
+  if (rotatedArena) {
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 2);
+    ctx.translate(-cx, -cy);
+  }
   ctx.strokeStyle = frenzy
     ? 'rgba(255, 232, 158, 0.28)'
     : 'rgba(216, 241, 252, 0.22)';
   ctx.lineWidth = 3;
   ctx.lineCap = 'round';
-  for (let row = 0; row < 9; row++) {
+  const rowStart = rotatedArena ? -2 : 0;
+  const rowEnd = rotatedArena ? 13 : 9;
+  const colStart = rotatedArena ? -1 : 0;
+  const colEnd = rotatedArena ? 6 : 6;
+  for (let row = rowStart; row < rowEnd; row++) {
     const baseY = WATER_TOP + 42 + row * 62;
     const shift = Math.sin(timeSec * 1.3 + row * 0.9) * 24;
-    for (let col = 0; col < 6; col++) {
-      const x = WATER_LEFT + 35 + col * 162 + ((row % 2) * 75) + shift;
-      const waveLen = 36 + ((row + col) % 3) * 14;
+    for (let col = colStart; col < colEnd; col++) {
+      const x = WATER_LEFT + 35 + col * 162 + ((Math.abs(row) % 2) * 75) + shift;
+      const waveLen = 36 + (Math.abs(row + col) % 3) * 14;
       ctx.beginPath();
       ctx.moveTo(x, baseY);
       ctx.quadraticCurveTo(x + waveLen * 0.5, baseY - 6, x + waveLen, baseY);
       ctx.stroke();
     }
   }
+  ctx.restore();
 
   // Subtle shoreline foam ring inside basin
   ctx.strokeStyle = 'rgba(216, 241, 252, 0.36)';
@@ -757,7 +818,7 @@ export function renderSeaSerpent(
   view: RenderView,
   art: NorseArt,
 ): void {
-  drawFjordBasin(ctx, view.timeSec, state.frenzy);
+  drawFjordBasin(ctx, view.timeSec, state.frenzy, view.rotatedArena);
 
   // Expanding splash ripples
   for (const r of state.ripples) {
@@ -827,8 +888,29 @@ export function renderSeaSerpentCardArt(
   h: number,
   art: NorseArt,
 ): void {
-  art.drawFjordBackdrop(ctx, w, h, 1.2);
+  // Cohesive top-down sunlit fjord lagoon water matching in-game arena
+  const waterGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+  waterGrad.addColorStop(0, '#4CC0DC');
+  waterGrad.addColorStop(0.58, '#2C87BF');
+  waterGrad.addColorStop(1, '#1A538C');
+  ctx.fillStyle = waterGrad;
+  ctx.fillRect(0, 0, w, h);
+
   ctx.save();
+  ctx.strokeStyle = 'rgba(216, 241, 252, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (const [rx, ry, len] of [
+    [w * 0.08, h * 0.2, 24],
+    [w * 0.74, h * 0.18, 22],
+    [w * 0.1, h * 0.84, 26],
+    [w * 0.5, h * 0.86, 22],
+  ] as const) {
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.quadraticCurveTo(rx + len * 0.5, ry - 4, rx + len, ry);
+    ctx.stroke();
+  }
 
   // Shimmering water curve
   const pts = [
