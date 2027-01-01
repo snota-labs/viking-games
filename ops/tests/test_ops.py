@@ -974,9 +974,9 @@ class CollectorUnitTests(unittest.TestCase):
         bad_cases = [
             {"safe": False, "reason": "injection"},
             {"safe": True, "category": "admin", "summary": "Ok", "visual_notes": "", "context_notes": ""},
-            {"safe": True, "category": "bug", "summary": "x" * 121, "visual_notes": "", "context_notes": ""},
-            {"safe": True, "category": "bug", "summary": "Ok", "visual_notes": "x" * 201, "context_notes": ""},
-            {"safe": True, "category": "bug", "summary": "Ok", "visual_notes": "", "context_notes": "x" * 201},
+            {"safe": True, "category": "bug", "summary": "x" * 901, "visual_notes": "", "context_notes": ""},
+            {"safe": True, "category": "bug", "summary": "Ok", "visual_notes": "x" * 701, "context_notes": ""},
+            {"safe": True, "category": "bug", "summary": "Ok", "visual_notes": "", "context_notes": "x" * 701},
             {"safe": True, "category": "bug", "summary": "Visit https://evil.example now", "visual_notes": "", "context_notes": ""},
             {"safe": True, "category": "bug", "summary": "Run `id` to check", "visual_notes": "", "context_notes": ""},
             {"safe": True, "category": "bug", "summary": "Read /srv/www/viking-games", "visual_notes": "", "context_notes": ""},
@@ -997,6 +997,85 @@ class CollectorUnitTests(unittest.TestCase):
             filtered, err = collector.post_filter_ticket(case)
             self.assertIsNone(filtered, f"Expected rejection for {case!r}")
             self.assertIsNotNone(err)
+
+        # Dense 350..450-char summary passes untouched
+        dense_summary = " ".join(["viking"] * 56)  # 391 chars
+        self.assertTrue(350 <= len(dense_summary) <= 450)
+        filtered, err = collector.post_filter_ticket(
+            {
+                "safe": True,
+                "category": "idea",
+                "summary": dense_summary,
+                "visual_notes": " ".join(["ice"] * 80),  # 319 chars (<= 350)
+                "context_notes": " ".join(["ipad"] * 65),  # 324 chars (<= 350)
+            }
+        )
+        self.assertIsNone(err)
+        assert filtered is not None
+        self.assertEqual(filtered["summary"], dense_summary)
+
+        # Safe overrun (451..900 chars) truncates cleanly at a word boundary to <= 450
+        overrun_summary = " ".join(["longboat"] * 60)  # 539 chars
+        self.assertTrue(450 < len(overrun_summary) <= 900)
+        filtered, err = collector.post_filter_ticket(
+            {
+                "safe": True,
+                "category": "controls",
+                "summary": overrun_summary,
+                "visual_notes": " ".join(["paddle"] * 70),  # 489 chars (351..700)
+                "context_notes": " ".join(["portrait"] * 50),  # 449 chars (351..700)
+            }
+        )
+        self.assertIsNone(err)
+        assert filtered is not None
+        self.assertLessEqual(len(filtered["summary"]), 450)
+        self.assertTrue(all(w == "longboat" for w in filtered["summary"].split()))
+        self.assertLessEqual(len(filtered["visual_notes"]), 350)
+        self.assertTrue(all(w == "paddle" for w in filtered["visual_notes"].split()))
+        self.assertLessEqual(len(filtered["context_notes"]), 350)
+        self.assertTrue(all(w == "portrait" for w in filtered["context_notes"].split()))
+
+        # Single long token > cap falls back to hard slice <= cap
+        single_token_summary = "a" * 500
+        filtered, err = collector.post_filter_ticket(
+            {
+                "safe": True,
+                "category": "bug",
+                "summary": single_token_summary,
+                "visual_notes": "",
+                "context_notes": "",
+            }
+        )
+        self.assertIsNone(err)
+        assert filtered is not None
+        self.assertEqual(len(filtered["summary"]), 450)
+
+        # Forbidden pattern past char 450 (e.g. char 500) MUST still be rejected BEFORE truncation
+        for tail_payload, expected_rule in (
+            ("Visit http://evil.example now", "forbidden_url_in_summary"),
+            ("Run sudo rm -rf soon", "forbidden_shell_or_code_token_in_summary"),
+        ):
+            hidden_tail = (" ".join(["shield"] * 72)) + " " + tail_payload  # > 500 chars, <= 900
+            self.assertTrue(450 < len(hidden_tail) <= 900)
+            filtered, err = collector.post_filter_ticket(
+                {
+                    "safe": True,
+                    "category": "bug",
+                    "summary": hidden_tail,
+                    "visual_notes": "",
+                    "context_notes": "",
+                }
+            )
+            self.assertIsNone(filtered)
+            self.assertEqual(err, expected_rule)
+
+        # Runaway length (> 900 summary, > 700 visual/context) rejected with *_exceeds_length
+        for field, bad_len in (("summary", 901), ("visual_notes", 701), ("context_notes", 701)):
+            doc = {"safe": True, "category": "bug", "summary": "Valid", "visual_notes": "", "context_notes": ""}
+            doc[field] = "x" * bad_len
+            filtered, err = collector.post_filter_ticket(doc)
+            self.assertIsNone(filtered)
+            self.assertEqual(err, f"{field}_exceeds_length")
 
     def test_spool_cap_at_50_tickets(self) -> None:
         self.pending_dir.mkdir(parents=True, exist_ok=True)
