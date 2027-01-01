@@ -9,6 +9,7 @@ export const en = {
   cup6: '6 Rounds',
   roundOf: 'Round {current} / {total}',
   cupStandings: 'Cup Standings',
+  cupLeader: 'Cup Leader',
   nextRound: 'Next Round',
   cupChampion: 'Cup Champion!',
   comingSoon: 'Coming Soon',

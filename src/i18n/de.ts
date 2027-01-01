@@ -11,6 +11,7 @@ export const de: Record<I18nKey, string> = {
   cup6: '6 Runden',
   roundOf: 'Runde {current} / {total}',
   cupStandings: 'Cup-Wertung',
+  cupLeader: 'Cup-Führung',
   nextRound: 'Nächste Runde',
   cupChampion: 'Cup-Sieger!',
   comingSoon: 'Kommt bald',

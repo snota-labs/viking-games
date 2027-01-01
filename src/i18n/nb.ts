@@ -11,6 +11,7 @@ export const nb: Record<I18nKey, string> = {
   cup6: '6 runder',
   roundOf: 'Runde {current} / {total}',
   cupStandings: 'Cupstilling',
+  cupLeader: 'Cupleder',
   nextRound: 'Neste runde',
   cupChampion: 'Cupmester!',
   comingSoon: 'Kommer snart',
