@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "qa:e2e": "node scripts/qa-verify.mjs",
+    "qa:screenshots": "node scripts/qa-verify.mjs --screenshots --filmstrip"
   },
   "dependencies": {
     "@capacitor/core": "^9.2.1",
