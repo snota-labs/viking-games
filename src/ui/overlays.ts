@@ -1,3 +1,4 @@
+import type { CupRoundHistoryEntry } from '../app/cup.ts';
 import { getVikingSpec } from '../art/index.ts';
 import type { AnyMiniGame, RoundResult, SeatConfig } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
@@ -158,6 +159,9 @@ export function renderPodiumOverlay(
       currentRound: number;
       totalRounds: number;
       totals: readonly number[];
+      roundPointsAwarded: readonly number[];
+      roundWins: readonly number[];
+      history: readonly CupRoundHistoryEntry[];
       isFinalRound: boolean;
     } | null;
     i18n: I18n;
@@ -167,17 +171,59 @@ export function renderPodiumOverlay(
   },
 ): HTMLElement {
   const { i18n, result, seats, cup } = opts;
+  const isCupFinal = Boolean(cup?.active && cup.isFinalRound);
   const overlay = document.createElement('div');
   overlay.className = 'vg-overlay';
   overlay.dataset.screen = 'podium';
 
   const card = document.createElement('div');
-  card.className = 'vg-modal vg-podium-modal';
+  card.className = `vg-modal vg-podium-modal${isCupFinal ? ' is-cup-final' : ''}`;
+
+  // Display cup totals on final cup round, otherwise round scores
+  const scoreForSeat = (seatIdx: number): number =>
+    isCupFinal ? (cup?.totals[seatIdx] ?? 0) : (result.scores[seatIdx] ?? 0);
+
+  const displayOrder = isCupFinal
+    ? seats
+        .map((s) => s.seatIndex)
+        .sort((a, b) => scoreForSeat(b) - scoreForSeat(a) || a - b)
+    : result.rankings;
+
+  const uniqueDescScores = Array.from(new Set(displayOrder.map(scoreForSeat))).sort((a, b) => b - a);
+  const topScore = uniqueDescScores[0] ?? 0;
+  const topSeatIndices = displayOrder.filter((seatIdx) => scoreForSeat(seatIdx) === topScore);
+
+  if (isCupFinal) {
+    const crest = document.createElement('div');
+    crest.className = 'vg-cup-crest';
+    crest.setAttribute('aria-hidden', 'true');
+
+    const rays = document.createElement('div');
+    rays.className = 'vg-cup-rays';
+    const trophy = document.createElement('div');
+    trophy.className = 'vg-cup-trophy';
+    trophy.textContent = '🏆';
+
+    const champBadges = document.createElement('div');
+    champBadges.className = 'vg-cup-champs';
+    for (const champIdx of topSeatIndices) {
+      const spec = getVikingSpec(champIdx);
+      const pill = document.createElement('span');
+      pill.className = 'vg-cup-champ-pill';
+      pill.style.setProperty('--seat-color', spec.color);
+      pill.style.setProperty('--seat-text', spec.textOnColor);
+      pill.textContent = spec.emblemSymbol;
+      champBadges.appendChild(pill);
+    }
+
+    crest.append(rays, trophy, champBadges);
+    card.appendChild(crest);
+  }
 
   const heading = document.createElement('h2');
   heading.className = 'vg-modal-title';
-  if (cup?.active && cup.isFinalRound) {
-    heading.textContent = `🏆 ${i18n.t('cupChampion')}`;
+  if (isCupFinal) {
+    heading.textContent = i18n.t('cupChampion');
   } else {
     heading.textContent =
       result.winnerSeatIndices.length > 1
@@ -194,25 +240,45 @@ export function renderPodiumOverlay(
       })}`
     : opts.gameTitle;
 
+  card.append(heading, sub);
+
+  // Compact visual Cup Round Progress Strip (shows round-by-round winner emblems + remaining slots)
+  if (cup?.active) {
+    const strip = document.createElement('div');
+    strip.className = 'vg-cup-rounds-strip';
+    strip.dataset.role = 'cup-rounds-strip';
+    strip.setAttribute('aria-label', i18n.t('cupStandings'));
+
+    for (let roundNum = 1; roundNum <= cup.totalRounds; roundNum++) {
+      const entry = cup.history.find((h) => h.roundNumber === roundNum);
+      const dot = document.createElement('span');
+      if (entry) {
+        const winners = entry.winnerSeatIndices;
+        if (winners.length === 1) {
+          const spec = getVikingSpec(winners[0]!);
+          dot.className = 'vg-cup-dot is-done';
+          dot.style.setProperty('--seat-color', spec.color);
+          dot.style.setProperty('--seat-text', spec.textOnColor);
+          dot.textContent = spec.emblemSymbol;
+        } else {
+          dot.className = 'vg-cup-dot is-done is-tie';
+          dot.textContent = '★';
+        }
+      } else {
+        dot.className = 'vg-cup-dot is-upcoming';
+        dot.textContent = String(roundNum);
+      }
+      strip.appendChild(dot);
+    }
+    card.appendChild(strip);
+  }
+
   const list = document.createElement('ol');
   list.className = 'vg-podium-list';
 
-  // Display cup totals on final cup round, otherwise round scores
-  const isCupFinal = Boolean(cup?.active && cup.isFinalRound);
-  const scoreForSeat = (seatIdx: number): number =>
-    isCupFinal ? (cup?.totals[seatIdx] ?? 0) : (result.scores[seatIdx] ?? 0);
-
-  const displayOrder = isCupFinal
-    ? seats
-        .map((s) => s.seatIndex)
-        .sort((a, b) => scoreForSeat(b) - scoreForSeat(a) || a - b)
-    : result.rankings;
-
-  const uniqueDescScores = Array.from(new Set(displayOrder.map(scoreForSeat))).sort((a, b) => b - a);
-  const topScore = uniqueDescScores[0] ?? 0;
   const medals = ['🥇', '🥈', '🥉', '🛡️'] as const;
 
-  displayOrder.forEach((seatIdx) => {
+  displayOrder.forEach((seatIdx, rowIdx) => {
     const seat = seats[seatIdx];
     if (!seat) return;
     const spec = getVikingSpec(seatIdx);
@@ -224,6 +290,7 @@ export function renderPodiumOverlay(
     li.className = `vg-podium-row${isFirst ? ' is-first' : ''}`;
     li.style.setProperty('--seat-color', spec.color);
     li.style.setProperty('--seat-text', spec.textOnColor);
+    li.style.setProperty('--row-idx', String(rowIdx));
 
     const rankEl = document.createElement('span');
     rankEl.className = 'vg-podium-rank';
@@ -239,19 +306,49 @@ export function renderPodiumOverlay(
       ? `${i18n.t('botSeat')} ${seatIdx + 1}`
       : `${i18n.t('humanSeat')} ${seatIdx + 1}`;
 
-    const scoreEl = document.createElement('span');
-    scoreEl.className = 'vg-podium-score';
+    const scoreGroup = document.createElement('span');
+    scoreGroup.className = 'vg-podium-score-group';
+
     const roundScore = result.scores[seatIdx] ?? 0;
     if (cup?.active) {
       const cupTotal = cup.totals[seatIdx] ?? 0;
-      scoreEl.textContent = isCupFinal
-        ? `${cupTotal} ${i18n.t('points')}`
-        : `${roundScore} ${i18n.t('points')} · 🏆 ${cupTotal}`;
+      const gained = cup.roundPointsAwarded[seatIdx] ?? 0;
+      const winsCount = cup.roundWins[seatIdx] ?? 0;
+
+      if (isCupFinal) {
+        if (winsCount > 0) {
+          const winsBadge = document.createElement('span');
+          winsBadge.className = 'vg-podium-medals';
+          winsBadge.textContent = winsCount > 1 ? `🏅×${winsCount}` : '🏅';
+          scoreGroup.appendChild(winsBadge);
+        }
+        const totalEl = document.createElement('span');
+        totalEl.className = 'vg-podium-score';
+        totalEl.textContent = `🏆 ${cupTotal} ${i18n.t('points')}`;
+        scoreGroup.appendChild(totalEl);
+      } else {
+        const roundEl = document.createElement('span');
+        roundEl.className = 'vg-podium-round-pts';
+        roundEl.textContent = `${roundScore} ${i18n.t('points')}`;
+
+        const deltaEl = document.createElement('span');
+        deltaEl.className = 'vg-podium-delta';
+        deltaEl.textContent = `+${gained}`;
+
+        const totalEl = document.createElement('span');
+        totalEl.className = 'vg-podium-score';
+        totalEl.textContent = `🏆 ${cupTotal}`;
+
+        scoreGroup.append(roundEl, deltaEl, totalEl);
+      }
     } else {
+      const scoreEl = document.createElement('span');
+      scoreEl.className = 'vg-podium-score';
       scoreEl.textContent = `${roundScore} ${i18n.t('points')}`;
+      scoreGroup.appendChild(scoreEl);
     }
 
-    li.append(rankEl, badge, nameEl, scoreEl);
+    li.append(rankEl, badge, nameEl, scoreGroup);
     list.appendChild(li);
   });
 
@@ -281,7 +378,7 @@ export function renderPodiumOverlay(
   homeBtn.addEventListener('click', () => opts.onHome());
 
   actions.append(primaryBtn, feedbackBtn, homeBtn);
-  card.append(heading, sub, list, actions);
+  card.append(list, actions);
   overlay.appendChild(card);
   container.appendChild(overlay);
   return overlay;

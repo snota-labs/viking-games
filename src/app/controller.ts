@@ -34,19 +34,16 @@ import {
   renderPauseOverlay,
   renderPodiumOverlay,
 } from '../ui/overlays.ts';
+import {
+  awardCupRoundPoints,
+  getCupLeaderSeats,
+  getCupRoundWins,
+  type CupSession,
+} from './cup.ts';
 import { captureCanvasSnapshot } from './feedback.ts';
 import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
 
 const HINT_DURATION_SEC = 2.0;
-
-interface CupSession {
-  totalRounds: 3 | 6;
-  currentRound: number; // 1-indexed
-  playlist: AnyMiniGame[];
-  totals: number[];
-  cupSeats: SeatConfig[];
-  humanCount: number;
-}
 
 export class AppController {
   private readonly stage: CanvasStage;
@@ -80,6 +77,7 @@ export class AppController {
   private seedOverride: number | null = null;
   private nextAutoSeed = 202601;
   private cup: CupSession | null = null;
+  private lastCupRoundAwarded: number[] = [];
   private lastResult: RoundResult | null = null;
   private lastHudState: GameHudState = {
     scores: [],
@@ -376,7 +374,9 @@ export class AppController {
       totals: [0, 0, 0, 0],
       cupSeats: this.buildSeats(4, this.selectedHumans),
       humanCount: this.selectedHumans,
+      history: [],
     };
+    this.lastCupRoundAwarded = [];
     const firstGame = playlist[0]!;
     this.launchGame(firstGame.id, this.cup.humanCount, 'cup');
   }
@@ -437,6 +437,7 @@ export class AppController {
       muted: this.audio.isMuted(),
       onMuteChange: (fn) => this.audio.onMuteChange(fn),
       cupBanner,
+      cupLeaders: getCupLeaderSeats(this.cup),
       i18n: this.i18n,
       input: this.input,
       onPause: () => this.openPause(),
@@ -549,18 +550,20 @@ export class AppController {
     // Award Viking Cup points (4 / 3 / 2 / 1 by score rank; tied players share higher rank points;
     // unseated Vikings in 2-seat games receive neutral +2 so mixed 2-seat/4-seat Cups stay fair).
     if (this.cup) {
-      const uniqueDesc = Array.from(new Set(result.scores)).sort((a, b) => b - a);
-      for (let seatIdx = 0; seatIdx < this.cup.totals.length; seatIdx++) {
-        if (seatIdx < result.scores.length) {
-          const score = result.scores[seatIdx] ?? 0;
-          const rankIdx = uniqueDesc.indexOf(score);
-          const pts = Math.max(1, 4 - rankIdx);
-          this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + pts;
-        } else {
-          this.cup.totals[seatIdx] = (this.cup.totals[seatIdx] ?? 0) + 2;
-        }
-      }
+      this.lastCupRoundAwarded = awardCupRoundPoints(this.cup, this.activeGame.id, result);
+    } else {
+      this.lastCupRoundAwarded = [];
     }
+
+    const isCupFinal = Boolean(this.cup && this.cup.currentRound >= this.cup.totalRounds);
+    const celebrationSeatIndices = isCupFinal
+      ? getCupLeaderSeats(this.cup)
+      : result.winnerSeatIndices;
+    const winnerColors = celebrationSeatIndices.map((idx) => getVikingSpec(idx).color);
+    const isTie = celebrationSeatIndices.length > 1;
+
+    this.fx.celebratePodium({ isCupFinal, winnerColors });
+    this.audio.playPodiumFanfare({ isCupFinal, isTie });
 
     this.mountPodiumOverlay();
   }
@@ -575,6 +578,9 @@ export class AppController {
           currentRound: this.cup.currentRound,
           totalRounds: this.cup.totalRounds,
           totals: this.cup.totals,
+          roundPointsAwarded: this.lastCupRoundAwarded,
+          roundWins: getCupRoundWins(this.cup),
+          history: this.cup.history,
           isFinalRound: this.cup.currentRound >= this.cup.totalRounds,
         }
       : null;
@@ -665,6 +671,11 @@ export class AppController {
       return;
     }
 
+    if (this.screen === 'podium') {
+      this.fx.update(dt);
+      return;
+    }
+
     if (this.screen !== 'playing' || !this.activeGame || this.activeGameState === null) {
       return;
     }
@@ -733,6 +744,7 @@ export class AppController {
       );
       this.fx.render(ctx, metrics.rotatedArena);
       this.stage.endArena();
+      this.fx.renderScreenConfetti(ctx, metrics.cssWidth, metrics.cssHeight);
     }
 
     this.stage.markFrameRendered();
@@ -759,6 +771,8 @@ export class AppController {
             currentRound: this.cup.currentRound,
             totalRounds: this.cup.totalRounds,
             totals: this.cup.totals,
+            leaders: getCupLeaderSeats(this.cup),
+            completedRounds: this.cup.history.length,
           }
         : null,
       lastResult: this.lastResult,

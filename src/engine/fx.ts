@@ -25,16 +25,43 @@ interface ScorePopup {
   maxLife: number;
 }
 
+interface CelebrationWave {
+  delaySec: number;
+  nx: number; // normalized viewport x [0..1]
+  ny: number; // normalized viewport y [0..1]
+  count: number;
+  colors: readonly string[];
+}
+
+interface ScreenParticle {
+  nx: number;
+  ny: number;
+  vx: number; // normalized screen units / sec
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  shape: 'rect' | 'star';
+  rotation: number;
+  spin: number;
+}
+
 export class FxSystem {
   private particles: Particle[] = [];
+  private screenParticles: ScreenParticle[] = [];
   private popups: ScorePopup[] = [];
+  private celebrationWaves: CelebrationWave[] = [];
   private shakeMag = 0;
   private shakePhase = 0;
   private hitstopSec = 0;
 
   clear(): void {
     this.particles = [];
+    this.screenParticles = [];
     this.popups = [];
+    this.celebrationWaves = [];
     this.shakeMag = 0;
     this.hitstopSec = 0;
   }
@@ -116,24 +143,90 @@ export class FxSystem {
     }
   }
 
-  spawnConfetti(x: number, y: number, count: number): void {
-    const colors = [PALETTE.gold, '#E5484D', '#2563EB', '#0D9488', PALETTE.snow];
+  spawnConfetti(
+    x: number,
+    y: number,
+    count: number,
+    palette?: readonly string[],
+  ): void {
+    const colors =
+      palette && palette.length > 0
+        ? palette
+        : [PALETTE.gold, '#E5484D', '#2563EB', '#0D9488', PALETTE.snow];
     for (let i = 0; i < count; i++) {
       const angle = (Math.PI * 2 * i) / count + (i % 3) * 0.17;
-      const speed = 130 + (i % 5) * 45;
+      const speed = 135 + (i % 5) * 48;
       this.particles.push({
         x,
         y,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 90,
-        size: 7 + (i % 4) * 2,
+        vy: Math.sin(angle) * speed - 110,
+        size: 7 + (i % 4) * 2.2,
         color: colors[i % colors.length] ?? PALETTE.gold,
-        life: 0.9 + (i % 4) * 0.15,
-        maxLife: 1.35,
-        gravity: 260,
-        shape: 'rect',
+        life: 1.05 + (i % 4) * 0.18,
+        maxLife: 1.55,
+        gravity: 235,
+        shape: i % 5 === 0 ? 'star' : 'rect',
         rotation: angle,
         spin: (i % 2 === 0 ? 1 : -1) * 7,
+      });
+    }
+  }
+
+  private spawnScreenConfetti(
+    nx: number,
+    ny: number,
+    count: number,
+    palette: readonly string[],
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const spread = -Math.PI * 0.92 + (Math.PI * 0.84 * i) / Math.max(1, count - 1) + (i % 3) * 0.08;
+      const speed = 0.24 + (i % 5) * 0.085;
+      this.screenParticles.push({
+        nx,
+        ny,
+        vx: Math.cos(spread) * speed * (nx < 0.35 ? 1.15 : nx > 0.65 ? 1.15 : 1),
+        vy: Math.sin(spread) * speed - 0.12,
+        size: 8 + (i % 4) * 2.5,
+        color: palette[i % palette.length] ?? PALETTE.gold,
+        life: 1.45 + (i % 4) * 0.22,
+        maxLife: 2.1,
+        gravity: 0.42,
+        shape: i % 4 === 0 ? 'star' : 'rect',
+        rotation: spread,
+        spin: (i % 2 === 0 ? 1 : -1) * 6.5,
+      });
+    }
+  }
+
+  /**
+   * Triggers celebratory viewport-wide confetti & golden star bursts around the Podium overlay.
+   * Safe to call after the clean pre-overlay gameplay snapshot has been captured.
+   */
+  celebratePodium(opts: { isCupFinal: boolean; winnerColors: readonly string[] }): void {
+    const colors = [
+      PALETTE.gold,
+      PALETTE.goldLight,
+      ...opts.winnerColors,
+      PALETTE.snow,
+    ];
+    this.spawnScreenConfetti(0.16, 0.16, opts.isCupFinal ? 24 : 16, colors);
+    this.spawnScreenConfetti(0.84, 0.16, opts.isCupFinal ? 24 : 16, colors);
+    this.spawnScreenConfetti(0.5, 0.11, opts.isCupFinal ? 22 : 12, colors);
+
+    if (opts.isCupFinal) {
+      this.celebrationWaves.push(
+        { delaySec: 0.42, nx: 0.22, ny: 0.24, count: 22, colors },
+        { delaySec: 0.52, nx: 0.78, ny: 0.24, count: 22, colors },
+        { delaySec: 1.05, nx: 0.5, ny: 0.14, count: 28, colors },
+      );
+    } else {
+      this.celebrationWaves.push({
+        delaySec: 0.45,
+        nx: 0.5,
+        ny: 0.14,
+        count: 18,
+        colors,
       });
     }
   }
@@ -172,6 +265,28 @@ export class FxSystem {
     this.shakePhase += dt;
     this.shakeMag *= Math.pow(0.001, dt);
     if (this.shakeMag < 0.2) this.shakeMag = 0;
+
+    for (let i = this.celebrationWaves.length - 1; i >= 0; i--) {
+      const wave = this.celebrationWaves[i]!;
+      wave.delaySec -= dt;
+      if (wave.delaySec <= 0) {
+        this.spawnScreenConfetti(wave.nx, wave.ny, wave.count, wave.colors);
+        this.celebrationWaves.splice(i, 1);
+      }
+    }
+
+    for (let i = this.screenParticles.length - 1; i >= 0; i--) {
+      const sp = this.screenParticles[i]!;
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        this.screenParticles.splice(i, 1);
+        continue;
+      }
+      sp.vy += sp.gravity * dt;
+      sp.nx += sp.vx * dt;
+      sp.ny += sp.vy * dt;
+      sp.rotation += sp.spin * dt;
+    }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i]!;
@@ -245,6 +360,44 @@ export class FxSystem {
       ctx.strokeText(pop.text, 0, 0);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Renders viewport-space celebration confetti across the full CSS canvas
+   * so confetti frames the Podium cleanly on both portrait phones and landscape iPads.
+   */
+  renderScreenConfetti(ctx: CanvasRenderingContext2D, cssWidth: number, cssHeight: number): void {
+    if (this.screenParticles.length === 0) return;
+    ctx.save();
+    for (const p of this.screenParticles) {
+      const t = Math.max(0, Math.min(1, p.life / p.maxLife));
+      const px = p.nx * cssWidth;
+      const py = p.ny * cssHeight;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, t * 1.4);
+      ctx.translate(px, py);
+      ctx.rotate(p.rotation);
+      ctx.fillStyle = p.color;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 1.6;
+      if (p.shape === 'rect') {
+        ctx.fillRect(-p.size / 2, -p.size * 0.36, p.size, p.size * 0.72);
+        ctx.strokeRect(-p.size / 2, -p.size * 0.36, p.size, p.size * 0.72);
+      } else {
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const a = (k * Math.PI) / 5;
+          const rad = k % 2 === 0 ? p.size * 0.8 : p.size * 0.38;
+          if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+          else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
     ctx.restore();

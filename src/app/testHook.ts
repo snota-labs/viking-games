@@ -22,6 +22,8 @@ export interface TestStateSnapshot {
     readonly currentRound: number;
     readonly totalRounds: number;
     readonly totals: readonly number[];
+    readonly leaders: readonly number[];
+    readonly completedRounds: number;
   } | null;
   readonly lastResult: RoundResult | null;
 }

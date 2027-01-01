@@ -147,6 +147,45 @@ export class NorseAudioEngine {
     this.tone(ctx, 520, 680, 0.055, 'triangle', 0.12);
   }
 
+  /**
+   * Plays a celebratory Nordic horn & bell fanfare when the Podium or Cup Champion screen appears.
+   */
+  playPodiumFanfare(opts: { isCupFinal: boolean; isTie: boolean }): void {
+    const ctx = this.readyCtx();
+    if (!ctx) return;
+
+    if (opts.isCupFinal) {
+      // Grand Nordic horn + octave chime victory fanfare (C4 -> G4 -> C5 -> E5 -> G5 + C6 shimmer)
+      this.tone(ctx, 261.6, 261.6, 0.14, 'triangle', 0.18, 0.0);
+      this.tone(ctx, 392.0, 392.0, 0.14, 'triangle', 0.18, 0.11);
+      this.tone(ctx, 523.3, 523.3, 0.16, 'triangle', 0.2, 0.22);
+      this.tone(ctx, 659.3, 659.3, 0.16, 'triangle', 0.2, 0.34);
+      this.tone(ctx, 784.0, 784.0, 0.42, 'triangle', 0.22, 0.46);
+      // Warm fifth brass harmonic layer
+      this.tone(ctx, 392.0, 392.0, 0.42, 'sawtooth', 0.06, 0.46);
+      this.tone(ctx, 523.3, 523.3, 0.4, 'sawtooth', 0.05, 0.46);
+      // Joyful golden bell sparkle on top
+      this.tone(ctx, 1046.5, 1046.5, 0.32, 'sine', 0.11, 0.52);
+      this.tone(ctx, 1318.5, 1318.5, 0.26, 'sine', 0.08, 0.62);
+      return;
+    }
+
+    if (opts.isTie) {
+      // Bright cheerful shared-victory chime
+      this.tone(ctx, 523.3, 523.3, 0.14, 'triangle', 0.16, 0.0);
+      this.tone(ctx, 659.3, 659.3, 0.16, 'triangle', 0.16, 0.1);
+      this.tone(ctx, 784.0, 784.0, 0.28, 'sine', 0.16, 0.2);
+      this.tone(ctx, 1046.5, 1046.5, 0.24, 'sine', 0.1, 0.24);
+      return;
+    }
+
+    // Standard round victory Nordic triad
+    this.tone(ctx, 392.0, 392.0, 0.12, 'triangle', 0.16, 0.0);
+    this.tone(ctx, 493.9, 493.9, 0.13, 'triangle', 0.17, 0.1);
+    this.tone(ctx, 587.3, 587.3, 0.3, 'triangle', 0.19, 0.2);
+    this.tone(ctx, 880.0, 880.0, 0.22, 'sine', 0.1, 0.25);
+  }
+
   playEvent(event: GameEvent): void {
     const ctx = this.readyCtx();
     if (!ctx) return;
@@ -157,6 +196,9 @@ export class NorseAudioEngine {
         const baseFreq = 440 * Math.pow(1.06, streak);
         this.tone(ctx, baseFreq, baseFreq * 1.25, 0.14, 'triangle', 0.18);
         this.tone(ctx, baseFreq * 1.5, baseFreq * 1.5, 0.12, 'sine', 0.1, 0.045);
+        if (streak >= 3) {
+          this.tone(ctx, baseFreq * 2, baseFreq * 2, 0.1, 'sine', 0.07, 0.07);
+        }
         break;
       }
       case 'hit': {
@@ -173,7 +215,10 @@ export class NorseAudioEngine {
       case 'drum': {
         const base = event.hand === 'right' ? 148 : 118;
         const vol = event.quality === 'perfect' ? 0.26 : event.quality === 'good' ? 0.2 : 0.11;
+        // Deep parchment drumhead thump + crisp carved oak rim overtone
         this.tone(ctx, base, base * 0.55, 0.13, 'sine', vol);
+        this.tone(ctx, base * 2.35, base * 1.15, 0.045, 'triangle', vol * 0.34);
+        this.noiseBurst(ctx, 0.028, 1650, vol * 0.22);
         if (event.quality === 'perfect') {
           this.tone(ctx, 640, 760, 0.08, 'triangle', 0.12);
         }

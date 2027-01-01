@@ -96,6 +96,7 @@ export function mountGameHud(
     muted: boolean;
     onMuteChange(fn: (muted: boolean) => void): () => void;
     cupBanner?: string;
+    cupLeaders?: readonly number[];
     i18n: I18n;
     input: InputManager;
     onPause(): void;
@@ -122,13 +123,25 @@ export function mountGameHud(
   const scoreRow = document.createElement('div');
   scoreRow.className = 'vg-hud-scores';
   const scoreValueEls: HTMLElement[] = [];
+  const scoreChipEls: HTMLElement[] = [];
+  const cupLeaderSet = new Set(opts.cupLeaders ?? []);
 
   for (const seat of seats) {
     const spec = getVikingSpec(seat.seatIndex);
     const chip = document.createElement('div');
-    chip.className = 'vg-score-chip';
+    const isCupLeader = cupLeaderSet.has(seat.seatIndex);
+    chip.className = `vg-score-chip${isCupLeader ? ' is-cup-leader' : ''}`;
     chip.style.setProperty('--seat-color', spec.color);
     chip.style.setProperty('--seat-text', spec.textOnColor);
+    if (isCupLeader) {
+      chip.dataset.cupLeader = 'true';
+      chip.title = i18n.t('cupLeader');
+      const crown = document.createElement('span');
+      crown.className = 'vg-leader-crown';
+      crown.setAttribute('aria-hidden', 'true');
+      crown.textContent = '👑';
+      chip.appendChild(crown);
+    }
 
     const emb = document.createElement('span');
     emb.className = 'vg-score-emblem';
@@ -138,6 +151,7 @@ export function mountGameHud(
     val.className = 'vg-score-val';
     val.textContent = '0';
     scoreValueEls.push(val);
+    scoreChipEls.push(chip);
 
     chip.append(emb, val);
     scoreRow.appendChild(chip);
@@ -305,14 +319,29 @@ export function mountGameHud(
 
   container.appendChild(root);
 
+  let initializedScores = false;
+  const prevScores = new Array<number>(scoreValueEls.length).fill(0);
+
   return {
     update(hud: GameHudState): void {
       for (let i = 0; i < scoreValueEls.length; i++) {
         const el = scoreValueEls[i];
+        const nextVal = hud.scores[i] ?? 0;
         if (el) {
-          el.textContent = String(hud.scores[i] ?? 0);
+          el.textContent = String(nextVal);
         }
+        if (initializedScores && nextVal > (prevScores[i] ?? 0)) {
+          const chip = scoreChipEls[i];
+          if (chip) {
+            chip.classList.remove('is-score-pop');
+            // Force reflow only on score change so repeated rapid scores re-trigger cleanly
+            void chip.offsetWidth;
+            chip.classList.add('is-score-pop');
+          }
+        }
+        prevScores[i] = nextVal;
       }
+      initializedScores = true;
       const secs = Math.max(0, Math.ceil(hud.timeLeftSec));
       timerEl.textContent = `${secs}s`;
       timerEl.classList.toggle('is-urgent', secs <= 5);
