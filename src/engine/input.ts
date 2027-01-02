@@ -238,12 +238,28 @@ export class InputManager {
       this.pointerUpById(e.pointerId, e.type === 'pointerup');
     };
 
+    const onTouchBlock = (e: TouchEvent): void => {
+      if (this.active) e.preventDefault();
+    };
+    const onDragBlock = (e: Event): void => {
+      e.preventDefault();
+    };
+
+    el.draggable = false;
+    el.addEventListener('touchstart', onTouchBlock, { passive: false });
+    el.addEventListener('touchmove', onTouchBlock, { passive: false });
+    el.addEventListener('dragstart', onDragBlock);
+    el.addEventListener('contextmenu', onDragBlock);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onEnd);
     el.addEventListener('pointercancel', onEnd);
     el.addEventListener('lostpointercapture', onEnd);
 
     const cleanup = (): void => {
+      el.removeEventListener('touchstart', onTouchBlock);
+      el.removeEventListener('touchmove', onTouchBlock);
+      el.removeEventListener('dragstart', onDragBlock);
+      el.removeEventListener('contextmenu', onDragBlock);
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointerup', onEnd);
       el.removeEventListener('pointercancel', onEnd);
@@ -360,6 +376,18 @@ export class InputManager {
       }
     };
 
+    const onTouchBlock = (e: TouchEvent): void => {
+      if (this.active) e.preventDefault();
+    };
+    const onDragBlock = (e: Event): void => {
+      e.preventDefault();
+    };
+
+    padEl.draggable = false;
+    padEl.addEventListener('touchstart', onTouchBlock, { passive: false });
+    padEl.addEventListener('touchmove', onTouchBlock, { passive: false });
+    padEl.addEventListener('dragstart', onDragBlock);
+    padEl.addEventListener('contextmenu', onDragBlock);
     padEl.addEventListener('pointerdown', onDown);
     padEl.addEventListener('pointermove', onMove);
     padEl.addEventListener('pointerup', onEnd);
@@ -368,6 +396,10 @@ export class InputManager {
     this.boundKnobs.add(knobEl);
 
     const cleanup = (): void => {
+      padEl.removeEventListener('touchstart', onTouchBlock);
+      padEl.removeEventListener('touchmove', onTouchBlock);
+      padEl.removeEventListener('dragstart', onDragBlock);
+      padEl.removeEventListener('contextmenu', onDragBlock);
       padEl.removeEventListener('pointerdown', onDown);
       padEl.removeEventListener('pointermove', onMove);
       padEl.removeEventListener('pointerup', onEnd);
@@ -453,12 +485,28 @@ export class InputManager {
       el.classList.remove('is-pressed');
     };
 
+    const onTouchBlock = (e: TouchEvent): void => {
+      if (this.active) e.preventDefault();
+    };
+    const onDragBlock = (e: Event): void => {
+      e.preventDefault();
+    };
+
+    el.draggable = false;
+    el.addEventListener('touchstart', onTouchBlock, { passive: false });
+    el.addEventListener('touchmove', onTouchBlock, { passive: false });
+    el.addEventListener('dragstart', onDragBlock);
+    el.addEventListener('contextmenu', onDragBlock);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onEnd);
     el.addEventListener('pointercancel', onEnd);
     el.addEventListener('lostpointercapture', onEnd);
 
     const cleanup = (): void => {
+      el.removeEventListener('touchstart', onTouchBlock);
+      el.removeEventListener('touchmove', onTouchBlock);
+      el.removeEventListener('dragstart', onDragBlock);
+      el.removeEventListener('contextmenu', onDragBlock);
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointerup', onEnd);
       el.removeEventListener('pointercancel', onEnd);

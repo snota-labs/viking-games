@@ -53,6 +53,7 @@ import {
 } from './feedback.ts';
 import {
   getAllSoloHighScores,
+  getSoloHighScore,
   recordSoloScore,
   type SoloHighScoreResult,
 } from './highScores.ts';
@@ -444,6 +445,7 @@ export class AppController {
     this.clearHud();
     this.input.setActive(false);
     this.audio.setPaused(false);
+    this.audio.setActiveGame(null);
     this.audio.setAmbientScene('none');
     this.haptics.setPaused(false);
     this.fx.clear();
@@ -558,6 +560,7 @@ export class AppController {
     this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
     this.audio.setPaused(false);
+    this.audio.setActiveGame(game.id);
     this.audio.setAmbientScene('none');
     this.haptics.setPaused(false);
     this.haptics.resetCooldowns();
@@ -581,6 +584,11 @@ export class AppController {
         })
       : undefined;
 
+    const soloBest =
+      !this.cup && clampedHumans === 1 && game.soloHighScore
+        ? getSoloHighScore(game.id, game.scoreBalanceVersion ?? 1)
+        : null;
+
     this.activeHud = mountGameHud(this.uiLayer, {
       gameId: game.id,
       seats,
@@ -592,6 +600,7 @@ export class AppController {
       onMuteChange: (fn) => this.audio.onMuteChange(fn),
       cupBanner,
       cupLeaders: getCupLeaderSeats(this.cup),
+      soloBest: soloBest ?? undefined,
       i18n: this.i18n,
       input: this.input,
       onPause: () => this.openPause(),
@@ -915,7 +924,7 @@ export class AppController {
     this.activeGameState = res.state;
 
     for (const ev of res.events) {
-      this.audio.playEvent(ev);
+      this.audio.playEvent(ev, this.activeHumanSeatSet);
       this.fx.handleEvent(ev);
     }
     this.haptics.handleEvents(res.events, this.activeHumanSeatSet);

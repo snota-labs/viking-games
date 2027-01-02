@@ -682,63 +682,20 @@ function drawStylizedPine(
   ctx.restore();
 }
 
-function drawPineIslet(
+function traceFjordShorePath(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  trees: readonly (readonly [number, number, number])[],
-  frenzy: boolean,
-  timeSec: number,
+  yOffset: number,
+  topY: number,
 ): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-
-  // Submerged shallow turquoise granite shelf
+  // Sweeping sheltered Nordic harbor cove curving continuously from left headland -> cove -> right headland
   ctx.beginPath();
-  ctx.ellipse(0, 8, rx + 24, ry + 15, 0, 0, Math.PI * 2);
-  ctx.fillStyle = frenzy ? 'rgba(130, 218, 228, 0.24)' : 'rgba(104, 204, 226, 0.22)';
-  ctx.fill();
-
-  // Gently breathing lapping shore foam ring
-  const foamPulse = Math.sin(timeSec * 2.2 + cx * 0.01) * 4;
-  ctx.beginPath();
-  ctx.ellipse(0, 5, rx + 10 + foamPulse, ry + 6 + foamPulse * 0.5, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(230, 247, 255, 0.48)';
-  ctx.lineWidth = 2.6;
-  ctx.stroke();
-
-  // Rocky granite skerry base
-  ctx.beginPath();
-  ctx.ellipse(0, 4, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#6B7D8C';
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = PALETTE.outline;
-  ctx.stroke();
-
-  // Sunlit mossy Nordic meadow crown
-  ctx.beginPath();
-  ctx.ellipse(-2, -4, rx * 0.86, ry * 0.78, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#6BA567';
-  ctx.fill();
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = PALETTE.outline;
-  ctx.stroke();
-
-  // Soft sunlit highlight ridge
-  ctx.beginPath();
-  ctx.ellipse(-rx * 0.22, -ry * 0.28, rx * 0.46, ry * 0.3, -0.18, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(182, 224, 154, 0.45)';
-  ctx.fill();
-
-  // Stylized Nordic spruce cluster
-  for (const [tx, ty, ts] of trees) {
-    drawStylizedPine(ctx, tx, ty, ts, frenzy);
-  }
-
-  ctx.restore();
+  ctx.moveTo(-180, topY);
+  ctx.lineTo(-180, -145 + yOffset);
+  ctx.bezierCurveTo(20, -148 + yOffset, 165, -182 + yOffset, 305, -242 + yOffset);
+  ctx.bezierCurveTo(418, -288 + yOffset, 580, -292 + yOffset, 695, -244 + yOffset);
+  ctx.bezierCurveTo(830, -188 + yOffset, 960, -152 + yOffset, 1180, -145 + yOffset);
+  ctx.lineTo(1180, topY);
+  ctx.closePath();
 }
 
 function drawPortraitFjordScenery(
@@ -750,155 +707,218 @@ function drawPortraitFjordScenery(
   const vis = view.visibleArena;
   if (!vis) return;
 
-  // Upper portrait scenic fjord islets, moored rowboat, drifting cloud reflections & gulls
+  // Upper portrait cohesive northern fjord shoreline, cove boathouse, moored rowboat & gliding gulls
   // Rendered strictly when portrait gives generous vertical headroom (keeps iPad landscape uncluttered)
   if (vis.top < -160) {
     ctx.save();
+    const skyTop = Math.min(vis.top - 120, -680);
 
-    // Soft drifting sunlit cloud reflections gliding smoothly across the upper fjord
-    ctx.fillStyle = frenzy
-      ? 'rgba(255, 240, 188, 0.12)'
-      : 'rgba(235, 248, 255, 0.11)';
-    for (let i = 0; i < 3; i++) {
-      const span = ARENA_WIDTH + 460;
-      const cx = (((timeSec * (11 + i * 3.5) + i * 390) % span) + span) % span - 230;
-      const cy = -355 + i * 105;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 86 + i * 12, 22, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx - 42, cy + 5, 52, 16, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx + 46, cy + 6, 48, 15, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // 1. Shallow turquoise coastal shelf extending gently into the harbor bay
+    traceFjordShorePath(ctx, 26, skyTop);
+    ctx.fillStyle = frenzy ? 'rgba(130, 218, 228, 0.24)' : 'rgba(104, 204, 226, 0.24)';
+    ctx.fill();
+
+    // 2. Gently breathing whitewater surf hugging the curving granite coast
+    const foamShift = Math.sin(timeSec * 2.1) * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-180, -135 + foamShift);
+    ctx.bezierCurveTo(20, -138 + foamShift, 165, -172 + foamShift, 305, -232 + foamShift);
+    ctx.bezierCurveTo(418, -278 + foamShift, 580, -282 + foamShift, 695, -234 + foamShift);
+    ctx.bezierCurveTo(830, -178 + foamShift, 960, -142 + foamShift, 1180, -135 + foamShift);
+    ctx.strokeStyle = 'rgba(232, 248, 255, 0.52)';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // 3. Continuous granite shoreline base
+    traceFjordShorePath(ctx, 6, skyTop);
+    ctx.fillStyle = '#6B7D8C';
+    ctx.fill();
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+
+    // 4. Sunlit mossy Nordic coastal meadow rising gently from the granite shore
+    traceFjordShorePath(ctx, -10, skyTop);
+    const meadowGrad = ctx.createLinearGradient(0, skyTop, 0, -140);
+    meadowGrad.addColorStop(0, frenzy ? '#3B6F5E' : '#3C7554');
+    meadowGrad.addColorStop(0.55, '#55945F');
+    meadowGrad.addColorStop(1, '#76B06C');
+    ctx.fillStyle = meadowGrad;
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+
+    // 5. Layered sunlit hillside contours & deep evergreen ridge behind the cove
+    ctx.beginPath();
+    ctx.moveTo(-180, skyTop);
+    ctx.lineTo(-180, -330);
+    ctx.bezierCurveTo(90, -385, 290, -360, 495, -390);
+    ctx.bezierCurveTo(705, -420, 895, -370, 1180, -335);
+    ctx.lineTo(1180, skyTop);
+    ctx.closePath();
+    ctx.fillStyle = frenzy ? '#2E625B' : '#2C634C';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(-180, skyTop);
+    ctx.lineTo(-180, -455);
+    ctx.bezierCurveTo(140, -510, 360, -460, 560, -505);
+    ctx.bezierCurveTo(760, -540, 940, -475, 1180, -460);
+    ctx.lineTo(1180, skyTop);
+    ctx.closePath();
+    ctx.fillStyle = frenzy ? '#204A56' : '#214E43';
+    ctx.fill();
+
+    // Subtle sunlit meadow highlights & granite boulders nestled in the forested hillside
+    ctx.fillStyle = 'rgba(176, 220, 152, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(230, -325, 130, 30, -0.14, 0, Math.PI * 2);
+    ctx.ellipse(785, -328, 135, 32, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distant pine silhouettes dotting the upper hillside ridge so it feels rich & cohesive
+    const upperRidgePines: readonly (readonly [number, number, number])[] = [
+      [74, -405, 0.86],
+      [168, -432, 0.92],
+      [268, -398, 0.82],
+      [372, -436, 0.9],
+      [474, -412, 0.84],
+      [584, -445, 0.94],
+      [698, -420, 0.88],
+      [812, -442, 0.92],
+      [924, -408, 0.86],
+      [112, -525, 0.82],
+      [295, -542, 0.86],
+      [496, -534, 0.84],
+      [718, -548, 0.88],
+      [902, -522, 0.82],
+    ];
+    for (const [tx, ty, ts] of upperRidgePines) {
+      drawStylizedPine(ctx, tx, ty, ts, frenzy);
     }
 
-    // Center distant low pine rock islet
-    drawPineIslet(
-      ctx,
-      515,
-      -345,
-      78,
-      30,
-      [
-        [-24, -10, 0.72],
-        [10, -14, 0.85],
-        [34, -6, 0.65],
-      ],
-      frenzy,
-      timeSec,
-    );
-
-    // Left sunlit fjord pine islet + tiny wooden jetty & bobbing Viking rowboat
-    drawPineIslet(
-      ctx,
-      195,
-      -210,
-      138,
-      52,
-      [
-        [-68, -14, 0.92],
-        [-30, -24, 1.08],
-        [12, -16, 0.96],
-        [52, -10, 0.82],
-        [-8, 6, 0.76],
-      ],
-      frenzy,
-      timeSec,
-    );
-
-    // Tiny wooden jetty & gently bobbing moored rowboat beside left islet
-    const boatBob = Math.sin(timeSec * 2.4) * 3.2;
-    const boatTilt = Math.sin(timeSec * 1.9 + 0.6) * 0.05;
+    // 6. Natural timber jetty & bobbing rowboat anchored right onto the sheltered cove shore
+    const boatBob = Math.sin(timeSec * 2.4) * 3.0;
+    const boatTilt = Math.sin(timeSec * 1.9 + 0.6) * 0.045;
     ctx.save();
-    // Wooden finger jetty
+    // Wooden shore jetty extending southward from the cove
+    ctx.fillStyle = 'rgba(14, 38, 68, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(574, -274, 28, 76, 5);
+    ctx.fill();
+
     ctx.fillStyle = PALETTE.woodPine;
     ctx.strokeStyle = PALETTE.outline;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.roundRect(306, -198, 44, 18, 4);
+    ctx.roundRect(578, -280, 22, 74, 4);
     ctx.fill();
     ctx.stroke();
-    // Bobbing rowboat hull
-    ctx.translate(362, -162 + boatBob);
-    ctx.rotate(-0.18 + boatTilt);
+
+    ctx.strokeStyle = 'rgba(44, 24, 14, 0.34)';
+    ctx.lineWidth = 1.6;
+    for (let py = -268; py <= -214; py += 12) {
+      ctx.beginPath();
+      ctx.moveTo(579, py);
+      ctx.lineTo(599, py);
+      ctx.stroke();
+    }
+
+    // Bobbing wooden rowboat moored neatly alongside the jetty
+    ctx.translate(540, -220 + boatBob);
+    ctx.rotate(0.18 + boatTilt);
     ctx.beginPath();
-    ctx.ellipse(0, 6, 36, 13, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(14, 38, 68, 0.30)';
+    ctx.ellipse(0, 6, 30, 11, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(14, 38, 68, 0.28)';
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(-34, 0);
-    ctx.quadraticCurveTo(0, -18, 34, 0);
-    ctx.quadraticCurveTo(0, 18, -34, 0);
+    ctx.moveTo(-29, 0);
+    ctx.quadraticCurveTo(0, -15, 29, 0);
+    ctx.quadraticCurveTo(0, 15, -29, 0);
     ctx.closePath();
     ctx.fillStyle = PALETTE.woodBirch;
     ctx.fill();
     ctx.lineWidth = 2.4;
     ctx.strokeStyle = PALETTE.outline;
     ctx.stroke();
-    // Bench thwarts inside rowboat
     ctx.fillStyle = PALETTE.woodPine;
-    ctx.fillRect(-10, -8, 6, 16);
-    ctx.fillRect(6, -8, 6, 16);
+    ctx.fillRect(-9, -6, 5, 12);
+    ctx.fillRect(5, -6, 5, 12);
     ctx.restore();
 
-    // Right sunlit fjord pine islet with cozy red Nordic boathouse & fluttering gold pennant
-    drawPineIslet(
-      ctx,
-      805,
-      -230,
-      142,
-      54,
-      [
-        [-58, -12, 0.88],
-        [-22, -24, 1.06],
-        [62, -14, 0.94],
-        [32, -22, 1.02],
-        [52, 6, 0.78],
-      ],
-      frenzy,
-      timeSec,
-    );
-
-    // Cozy Nordic red-timber boathouse roof tucked on right islet
+    // 7. Cozy Nordic red-timber boathouse anchored directly above the shore jetty
     ctx.save();
-    ctx.translate(790, -238);
+    ctx.translate(648, -294);
+    ctx.beginPath();
+    ctx.roundRect(-24, -10, 52, 32, 5);
+    ctx.fillStyle = 'rgba(20, 38, 48, 0.28)';
+    ctx.fill();
     ctx.fillStyle = '#B83D3B';
     ctx.strokeStyle = PALETTE.outline;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.roundRect(-24, -14, 48, 28, 4);
+    ctx.roundRect(-26, -16, 52, 30, 4);
     ctx.fill();
     ctx.stroke();
     // Roof ridge beam
     ctx.strokeStyle = PALETTE.parchment;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(-24, 0);
-    ctx.lineTo(24, 0);
+    ctx.moveTo(-26, -1);
+    ctx.lineTo(26, -1);
     ctx.stroke();
-    // Tiny fluttering pennant beside boathouse
-    const flutter = Math.sin(timeSec * 5.2) * 3.5;
+    // Small fluttering golden pennant beside boathouse
+    const flutter = Math.sin(timeSec * 5.2) * 3.2;
     ctx.strokeStyle = PALETTE.woodDark;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(-36, 10);
-    ctx.lineTo(-36, -24);
+    ctx.moveTo(-38, 12);
+    ctx.lineTo(-38, -24);
     ctx.stroke();
     ctx.fillStyle = PALETTE.gold;
     ctx.strokeStyle = PALETTE.outline;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(-36, -23);
-    ctx.lineTo(-16, -18 + flutter);
-    ctx.lineTo(-36, -12);
+    ctx.moveTo(-38, -23);
+    ctx.lineTo(-18, -18 + flutter);
+    ctx.lineTo(-38, -12);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // Two graceful gliding fjord seabirds wheeling slowly over the harbor
+    // 8. Cohesive Nordic spruce forest framing the curving headlands & cove
+    const coastalPines: readonly (readonly [number, number, number])[] = [
+      // Left wooded headland
+      [42, -205, 1.05],
+      [96, -248, 0.94],
+      [134, -198, 1.12],
+      [196, -238, 0.98],
+      [244, -276, 0.88],
+      [288, -258, 0.92],
+      // Sheltered northern cove backdrop
+      [355, -304, 0.84],
+      [425, -318, 0.9],
+      [492, -310, 0.82],
+      [554, -324, 0.86],
+      // Right wooded headland beside boathouse
+      [726, -274, 0.96],
+      [786, -238, 1.08],
+      [842, -264, 0.94],
+      [888, -205, 1.12],
+      [948, -232, 1.02],
+      [982, -186, 0.96],
+    ];
+    for (const [tx, ty, ts] of coastalPines) {
+      drawStylizedPine(ctx, tx, ty, ts, frenzy);
+    }
+
+    // 9. Two graceful gliding fjord seabirds wheeling slowly over the sheltered bay
     for (let g = 0; g < 2; g++) {
       const span = ARENA_WIDTH + 300;
       const gx = (((timeSec * (26 + g * 8) + g * 520) % span) + span) % span - 150;
-      const gy = -128 - g * 140 + Math.sin(timeSec * 1.4 + g * 2) * 14;
+      const gy = -112 - g * 95 + Math.sin(timeSec * 1.4 + g * 2) * 12;
       const flap = Math.sin(timeSec * 5.2 + g * 2.1) * 5;
 
       // Faint water shadow below gull
@@ -1030,27 +1050,6 @@ export function renderAxeToss(
 
   // Spinning thrown axes in flight
   drawThrownAxes(ctx, state.axes);
-
-  // Fjord Frenzy golden x2 emblem at top center of bay (pure numeric symbol!)
-  if (state.frenzy) {
-    const pulse = 1 + Math.sin(t * 9) * 0.08;
-    ctx.save();
-    ctx.translate(ARENA_WIDTH / 2, AXE_BAY_TOP_Y + 14);
-    ctx.scale(pulse, pulse);
-    ctx.beginPath();
-    ctx.roundRect(-34, -16, 68, 32, 14);
-    ctx.fillStyle = PALETTE.gold;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-    ctx.fillStyle = PALETTE.outline;
-    ctx.font = '900 18px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('×2', 0, 1);
-    ctx.restore();
-  }
 }
 
 export function renderAxeTossCardArt(

@@ -1246,27 +1246,6 @@ export function renderFeastGrab(
 
   // 4 Vikings seated at the 4 corners
   drawVikingSeats(ctx, art, state, t);
-
-  // Fjord Frenzy golden x2 medallion above table (pure numeric symbol!)
-  if (state.frenzy) {
-    const pulse = 1 + Math.sin(t * 9) * 0.08;
-    ctx.save();
-    ctx.translate(FEAST_PLATTER_CX, 142);
-    ctx.scale(pulse, pulse);
-    ctx.beginPath();
-    ctx.roundRect(-34, -18, 68, 36, 16);
-    ctx.fillStyle = PALETTE.gold;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-    ctx.fillStyle = PALETTE.outline;
-    ctx.font = '900 20px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('×2', 0, 1);
-    ctx.restore();
-  }
 }
 
 export function renderFeastGrabCardArt(

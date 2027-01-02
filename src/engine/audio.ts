@@ -12,7 +12,7 @@ import splash1Url from '../assets/audio/splash-1.wav';
 import splash2Url from '../assets/audio/splash-2.wav';
 import whoosh1Url from '../assets/audio/whoosh-1.wav';
 import whoosh2Url from '../assets/audio/whoosh-2.wav';
-import type { GameEvent } from '../games/types.ts';
+import type { GameEvent, GameId } from '../games/types.ts';
 
 const MUTE_STORAGE_KEY = 'viking_games_muted_v1';
 const CHIME_BASE_HZ = 1046.5; // VCSL Glockenspiel C6 reference pitch
@@ -92,9 +92,8 @@ export class NorseAudioEngine {
   private drumRoundRobin = { left: 0, right: 0 };
   private sfxRoundRobin = { splash: 0, whoosh: 0, crash: 0 };
   private hitCounter = 0;
-  private lastScoreChimeSec = -1;
-  private lastHornSec = -1;
-  private lastSparkleSec = -1;
+  private lastScoreCueSec = -1;
+  private activeGameId: GameId | null = null;
   private desiredAmbientScene: AmbientScene = 'none';
   private ambientNoiseBuffer: AudioBuffer | null = null;
   private ambientGraph: AmbientGraph | null = null;
@@ -201,6 +200,14 @@ export class NorseAudioEngine {
         .then(() => this.syncAmbient())
         .catch(() => {});
     }
+  }
+
+  /**
+   * Sets the active mini-game so scoring and gameplay cues use a tailored, non-fatiguing
+   * sound palette per game instead of repeating one generic bell everywhere.
+   */
+  setActiveGame(gameId: GameId | null): void {
+    this.activeGameId = gameId;
   }
 
   /**
@@ -559,30 +566,40 @@ export class NorseAudioEngine {
     this.playChimeNote(ctx, 1174.7, 0.28, 0.31);
   }
 
-  playEvent(event: GameEvent): void {
+  playEvent(event: GameEvent, humanSeats?: ReadonlySet<number>): void {
     const ctx = this.readyCtx();
     if (!ctx) return;
+
+    const isBotSeat = (seatIndex: number | undefined): boolean =>
+      seatIndex !== undefined &&
+      humanSeats !== undefined &&
+      humanSeats.size > 0 &&
+      !humanSeats.has(seatIndex);
 
     switch (event.type) {
       case 'score': {
         if (event.silentAudio) break;
-        const now = ctx.currentTime;
-        // Coalesce simultaneous multi-seat score pickups so chimes stay gentle and musical
-        if (now - this.lastScoreChimeSec < 0.07) break;
-        this.lastScoreChimeSec = now;
-        const streak = Math.min(6, Math.max(0, event.streak ?? 0));
-        // Warm mid-register pentatonic rise (A4..A5 — cozy Nordic bell, never shrill)
-        const pentatonicSemitones = [0, 2, 4, 7, 9, 12, 14] as const;
-        const semi = pentatonicSemitones[streak] ?? 0;
-        const baseHz = 440.0 * Math.pow(2, semi / 12);
-        this.playChimeNote(ctx, baseHz, 0.24, 0);
-        if (streak >= 2) {
-          this.playChimeNote(ctx, baseHz * 1.25, 0.14, 0.055);
+        const botEvent = isBotSeat(event.seatIndex);
+        // Keep busy multi-seat arenas clean: only Feast Grab plays a soft rival grab pop for bots;
+        // other games silence bot pickup spam so the human player hears crisp, meaningful feedback.
+        if (botEvent && this.activeGameId !== 'feast-grab') {
+          break;
         }
+        const now = ctx.currentTime;
+        // Coalesce simultaneous pickups so rapid scoring stays crisp and musical
+        if (now - this.lastScoreCueSec < 0.065) break;
+        this.lastScoreCueSec = now;
+        const streak = Math.min(6, Math.max(0, event.streak ?? 0));
+        const delta = Math.max(1, event.delta);
+        const volScale = botEvent ? 0.36 : 1;
+        this.playGameScoreCue(ctx, streak, delta, volScale);
         break;
       }
       case 'hit': {
-        this.playShieldCrash(ctx, event.intensity ?? 1);
+        const botOnly =
+          isBotSeat(event.seatIndex) &&
+          this.activeGameId === 'axe-toss';
+        this.playShieldCrash(ctx, (event.intensity ?? 1) * (botOnly ? 0.42 : 1));
         break;
       }
       case 'whoosh': {
@@ -604,11 +621,21 @@ export class NorseAudioEngine {
         break;
       }
       case 'bonk': {
-        this.playBonk(ctx, event.intensity ?? 1);
+        const botOnly =
+          isBotSeat(event.seatIndex) &&
+          this.activeGameId !== 'shield-bash' &&
+          this.activeGameId !== 'fjord-hockey';
+        if (botOnly && this.activeGameId !== 'feast-grab') break;
+        this.playBonk(ctx, (event.intensity ?? 1) * (botOnly ? 0.45 : 1));
         break;
       }
       case 'splash': {
-        this.playWaterSplash(ctx);
+        if (event.silentAudio) break;
+        const botOnly =
+          isBotSeat(event.seatIndex) &&
+          (this.activeGameId === 'longboat-drums' || this.activeGameId === 'axe-toss');
+        if (botOnly) break;
+        this.playWaterSplash(ctx, event.intensity ?? 1);
         break;
       }
       case 'snow': {
@@ -616,48 +643,34 @@ export class NorseAudioEngine {
         break;
       }
       case 'sparkle': {
-        if (event.silentAudio) break;
-        const now = ctx.currentTime;
-        // Skip redundant sparkle chime when a score chime, horn, or recent sparkle already played
-        if (
-          now - this.lastScoreChimeSec < 0.14 ||
-          now - this.lastHornSec < 0.18 ||
-          now - this.lastSparkleSec < 0.14
-        ) {
-          break;
-        }
-        this.lastSparkleSec = now;
-        this.playChimeNote(ctx, 659.3, 0.13, 0);
+        // Purely visual FX — never auto-ring repetitive glockenspiel bells across games
         break;
       }
       case 'frenzy_start': {
+        // Energetic Nordic war-drum hit + warm rising brass horn swell (no fatiguing bell arpeggio)
         const drumSample = this.pickDrumSample('left', 'perfect');
         if (drumSample) {
           this.playAcousticDrumSample(ctx, drumSample, 'left', 'perfect', false);
+        } else {
+          this.playNorseDrumSynth(ctx, 'left', 'perfect', false);
         }
-        this.lastHornSec = ctx.currentTime;
-        this.playChimeNote(ctx, 523.3, 0.24, 0.0);
-        this.playChimeNote(ctx, 659.3, 0.25, 0.09);
-        this.playChimeNote(ctx, 784.0, 0.26, 0.18);
-        this.playChimeNote(ctx, 1046.5, 0.26, 0.27);
+        this.playNordicHornNote(ctx, 349.2, 0.14, 0.13, 0.04);
+        this.playNordicHornNote(ctx, 440.0, 0.24, 0.15, 0.14);
         break;
       }
       case 'countdown': {
-        const freq = event.secondsLeft <= 1 ? 784.0 : 587.3;
-        this.playChimeNote(ctx, freq, 0.24, 0);
+        // Crisp, tactile wooden Norse rim-click tick (zero repetitive bell fatigue!)
+        this.playWoodCountdownTick(ctx, event.secondsLeft <= 1);
         break;
       }
       case 'horn': {
-        this.lastHornSec = ctx.currentTime;
         if (event.kind === 'finish') {
           this.playNordicHornNote(ctx, 392.0, 0.2, 0.16, 0.0);
           this.playNordicHornNote(ctx, 493.9, 0.2, 0.16, 0.14);
           this.playNordicHornNote(ctx, 587.3, 0.42, 0.19, 0.28);
-          this.playChimeNote(ctx, 880.0, 0.18, 0.3);
         } else if (event.kind === 'goal') {
           this.playNordicHornNote(ctx, 392.0, 0.16, 0.15, 0.0);
           this.playNordicHornNote(ctx, 523.3, 0.28, 0.18, 0.11);
-          this.playChimeNote(ctx, 784.0, 0.2, 0.13);
         } else {
           // Warm inviting Viking horn blast to kick off the round
           this.playNordicHornNote(ctx, 293.7, 0.18, 0.15, 0.0);
@@ -666,7 +679,9 @@ export class NorseAudioEngine {
         break;
       }
       case 'oops': {
-        this.tone(ctx, 310, 195, 0.15, 'triangle', 0.13);
+        if (isBotSeat(event.seatIndex) && this.activeGameId !== 'feast-grab') break;
+        const vol = isBotSeat(event.seatIndex) ? 0.06 : 0.12;
+        this.tone(ctx, 295, 185, 0.14, 'triangle', vol);
         break;
       }
     }
@@ -804,21 +819,197 @@ export class NorseAudioEngine {
     this.tone(ctx, 155, 290, 0.07, 'triangle', 0.1 * power, 0.045);
   }
 
-  private playWaterSplash(ctx: AudioContext): void {
+  /**
+   * Plays a tailored, organic, non-fatiguing score/collectible cue matched to the active mini-game
+   * (water bloop, wooden marimba pop, crisp xylophone berry pluck, Nordic lyre string, puffin pop)
+   * so each game has its own sonic identity without tiring repetitive glockenspiel bells.
+   */
+  private playGameScoreCue(
+    ctx: AudioContext,
+    streak: number,
+    delta: number,
+    volScale: number,
+  ): void {
+    const pentatonic = [0, 2, 4, 7, 9, 12, 14] as const;
+    const semi = pentatonic[Math.min(6, streak)] ?? 0;
+    const pitchMult = Math.pow(2, semi / 12);
+
+    switch (this.activeGameId) {
+      case 'sea-serpent': {
+        // Aquatic bubbly water-drop bloop rising gently with combo streak
+        const startHz = 310 * pitchMult;
+        const endHz = 540 * pitchMult;
+        this.tone(ctx, startHz, endHz, 0.095, 'sine', 0.17 * volScale);
+        if (delta >= 3) {
+          this.tone(ctx, endHz * 0.95, endHz * 1.4, 0.11, 'sine', 0.14 * volScale, 0.055);
+        }
+        break;
+      }
+      case 'feast-grab': {
+        // Warm hollow carved-wood marimba pop (festive banquet hall feel)
+        const baseHz = 330 * pitchMult;
+        this.tone(ctx, baseHz, baseHz * 0.98, 0.11, 'triangle', 0.18 * volScale);
+        this.tone(ctx, baseHz * 2, baseHz * 1.96, 0.045, 'sine', 0.06 * volScale);
+        if (delta >= 3) {
+          this.tone(ctx, baseHz * 1.5, baseHz * 1.49, 0.12, 'triangle', 0.15 * volScale, 0.055);
+        }
+        break;
+      }
+      case 'axe-toss': {
+        // Hit already provides the crisp wooden shield chop; add only a warm subtle carved-wood resonance
+        const baseHz = 294 * pitchMult;
+        this.tone(ctx, baseHz, baseHz * 0.96, 0.09, 'triangle', 0.13 * volScale, 0.02);
+        if (delta >= 2) {
+          this.tone(ctx, baseHz * 1.5, baseHz * 1.48, 0.11, 'triangle', 0.12 * volScale, 0.065);
+        }
+        break;
+      }
+      case 'sled-dash': {
+        // Short, light, airy alpine xylophone berry pluck (zero lingering metallic ring)
+        const baseHz = 392 * pitchMult;
+        this.tone(ctx, baseHz, baseHz * 1.01, 0.085, 'triangle', 0.14 * volScale);
+        if (delta >= 2) {
+          this.tone(ctx, baseHz * 1.25, baseHz * 1.26, 0.085, 'sine', 0.11 * volScale, 0.042);
+        }
+        break;
+      }
+      case 'puffin-pop': {
+        // Cheerful bouncy puffin "pop!" with a playful upward snap
+        const startHz = 260 * pitchMult;
+        const endHz = 490 * pitchMult;
+        this.tone(ctx, startHz, endHz, 0.075, 'triangle', 0.17 * volScale);
+        if (delta >= 3) {
+          this.tone(ctx, endHz, endHz * 1.35, 0.09, 'triangle', 0.15 * volScale, 0.05);
+        }
+        break;
+      }
+      case 'rune-run': {
+        // Warm plucked Nordic lyre/tagelharpa string ascending pentatonically
+        const baseHz = 349.2 * pitchMult;
+        this.playLyrePluck(ctx, baseHz, 0.16 * volScale, 0);
+        if (delta >= 2) {
+          this.playLyrePluck(ctx, baseHz * 1.5, 0.11 * volScale, 0.045);
+        }
+        break;
+      }
+      default: {
+        // Default warm woody marimba pluck
+        const baseHz = 349.2 * pitchMult;
+        this.tone(ctx, baseHz, baseHz * 0.99, 0.11, 'triangle', 0.16 * volScale);
+        if (streak >= 2) {
+          this.tone(ctx, baseHz * 1.25, baseHz * 1.24, 0.1, 'sine', 0.1 * volScale, 0.05);
+        }
+        break;
+      }
+    }
+  }
+
+  private playLyrePluck(
+    ctx: AudioContext,
+    freqHz: number,
+    volume: number,
+    delaySec = 0,
+  ): void {
+    const now = ctx.currentTime + delaySec;
+    const clampedHz = Math.max(160, Math.min(1200, freqHz));
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(clampedHz, now);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(2600, clampedHz * 4.2), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, clampedHz * 1.4), now + 0.16);
+    filter.Q.setValueAtTime(0.8, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  private playWoodCountdownTick(ctx: AudioContext, finalSecond: boolean): void {
+    const now = ctx.currentTime;
+    if (this.sfxBuffers.bonk) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.sfxBuffers.bonk;
+      src.playbackRate.setValueAtTime(finalSecond ? 1.72 : 1.38, now);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(finalSecond ? 1500 : 1080, now);
+      filter.Q.setValueAtTime(1.4, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(finalSecond ? 0.34 : 0.24, now);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      return;
+    }
+    const base = finalSecond ? 740 : 540;
+    this.tone(ctx, base, base * 0.88, 0.055, 'triangle', finalSecond ? 0.15 : 0.11);
+  }
+
+  private playWaterSplash(ctx: AudioContext, intensity = 1): void {
+    const power = Math.max(0.55, Math.min(1.8, intensity));
+    const isHeavyPlunge = power >= 1.25;
     const sample = this.pickSfxRoundRobin('splash');
+
+    if (isHeavyPlunge) {
+      // Big weighty Viking cannonball plunge into deep fjord water:
+      // 1) Low resonant body-meets-water plunge thump
+      this.tone(ctx, 168, 48, 0.22, 'sine', 0.28);
+      this.tone(ctx, 118, 56, 0.18, 'triangle', 0.16, 0.02);
+
+      // 2) Pitch-lowered, fuller-bodied acoustic water splash burst
+      if (sample) {
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = sample;
+        src.playbackRate.setValueAtTime(0.72 * this.nextHumanizeRate(), now);
+
+        const lowBody = ctx.createBiquadFilter();
+        lowBody.type = 'lowshelf';
+        lowBody.frequency.setValueAtTime(320, now);
+        lowBody.gain.setValueAtTime(4.8, now);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.92, now);
+
+        src.connect(lowBody);
+        lowBody.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(now);
+      }
+
+      // 3) Secondary surging foam-spray wash so it reads unmistakably huge & comedic!
+      this.noiseBurst(ctx, 0.34, 480, 0.24);
+      this.noiseBurst(ctx, 0.28, 1280, 0.16);
+      return;
+    }
+
     if (sample) {
       const now = ctx.currentTime;
       const src = ctx.createBufferSource();
       src.buffer = sample;
-      src.playbackRate.setValueAtTime(0.98 * this.nextHumanizeRate(), now);
+      src.playbackRate.setValueAtTime(
+        (0.94 + (1.05 - power) * 0.18) * this.nextHumanizeRate(),
+        now,
+      );
 
       const shelf = ctx.createBiquadFilter();
       shelf.type = 'highshelf';
       shelf.frequency.setValueAtTime(2400, now);
-      shelf.gain.setValueAtTime(1.8, now);
+      shelf.gain.setValueAtTime(1.4, now);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.62, now);
+      gain.gain.setValueAtTime(Math.min(0.75, 0.56 * power), now);
 
       src.connect(shelf);
       shelf.connect(gain);
@@ -828,9 +1019,9 @@ export class NorseAudioEngine {
     }
 
     // Dual-band foaming splash + plunk fallback
-    this.tone(ctx, 290, 118, 0.12, 'sine', 0.12);
-    this.noiseBurst(ctx, 0.24, 620, 0.15);
-    this.noiseBurst(ctx, 0.18, 1750, 0.1);
+    this.tone(ctx, 270, 110, 0.13, 'sine', 0.12 * power);
+    this.noiseBurst(ctx, 0.24, 620, 0.15 * power);
+    this.noiseBurst(ctx, 0.18, 1750, 0.1 * power);
   }
 
   private playSnowScuff(ctx: AudioContext): void {
@@ -924,7 +1115,7 @@ export class NorseAudioEngine {
 
     // On full sequence clear, follow the final pure note with a staggered C-major pentatonic harmony chord
     if (clearChord) {
-      this.lastScoreChimeSec = ctx.currentTime;
+      this.lastScoreCueSec = ctx.currentTime;
       this.playChimeNote(ctx, 523.25, 0.22, 0.11);
       this.playChimeNote(ctx, 659.25, 0.24, 0.18);
       this.playChimeNote(ctx, 783.99, 0.26, 0.25);

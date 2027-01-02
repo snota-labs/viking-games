@@ -284,7 +284,7 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
     engine.playEvent({ type: 'bonk', x: 500, y: 300, intensity: 0.9 });
     engine.playEvent({ type: 'splash', x: 500, y: 300 });
     engine.playEvent({ type: 'splash', x: 500, y: 300 });
-    engine.playEvent({ type: 'score', seatIndex: 0, delta: 2, x: 500, y: 300, streak: 2 });
+    engine.playEvent({ type: 'rune-note', noteIndex: 0, phase: 'watch' });
 
     const playedBuffers = mock.bufferPlays.map((p) => p.buffer);
     expect(playedBuffers).toContain(whoosh1);
@@ -321,38 +321,57 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
     expect(mock.bufferPlays.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('warms glockenspiel chimes with a lowpass filter, respects silentAudio, and coalesces overlapping score/sparkle chimes', () => {
+  it('uses per-game organic score voices (zero repetitive bell spam), silences sparkle/bot noise, and plays heavy plunge splashes', () => {
     const engine = new NorseAudioEngine();
     const mock = createMockAudioContext();
     const chime = { duration: 0.62 } as AudioBuffer;
-    engine.setSfxBuffersForTest({ chime }, mock.ctx);
+    const splash1 = { duration: 0.52 } as AudioBuffer;
+    const bonk1 = { duration: 0.2 } as AudioBuffer;
+    engine.setSfxBuffersForTest({ chime, splash: [splash1], bonk: bonk1 }, mock.ctx);
 
-    // silentAudio skips score chime completely (e.g. when Nordic horn carries bout/goal win)
-    engine.playEvent({
-      type: 'score',
-      seatIndex: 0,
-      delta: 1,
-      x: 500,
-      y: 300,
-      silentAudio: true,
-    });
+    const humanOnly = new Set([0]);
+
+    // silentAudio skips score audio completely
+    engine.setActiveGame('shield-bash');
+    engine.playEvent(
+      { type: 'score', seatIndex: 0, delta: 1, x: 500, y: 300, silentAudio: true },
+      humanOnly,
+    );
     expect(mock.bufferPlays).toHaveLength(0);
+    expect(mock.getOscillatorCount()).toBe(0);
 
-    // Normal score plays a warm lowpass-filtered chime; immediate duplicate score & sparkle are coalesced
-    engine.playEvent({ type: 'score', seatIndex: 0, delta: 1, x: 500, y: 300, streak: 1 });
-    const playsAfterFirst = mock.bufferPlays.length;
-    expect(playsAfterFirst).toBe(1);
-    expect(mock.filters.some((f) => f.type === 'lowpass' && f.frequency <= 2600)).toBe(true);
+    // Sparkles are purely visual FX and never trigger glockenspiel bells
+    engine.playEvent({ type: 'sparkle', x: 500, y: 300 }, humanOnly);
+    expect(mock.bufferPlays).toHaveLength(0);
+    expect(mock.getOscillatorCount()).toBe(0);
 
-    // Same timestamp: second score and sparkle must not stack extra harsh chimes
-    engine.playEvent({ type: 'score', seatIndex: 1, delta: 1, x: 500, y: 300, streak: 1 });
-    engine.playEvent({ type: 'sparkle', x: 500, y: 300 });
-    expect(mock.bufferPlays.length).toBe(playsAfterFirst);
+    // Heavy Shield Bash plunge splash layers low-pitched splash + resonant sub-thump + foam wash
+    engine.playEvent({ type: 'splash', x: 500, y: 300, intensity: 1.5 }, humanOnly);
+    expect(mock.bufferPlays.some((p) => p.buffer === splash1 && p.playbackRate < 0.8)).toBe(true);
+    expect(mock.getOscillatorCount()).toBeGreaterThanOrEqual(2);
+    expect(mock.filters.some((f) => f.type === 'lowshelf')).toBe(true);
 
-    // After cooldown expires, a standalone sparkle plays one gentle chime
-    (mock.ctx as { currentTime: number }).currentTime += 0.25;
-    engine.playEvent({ type: 'sparkle', x: 500, y: 300 });
-    expect(mock.bufferPlays.length).toBe(playsAfterFirst + 1);
+    // Longboat Drums bot splashes stay completely silent so random bot misses never distract humans
+    const playsBeforeBotSplash = mock.bufferPlays.length;
+    engine.setActiveGame('longboat-drums');
+    engine.playEvent({ type: 'splash', x: 300, y: 200, seatIndex: 2 }, humanOnly);
+    expect(mock.bufferPlays.length).toBe(playsBeforeBotSplash);
+
+    // Sea Serpent human score plays organic aquatic bloop (oscillators, zero chime bell!) and skips bots
+    const oscBeforeBotScore = mock.getOscillatorCount();
+    engine.setActiveGame('sea-serpent');
+    engine.playEvent({ type: 'score', seatIndex: 2, delta: 1, streak: 1 }, humanOnly);
+    expect(mock.getOscillatorCount()).toBe(oscBeforeBotScore);
+
+    engine.playEvent({ type: 'score', seatIndex: 0, delta: 1, streak: 1 }, humanOnly);
+    expect(mock.getOscillatorCount()).toBeGreaterThan(oscBeforeBotScore);
+    expect(mock.bufferPlays.some((p) => p.buffer === chime)).toBe(false);
+
+    // Countdown uses crisp woodblock click (bonk sample) instead of glockenspiel bell
+    const playsBeforeTick = mock.bufferPlays.length;
+    engine.playEvent({ type: 'countdown', secondsLeft: 3 }, humanOnly);
+    expect(mock.bufferPlays.length).toBe(playsBeforeTick + 1);
+    expect(mock.bufferPlays[playsBeforeTick]?.buffer).toBe(bonk1);
   });
 
   it('starts, switches, pauses, mutes, and cleans up procedural Nordic ambient soundbeds', async () => {

@@ -466,6 +466,7 @@ function applyDrumStrike(
         y: laneY - 12,
         color: PALETTE.gold,
         count: 6,
+        silentAudio: true,
       });
     } else {
       boat.streak += 1;
@@ -508,6 +509,7 @@ function applyDrumStrike(
       x: bx - 10,
       y: laneY + 12,
       seatIndex: boat.seatIndex,
+      silentAudio: !boat.isHuman,
       silentHaptics: true,
     });
   }
@@ -635,6 +637,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
             x: projectFxX(boatWorldX(boat.distance), prev.camX, prev.camSpan) - 12,
             y: laneY + 12,
             seatIndex: boat.seatIndex,
+            silentAudio: !boat.isHuman,
             silentHaptics: true,
           });
         } else if (passedBeat > boat.lastHitBeatIndex && passedBeat > boat.lastOverholdBeatIndex) {
@@ -708,6 +711,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
         x: projectFxX(WORLD_FINISH_X - 20, camX, camSpan),
         y: laneY - 26,
         streak: first.streak,
+        silentAudio: true,
       });
       events.push({ type: 'horn', kind: 'finish' });
     }
@@ -743,16 +747,17 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     if (!boat || state.finished) return base;
 
     // Derive profile-specific timing offset deterministically from boat.botTimingOffsetSec in [-1, 1]
+    // Use early-tap misses (negative offset) so bots never suffer double overhold + late-release stalls.
     const raw = boat.botTimingOffsetSec;
     let offsetSec: number;
     if (profile === 'expert') {
-      offsetSec = raw * 0.085;
+      offsetSec = raw * 0.062;
     } else if (profile === 'casual') {
-      // Top ~28% of raw range produces natural mistimes so players can race & beat casual rivals
-      offsetSec = Math.abs(raw) > 0.72 ? Math.sign(raw) * 0.31 : raw * 0.21;
+      // Crisp competitive pace (~14% natural mistimes) that gives real players a lively neck-and-neck race
+      offsetSec = Math.abs(raw) > 0.86 ? -0.25 : raw * 0.145;
     } else {
-      // Clumsy: wide timing spread & frequent comical misses (~48%), still rows happily!
-      offsetSec = Math.abs(raw) > 0.52 ? Math.sign(raw) * 0.31 : raw * 0.25;
+      // Clumsy: (~32% comical mistimes) still rows briskly enough to stay in sight while trailing casual & human
+      offsetSec = Math.abs(raw) > 0.68 ? -0.27 : raw * 0.195;
     }
 
     // Add tiny deterministic jitter sample so rng stays consumed symmetrically across seats
@@ -797,6 +802,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       timeLeftSec: Math.max(0, state.durationSec - state.elapsedSec),
       totalDurationSec: state.durationSec,
       frenzy: state.frenzy,
+      frenzyKind: 'sprint',
       targetScore: 100,
     };
   },
@@ -2336,30 +2342,21 @@ function drawPlayerBeatBar(
   ctx.stroke();
 
   if (boat.feedbackTimer > 0) {
-    const t = boat.feedbackTimer / 0.34;
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, t * 1.4);
-    ctx.font = `900 ${Math.round(23 * uiScale)}px system-ui, -apple-system, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const icon =
-      boat.feedbackKind === 'perfect'
-        ? '★'
-        : boat.feedbackKind === 'good'
-          ? '♪'
-          : '~';
-    const color =
+    const t = Math.max(0, Math.min(1, boat.feedbackTimer / 0.34));
+    const progress = 1 - t;
+    const ringColor =
       boat.feedbackKind === 'perfect'
         ? PALETTE.goldLight
         : boat.feedbackKind === 'good'
           ? PALETTE.fjordFoam
           : PALETTE.hazardRing;
-    const popY = -(31 + (1 - t) * 11) * uiScale;
-    ctx.lineWidth = 4.2 * uiScale;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.strokeText(icon, hitX, popY);
-    ctx.fillStyle = color;
-    ctx.fillText(icon, hitX, popY);
+    ctx.save();
+    ctx.globalAlpha = t * 0.85;
+    ctx.beginPath();
+    ctx.arc(hitX, 0, drumBaseR + (5 + progress * 15) * uiScale, 0, Math.PI * 2);
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = (4.2 - progress * 2.2) * uiScale;
+    ctx.stroke();
     ctx.restore();
   }
 

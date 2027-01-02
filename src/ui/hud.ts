@@ -98,6 +98,7 @@ export function mountGameHud(
     onMuteChange(fn: (muted: boolean) => void): () => void;
     cupBanner?: string;
     cupLeaders?: readonly number[];
+    soloBest?: number;
     i18n: I18n;
     input: InputManager;
     onPause(): void;
@@ -205,6 +206,35 @@ export function mountGameHud(
 
     chip.append(emb, val);
     scoreRow.appendChild(chip);
+  }
+
+  let soloBestEl: HTMLElement | null = null;
+  let soloBestValEl: HTMLElement | null = null;
+  const initialSoloBest =
+    typeof opts.soloBest === 'number' && opts.soloBest > 0 ? opts.soloBest : null;
+  let liveBestShown = initialSoloBest ?? 0;
+
+  if (initialSoloBest !== null) {
+    const bestPill = document.createElement('div');
+    bestPill.className = 'vg-hud-best-pill';
+    bestPill.dataset.role = 'hud-best';
+    const label = i18n.t('personalBest', { score: initialSoloBest });
+    bestPill.title = label;
+    bestPill.setAttribute('aria-label', label);
+
+    const icon = document.createElement('span');
+    icon.className = 'vg-hud-best-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '🏆';
+
+    const val = document.createElement('span');
+    val.className = 'vg-hud-best-val';
+    val.textContent = String(initialSoloBest);
+
+    bestPill.append(icon, val);
+    scoreRow.appendChild(bestPill);
+    soloBestEl = bestPill;
+    soloBestValEl = val;
   }
 
   // Center: Timer + optional Cup/Frenzy badge
@@ -428,10 +458,27 @@ export function mountGameHud(
         }
         prevScores[i] = nextVal;
       }
+      if (soloBestEl && soloBestValEl && initialSoloBest !== null) {
+        const p1Score = hud.scores[0] ?? 0;
+        const beaten = p1Score > initialSoloBest;
+        const displayBest = beaten ? p1Score : initialSoloBest;
+        if (displayBest !== liveBestShown) {
+          liveBestShown = displayBest;
+          soloBestValEl.textContent = String(displayBest);
+          const nextLabel = i18n.t('personalBest', { score: displayBest });
+          soloBestEl.title = nextLabel;
+          soloBestEl.setAttribute('aria-label', nextLabel);
+        }
+        soloBestEl.classList.toggle('is-new-best', beaten);
+      }
       initializedScores = true;
       const secs = Math.max(0, Math.ceil(hud.timeLeftSec));
       timerEl.textContent = `${secs}s`;
       timerEl.classList.toggle('is-urgent', secs <= 5);
+      frenzyEl.textContent =
+        hud.frenzyKind === 'sprint'
+          ? i18n.t('frenzySprintBanner')
+          : i18n.t('frenzyBanner');
       frenzyEl.hidden = !hud.frenzy;
     },
     syncMetrics(metrics: StageMetrics): void {
