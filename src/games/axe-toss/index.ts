@@ -218,6 +218,7 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
   defaultDurationSec: AXE_DURATION_SEC,
   implemented: true,
   accentColor: '#9C5E2B',
+  soloHighScore: true,
   controlHint: {
     gesture: 'tap',
     hintKey: 'hintTap',

@@ -417,6 +417,22 @@ body {
   font-weight: 800;
 }
 
+.vg-best-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #FFF7CC, #FCD34D);
+  color: var(--vg-outline);
+  border: 2px solid var(--vg-outline);
+  box-shadow: 0 2px 6px rgba(20, 28, 46, 0.24);
+  font-size: 0.74rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .vg-playable-badge {
   position: absolute;
   top: 8px;
@@ -1231,6 +1247,28 @@ body {
   font-weight: 700;
   color: #4A3F55;
   text-align: center;
+}
+
+.vg-podium-best {
+  align-self: center;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--vg-parchment-2);
+  color: var(--vg-outline);
+  border: 2px solid rgba(44, 34, 48, 0.32);
+  box-shadow: 0 2px 8px rgba(28, 36, 56, 0.12);
+  font-size: 0.86rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.vg-podium-best.is-new-best {
+  background: linear-gradient(180deg, #FFF4B8, #FCD34D);
+  border-color: var(--vg-outline);
+  box-shadow:
+    0 0 0 2px rgba(246, 195, 67, 0.45),
+    0 4px 12px rgba(234, 179, 8, 0.28);
 }
 
 .vg-feedback-modal .vg-modal-sub {

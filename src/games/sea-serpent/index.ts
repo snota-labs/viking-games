@@ -567,6 +567,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
   defaultDurationSec: 45,
   implemented: true,
   accentColor: '#0D9488',
+  soloHighScore: true,
   controlHint: {
     gesture: 'drag',
     hintKey: 'hintDrag',

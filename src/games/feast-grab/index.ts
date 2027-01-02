@@ -190,6 +190,7 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
   defaultDurationSec: FEAST_DURATION_SEC,
   implemented: true,
   accentColor: '#E5484D',
+  soloHighScore: true,
   controlHint: {
     gesture: 'tap',
     hintKey: 'hintTap',

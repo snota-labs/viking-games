@@ -158,6 +158,10 @@ export function renderPodiumOverlay(
     gameTitle: string;
     scoreUnit?: 'points' | 'wins' | 'goals';
     queuedFeedbackCount?: number;
+    soloBest?: {
+      bestScore: number;
+      isNewBest: boolean;
+    } | null;
     seats: readonly SeatConfig[];
     result: RoundResult;
     cup: {
@@ -230,6 +234,8 @@ export function renderPodiumOverlay(
   heading.className = 'vg-modal-title';
   if (isCupFinal) {
     heading.textContent = i18n.t('cupChampion');
+  } else if (seats.length === 1) {
+    heading.textContent = `🏔️ ${i18n.t('soloRunComplete')}`;
   } else {
     heading.textContent =
       result.winnerSeatIndices.length > 1
@@ -247,6 +253,30 @@ export function renderPodiumOverlay(
     : opts.gameTitle;
 
   card.append(heading, sub);
+
+  const formatScoreLabel = (val: number): string => {
+    if (opts.scoreUnit === 'wins') {
+      return `${val} ${i18n.t(val === 1 ? 'winSingular' : 'winPlural')}`;
+    }
+    if (opts.scoreUnit === 'goals') {
+      return `${val} ${i18n.t(val === 1 ? 'goalSingular' : 'goalPlural')}`;
+    }
+    return `${val} ${i18n.t('points')}`;
+  };
+
+  if (!cup?.active && opts.soloBest && opts.soloBest.bestScore > 0) {
+    // Only celebrate "New Best!" prominently when playing pure 1-seat solo or when P1 won the match;
+    // when a bot wins a multi-seat match, show the quiet Personal Best tally instead of celebrating a loss.
+    const celebrateNewBest =
+      opts.soloBest.isNewBest && (seats.length === 1 || result.winnerSeatIndices.includes(0));
+    const bestPill = document.createElement('div');
+    bestPill.className = `vg-podium-best${celebrateNewBest ? ' is-new-best' : ''}`;
+    bestPill.dataset.role = 'solo-best-pill';
+    bestPill.textContent = celebrateNewBest
+      ? `★ ${i18n.t('newBest')}`
+      : `🏅 ${i18n.t('personalBest', { score: formatScoreLabel(opts.soloBest.bestScore) })}`;
+    card.appendChild(bestPill);
+  }
 
   // Compact visual Cup Round Progress Strip (shows round-by-round winner emblems + remaining slots)
   if (cup?.active) {
@@ -316,15 +346,7 @@ export function renderPodiumOverlay(
     scoreGroup.className = 'vg-podium-score-group';
 
     const roundScore = result.scores[seatIdx] ?? 0;
-    const formatRoundScore = (val: number): string => {
-      if (opts.scoreUnit === 'wins') {
-        return `${val} ${i18n.t(val === 1 ? 'winSingular' : 'winPlural')}`;
-      }
-      if (opts.scoreUnit === 'goals') {
-        return `${val} ${i18n.t(val === 1 ? 'goalSingular' : 'goalPlural')}`;
-      }
-      return `${val} ${i18n.t('points')}`;
-    };
+    const formatRoundScore = formatScoreLabel;
     if (cup?.active) {
       const cupTotal = cup.totals[seatIdx] ?? 0;
       const gained = cup.roundPointsAwarded[seatIdx] ?? 0;
