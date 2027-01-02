@@ -657,6 +657,7 @@ export class AppController {
 
     this.activeOverlay = renderPodiumOverlay(this.uiLayer, {
       gameTitle: this.i18n.t(this.activeGame.titleKey),
+      scoreUnit: this.activeGame.scoreUnit,
       seats: cupInfo?.isFinalRound && this.cup ? this.cup.cupSeats : this.activeSeats,
       result: this.lastResult,
       cup: cupInfo,

@@ -288,4 +288,38 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
     expect(mock.getOscillatorCount()).toBeGreaterThanOrEqual(4);
     expect(mock.bufferPlays.length).toBeGreaterThanOrEqual(3);
   });
+
+  it('warms glockenspiel chimes with a lowpass filter, respects silentAudio, and coalesces overlapping score/sparkle chimes', () => {
+    const engine = new NorseAudioEngine();
+    const mock = createMockAudioContext();
+    const chime = { duration: 0.62 } as AudioBuffer;
+    engine.setSfxBuffersForTest({ chime }, mock.ctx);
+
+    // silentAudio skips score chime completely (e.g. when Nordic horn carries bout/goal win)
+    engine.playEvent({
+      type: 'score',
+      seatIndex: 0,
+      delta: 1,
+      x: 500,
+      y: 300,
+      silentAudio: true,
+    });
+    expect(mock.bufferPlays).toHaveLength(0);
+
+    // Normal score plays a warm lowpass-filtered chime; immediate duplicate score & sparkle are coalesced
+    engine.playEvent({ type: 'score', seatIndex: 0, delta: 1, x: 500, y: 300, streak: 1 });
+    const playsAfterFirst = mock.bufferPlays.length;
+    expect(playsAfterFirst).toBe(1);
+    expect(mock.filters.some((f) => f.type === 'lowpass' && f.frequency <= 2600)).toBe(true);
+
+    // Same timestamp: second score and sparkle must not stack extra harsh chimes
+    engine.playEvent({ type: 'score', seatIndex: 1, delta: 1, x: 500, y: 300, streak: 1 });
+    engine.playEvent({ type: 'sparkle', x: 500, y: 300 });
+    expect(mock.bufferPlays.length).toBe(playsAfterFirst);
+
+    // After cooldown expires, a standalone sparkle plays one gentle chime
+    (mock.ctx as { currentTime: number }).currentTime += 0.25;
+    engine.playEvent({ type: 'sparkle', x: 500, y: 300 });
+    expect(mock.bufferPlays.length).toBe(playsAfterFirst + 1);
+  });
 });

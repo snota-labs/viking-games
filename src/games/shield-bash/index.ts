@@ -13,12 +13,15 @@ import {
   type RoundResult,
 } from '../types.ts';
 
+export const TARGET_WINS = 3;
+
 const GLACIER_CX = ARENA_WIDTH / 2;
 const GLACIER_CY = ARENA_HEIGHT / 2 - 4;
-const GLACIER_START_RADIUS = 248;
-const GLACIER_MIN_RADIUS = 118;
-const GLACIER_SHRINK_RATE = 8.0;
-const GLACIER_SHRINK_RATE_FRENZY = 11.4;
+const GLACIER_START_RADIUS = 244;
+const GLACIER_MIN_RADIUS = 104;
+const GLACIER_SHRINK_RATE = 10.5;
+const GLACIER_SHRINK_RATE_LATE = 14.5;
+const LATE_BOUT_ACCEL_SEC = 5.5;
 
 const VIKING_RADIUS = 27;
 const AIM_SPIN_SPEED = 3.35;
@@ -28,13 +31,13 @@ const MAX_LUNGE_SPEED = 735;
 const LUNGE_ACTIVE_SEC = 0.34;
 const LUNGE_COOLDOWN_SEC = 0.22;
 const ICE_DRAG_RATE = 3.2;
-const BOUT_RESET_SEC = 1.45;
+const BOUT_RESET_SEC = 1.9;
+const DRAW_BOUT_RESET_SEC = 1.35;
+const MATCH_WIN_CELEBRATE_SEC = 1.15;
 const EDGE_FALL_INSET = 4;
 const EDGE_SLIP_BAND = 12;
 const EDGE_SLIP_ACCEL = 155;
-const FRENZY_THRESHOLD_SEC = 10;
-const STAR_RADIUS = 18;
-const STAR_SPAWN_INTERVAL = 5.2;
+const URGENT_CLOCK_SEC = 12;
 const LAST_BUMP_CREDIT_SEC = 4.0;
 const PAIR_HIT_COOLDOWN_SEC = 0.14;
 const FLOE_VERTEX_COUNT = 12;
@@ -60,7 +63,6 @@ export interface ShieldViking {
   streak: number;
   knockoffs: number;
   boutWins: number;
-  starsCollected: number;
   lastBumpedBy: number | null;
   lastBumpedTimer: number;
   moodTimer: number;
@@ -73,12 +75,6 @@ export interface ShieldViking {
   botDesiredHoldSec: number;
   /** Seeded per-lunge bot aim error offset (radians). */
   botAimOffsetRad: number;
-}
-
-export interface GoldenStar {
-  x: number;
-  y: number;
-  pulse: number;
 }
 
 export interface ImpactRing {
@@ -113,11 +109,10 @@ export interface ShieldBashState {
   boutNumber: number;
   boutElapsedSec: number;
   boutResetTimer: number;
+  boutResetDuration: number;
   boutWinnerSeat: number | null;
-  frenzy: boolean;
-  frenzyTriggered: boolean;
-  star: GoldenStar | null;
-  starSpawnTimer: number;
+  matchWinnerSeat: number | null;
+  matchPoint: boolean;
   impactRings: ImpactRing[];
   iceChunks: FloatingIceChunk[];
   pairCooldowns: number[];
@@ -231,7 +226,6 @@ function spawnVikingForBout(
     streak: prev?.streak ?? 0,
     knockoffs: prev?.knockoffs ?? 0,
     boutWins: prev?.boutWins ?? 0,
-    starsCollected: prev?.starsCollected ?? 0,
     lastBumpedBy: null,
     lastBumpedTimer: 0,
     moodTimer: 0,
@@ -289,11 +283,10 @@ function createInitialState(config: RoundConfig, rng: SeededRng): ShieldBashStat
     boutNumber: 1,
     boutElapsedSec: 0,
     boutResetTimer: 0,
+    boutResetDuration: BOUT_RESET_SEC,
     boutWinnerSeat: null,
-    frenzy: false,
-    frenzyTriggered: false,
-    star: null,
-    starSpawnTimer: 2.4,
+    matchWinnerSeat: null,
+    matchPoint: false,
     impactRings: [],
     iceChunks: createInitialIceChunks(rng),
     pairCooldowns: [0, 0, 0, 0, 0, 0],
@@ -346,9 +339,10 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
   maxHumanPlayers: 4,
   seatCount: () => 4,
   inputMode: 'one-button',
-  defaultDurationSec: 45,
+  defaultDurationSec: 60,
   implemented: true,
   accentColor: '#3B82C4',
+  scoreUnit: 'wins',
   controlHint: {
     gesture: 'hold-release',
     hintKey: 'hintHoldRelease',
@@ -364,14 +358,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     const events: GameEvent[] = [];
     const elapsedSec = prev.elapsedSec + dt;
     const timeLeft = Math.max(0, prev.durationSec - elapsedSec);
-    const frenzy = timeLeft <= FRENZY_THRESHOLD_SEC;
-    let frenzyTriggered = prev.frenzyTriggered;
-    if (frenzy && !frenzyTriggered) {
-      frenzyTriggered = true;
-      events.push({ type: 'frenzy_start' });
-    }
-
-    const pointsMult = frenzy ? 2 : 1;
+    const matchPoint = prev.vikings.some((v) => v.boutWins >= TARGET_WINS - 1);
 
     const iceChunks = prev.iceChunks.map((c) => ({
       ...c,
@@ -394,7 +381,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
 
     const pairCooldowns = prev.pairCooldowns.map((cd) => Math.max(0, cd - dt));
 
-    // Handle bout-end celebration beat before starting the next bout.
+    // Handle bout-end celebration & win-tally scoreboard beat before starting the next bout.
     // Keep glacierRadius completely steady while the bout winner celebrates so the ice
     // never jumps outward right as a bout or the round ends.
     if (prev.boutResetTimer > 0) {
@@ -406,19 +393,19 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         moodTimer: Math.max(0, v.moodTimer - dt),
       }));
 
-      const finished = elapsedSec >= prev.durationSec;
+      const targetWinDone = prev.matchWinnerSeat !== null && nextReset <= 0;
+      const clockExpired = elapsedSec >= prev.durationSec;
+      const finished = targetWinDone || clockExpired;
       if (finished) {
         events.push({ type: 'horn', kind: 'finish' });
         return {
           state: {
             ...prev,
             vikings,
-            elapsedSec: prev.durationSec,
+            elapsedSec: Math.min(prev.durationSec, elapsedSec),
             glacierRadius: prev.glacierRadius,
             boutResetTimer: Math.max(0, nextReset),
-            frenzy,
-            frenzyTriggered,
-            star: null,
+            matchPoint,
             impactRings,
             iceChunks,
             pairCooldowns,
@@ -455,11 +442,10 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
             boutNumber: prev.boutNumber + 1,
             boutElapsedSec: 0,
             boutResetTimer: 0,
+            boutResetDuration: BOUT_RESET_SEC,
             boutWinnerSeat: null,
-            frenzy,
-            frenzyTriggered,
-            star: null,
-            starSpawnTimer: 2.2,
+            matchWinnerSeat: null,
+            matchPoint,
             impactRings,
             iceChunks,
             pairCooldowns: [0, 0, 0, 0, 0, 0],
@@ -477,9 +463,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           elapsedSec,
           glacierRadius: prev.glacierRadius,
           boutResetTimer: nextReset,
-          frenzy,
-          frenzyTriggered,
-          star: null,
+          matchPoint,
           impactRings,
           iceChunks,
           pairCooldowns,
@@ -490,10 +474,12 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       };
     }
 
-    // Active bout: shrink glacier gently
-    const shrinkRate = frenzy ? GLACIER_SHRINK_RATE_FRENZY : GLACIER_SHRINK_RATE;
-    const glacierRadius = Math.max(GLACIER_MIN_RADIUS, prev.glacierRadius - shrinkRate * dt);
+    // Active bout: shrink glacier briskly so every bout reaches an exciting climax
     const boutElapsedSec = prev.boutElapsedSec + dt;
+    const rapidMelt =
+      boutElapsedSec >= LATE_BOUT_ACCEL_SEC || matchPoint || timeLeft <= URGENT_CLOCK_SEC;
+    const shrinkRate = rapidMelt ? GLACIER_SHRINK_RATE_LATE : GLACIER_SHRINK_RATE;
+    const glacierRadius = Math.max(GLACIER_MIN_RADIUS, prev.glacierRadius - shrinkRate * dt);
 
     const vikings = prev.vikings.map((v) => ({
       ...v,
@@ -671,65 +657,6 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Golden Rune Star spawning & collection
-    let star = prev.star ? { ...prev.star, pulse: prev.star.pulse + dt * 5.2 } : null;
-    let starSpawnTimer = prev.starSpawnTimer;
-    if (!star) {
-      starSpawnTimer -= dt;
-      if (starSpawnTimer <= 0) {
-        const angle = rng.range(0, Math.PI * 2);
-        const dist = rng.range(18, Math.max(24, glacierRadius * 0.56));
-        star = {
-          x: GLACIER_CX + Math.cos(angle) * dist,
-          y: GLACIER_CY + Math.sin(angle) * dist,
-          pulse: 0,
-        };
-        starSpawnTimer = STAR_SPAWN_INTERVAL;
-        events.push({ type: 'sparkle', x: star.x, y: star.y, color: PALETTE.gold, count: 8 });
-      }
-    } else {
-      // Keep star gently inside shrinking faceted glacier
-      const sdx = star.x - GLACIER_CX;
-      const sdy = star.y - GLACIER_CY;
-      const sDist = Math.hypot(sdx, sdy);
-      const starEdgeR = getFloeEdgeRadius(
-        Math.atan2(sdy, sdx),
-        glacierRadius,
-        prev.floeProfile,
-        prev.floeRotation,
-      );
-      const maxStarDist = Math.max(16, starEdgeR * 0.64);
-      if (sDist > maxStarDist && sDist > 0.01) {
-        star.x = GLACIER_CX + (sdx / sDist) * maxStarDist;
-        star.y = GLACIER_CY + (sdy / sDist) * maxStarDist;
-      }
-
-      for (const v of vikings) {
-        if (!v.alive) continue;
-        if (Math.hypot(v.x - star.x, v.y - star.y) <= VIKING_RADIUS + STAR_RADIUS) {
-          const pts = 1 * pointsMult;
-          v.score += pts;
-          v.streak += 1;
-          v.starsCollected += 1;
-          v.moodKind = 'cheer';
-          v.moodTimer = 0.55;
-          v.squash = 0.7;
-          events.push({
-            type: 'score',
-            seatIndex: v.seatIndex,
-            delta: pts,
-            x: star.x,
-            y: star.y - 16,
-            streak: v.streak,
-          });
-          events.push({ type: 'sparkle', x: star.x, y: star.y, color: PALETTE.goldLight, count: 12 });
-          star = null;
-          starSpawnTimer = STAR_SPAWN_INTERVAL;
-          break;
-        }
-      }
-    }
-
     // Check glacier edge splash-offs (matches the true visual faceted polygon rim cleanly)
     for (const v of vikings) {
       if (!v.alive) continue;
@@ -767,64 +694,63 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           color: PALETTE.fjordFoam,
         });
 
-        // Credit the rival who bumped this Viking off!
+        // Track knockoff stat & cheerful reaction for the rival who bumped this Viking off
         if (
           v.lastBumpedBy !== null &&
           v.lastBumpedBy !== v.seatIndex &&
           v.lastBumpedTimer > 0
         ) {
-          const scorer = vikings[v.lastBumpedBy];
-          if (scorer) {
-            const pts = 2 * pointsMult;
-            scorer.score += pts;
-            scorer.knockoffs += 1;
-            scorer.streak += 1;
-            scorer.moodKind = 'cheer';
-            scorer.moodTimer = 0.8;
-            events.push({
-              type: 'score',
-              seatIndex: scorer.seatIndex,
-              delta: pts,
-              x: v.x,
-              y: v.y - 24,
-              streak: scorer.streak,
-            });
+          const bumper = vikings[v.lastBumpedBy];
+          if (bumper) {
+            bumper.knockoffs += 1;
+            bumper.moodKind = 'cheer';
+            bumper.moodTimer = 0.7;
           }
         }
       }
     }
 
-    // Check bout end (<= 1 Viking standing)
+    // Check bout end (<= 1 Viking standing): last Viking on the ice wins 1 bout (first to 3 wins!)
     const aliveVikings = vikings.filter((v) => v.alive);
     let boutResetTimer = 0;
+    let boutResetDuration = BOUT_RESET_SEC;
     let boutWinnerSeat: number | null = null;
+    let matchWinnerSeat: number | null = null;
     if (aliveVikings.length <= 1) {
-      boutResetTimer = BOUT_RESET_SEC;
-      star = null;
       if (aliveVikings.length === 1) {
         const winner = aliveVikings[0]!;
-        const pts = 3 * pointsMult;
-        winner.score += pts;
         winner.boutWins += 1;
+        winner.score = winner.boutWins;
         winner.streak += 1;
         winner.charging = false;
         winner.chargeSec = 0;
         winner.moodKind = 'cheer';
-        winner.moodTimer = BOUT_RESET_SEC;
         boutWinnerSeat = winner.seatIndex;
+        const clinchedMatch = winner.boutWins >= TARGET_WINS;
+        matchWinnerSeat = clinchedMatch ? winner.seatIndex : null;
+        boutResetDuration = clinchedMatch ? MATCH_WIN_CELEBRATE_SEC : BOUT_RESET_SEC;
+        boutResetTimer = boutResetDuration;
+        winner.moodTimer = boutResetDuration;
         events.push({
           type: 'score',
           seatIndex: winner.seatIndex,
-          delta: pts,
+          delta: 1,
           x: winner.x,
           y: winner.y - 44,
+          label: '👑 +1',
           streak: winner.streak,
+          silentAudio: true,
         });
         events.push({ type: 'horn', kind: 'goal' });
+      } else {
+        // Simultaneous splash draw: show current win standings briefly and start fresh bout
+        boutResetDuration = DRAW_BOUT_RESET_SEC;
+        boutResetTimer = boutResetDuration;
       }
     }
 
-    const finished = elapsedSec >= prev.durationSec;
+    const nextMatchPoint = vikings.some((v) => v.boutWins >= TARGET_WINS - 1);
+    const finished = elapsedSec >= prev.durationSec && matchWinnerSeat === null;
     if (finished) {
       events.push({ type: 'horn', kind: 'finish' });
     }
@@ -840,11 +766,10 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         boutNumber: prev.boutNumber,
         boutElapsedSec,
         boutResetTimer,
+        boutResetDuration,
         boutWinnerSeat,
-        frenzy,
-        frenzyTriggered,
-        star,
-        starSpawnTimer,
+        matchWinnerSeat,
+        matchPoint: nextMatchPoint,
         impactRings,
         iceChunks,
         pairCooldowns,
@@ -974,15 +899,6 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           targetingRival = true;
         }
       }
-
-      // Consider golden star pickup
-      if (state.star) {
-        const starDist = Math.hypot(state.star.x - v.x, state.star.y - v.y);
-        if (starDist < 170 || (profile === 'clumsy' && starDist < 230)) {
-          desiredAngle = Math.atan2(state.star.y - v.y, state.star.x - v.x);
-          targetingRival = false;
-        }
-      }
     }
 
     const aimJitter =
@@ -1022,16 +938,17 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
 
   getHudState(state): GameHudState {
     return {
-      scores: state.vikings.map((v) => v.score),
+      scores: state.vikings.map((v) => v.boutWins),
       timeLeftSec: Math.max(0, state.durationSec - state.elapsedSec),
       totalDurationSec: state.durationSec,
-      frenzy: state.frenzy,
+      frenzy: false,
+      targetScore: TARGET_WINS,
       activeSeats: state.vikings.map((v) => v.alive),
     };
   },
 
   getResults(state): RoundResult {
-    const scores = state.vikings.map((v) => v.score);
+    const scores = state.vikings.map((v) => v.boutWins);
     const { rankings, winnerSeatIndices } = computeRankings(scores);
     const totalKnockoffs = state.vikings.reduce((acc, v) => acc + v.knockoffs, 0);
     const totalBoutWins = state.vikings.reduce((acc, v) => acc + v.boutWins, 0);
@@ -1044,6 +961,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         bouts: state.boutNumber,
         knockoffs: totalKnockoffs,
         boutWins: totalBoutWins,
+        targetWins: TARGET_WINS,
       },
     };
   },
@@ -1060,7 +978,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       state.floeProfile,
       state.floeRotation,
       view.timeSec,
-      state.frenzy,
+      state.matchPoint,
     );
 
     // 2. Scenic faceted drifting fjord ice shards (soft translucent ice, no dark collidable outline)
@@ -1112,42 +1030,24 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Subtle Nordic frost crystal etching at glacier center (pure natural ice texture—no ambiguous target ring!)
-    if (!state.frenzy) {
-      const motifR = Math.max(18, Math.min(34, r * 0.16));
-      ctx.strokeStyle = 'rgba(59, 130, 196, 0.14)';
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
-        const ex = GLACIER_CX + Math.cos(a) * motifR;
-        const ey = GLACIER_CY + Math.sin(a) * motifR;
-        ctx.beginPath();
-        ctx.moveTo(GLACIER_CX + Math.cos(a) * (motifR * 0.28), GLACIER_CY + Math.sin(a) * (motifR * 0.28));
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-      }
-    } else {
-      // Unmistakable inlaid golden "★ ×2" Fjord Frenzy double-points watermark + soft exterior water shimmer
-      // (replaces the old ambiguous bare yellow circle & inner yellow rim border)
-      const pulse = 0.85 + Math.sin(view.timeSec * 7) * 0.15;
-      ctx.save();
-      ctx.translate(GLACIER_CX, GLACIER_CY);
-      const badgeScale = Math.max(0.75, Math.min(1.05, r / 195));
-      ctx.scale(badgeScale, badgeScale);
-      ctx.fillStyle = `rgba(246, 195, 67, ${(0.16 * pulse).toFixed(3)})`;
+    // Subtle Nordic frost crystal etching at glacier center (pure natural ice texture)
+    const motifR = Math.max(18, Math.min(34, r * 0.16));
+    ctx.strokeStyle = 'rgba(59, 130, 196, 0.14)';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const ex = GLACIER_CX + Math.cos(a) * motifR;
+      const ey = GLACIER_CY + Math.sin(a) * motifR;
       ctx.beginPath();
-      ctx.roundRect(-42, -19, 84, 38, 16);
-      ctx.fill();
-      ctx.fillStyle = `rgba(180, 114, 12, ${(0.44 * pulse).toFixed(3)})`;
-      ctx.font = '900 22px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('★ ×2', 0, 1);
-      ctx.restore();
+      ctx.moveTo(GLACIER_CX + Math.cos(a) * (motifR * 0.28), GLACIER_CY + Math.sin(a) * (motifR * 0.28));
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
 
-      // Soft celebratory golden shimmer floating in the water just outside the ice floe
-      const auraAlpha = 0.22 + Math.sin(view.timeSec * 6.5) * 0.08;
+    // Soft celebratory golden exterior shimmer when any Viking is on Match Point (2/3 wins)
+    if (state.matchPoint) {
+      const auraAlpha = 0.2 + Math.sin(view.timeSec * 6.0) * 0.07;
       const verts = state.floeProfile.length;
       ctx.beginPath();
       for (let i = 0; i < verts; i++) {
@@ -1160,27 +1060,11 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
       ctx.closePath();
       ctx.strokeStyle = `rgba(255, 224, 124, ${auraAlpha.toFixed(3)})`;
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 3.8;
       ctx.lineJoin = 'round';
       ctx.stroke();
     }
     ctx.restore();
-
-    // 3. Golden Rune Star pickup
-    if (state.star) {
-      const s = state.star;
-      const scale = 1 + Math.sin(s.pulse) * 0.12;
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.beginPath();
-      ctx.arc(0, 0, 26 * scale, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(246, 195, 67, 0.32)';
-      ctx.fill();
-      ctx.rotate(Math.sin(s.pulse * 0.6) * 0.2);
-      art.drawEmblem(ctx, 'star', 0, 0, STAR_RADIUS * scale, PALETTE.gold, PALETTE.outline);
-      art.drawEmblem(ctx, 'star', 0, 0, STAR_RADIUS * 0.5 * scale, PALETTE.goldLight, PALETTE.goldDark);
-      ctx.restore();
-    }
 
     // 4. Splashed Vikings bobbing cheerfully in rubber ducky swim rings in the fjord!
     for (const v of state.vikings) {
@@ -1191,7 +1075,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     // 5. Active Vikings on the glacier
     for (const v of state.vikings) {
       if (!v.alive) continue;
-      drawGlacierViking(ctx, v, state.frenzy, view.timeSec, art);
+      drawGlacierViking(ctx, v, state.matchPoint, view.timeSec, art);
     }
 
     // 6. Comic elastic bounce impact rings
@@ -1206,6 +1090,11 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       ctx.stroke();
     }
     ctx.restore();
+
+    // 7. Between-bout Win Count Scoreboard (shows every Viking's wins out of 3 after each bout)
+    if (state.boutResetTimer > 0 && !state.finished) {
+      drawBoutScoreboard(ctx, state, view.timeSec, art);
+    }
   },
 
   renderCardArt(ctx, w, h, art) {
@@ -2082,5 +1971,203 @@ function drawDuckySwimmer(
   ctx.arc(dx + 2.5, dy - 2, 1.8, 0, Math.PI * 2);
   ctx.fillStyle = PALETTE.outline;
   ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Renders a crisp, zero-text Nordic win-tally card over the arena between bouts
+ * so every player sees who won the bout and each Viking's progress toward 3 wins.
+ */
+function drawBoutScoreboard(
+  ctx: CanvasRenderingContext2D,
+  state: ShieldBashState,
+  timeSec: number,
+  art: Parameters<NonNullable<typeof shieldBashGame.render>>[3],
+): void {
+  const totalDur = Math.max(0.2, state.boutResetDuration);
+  const elapsed = Math.max(0, totalDur - state.boutResetTimer);
+  const enterT = Math.min(1, elapsed / 0.22);
+  // Subtle overshoot bounce on entry
+  const popScale = enterT < 1 ? 0.86 + Math.sin(enterT * Math.PI * 0.72) * 0.16 : 1;
+  const exitAlpha =
+    state.matchWinnerSeat !== null ? 1 : Math.min(1, state.boutResetTimer / 0.16);
+  const alpha = Math.max(0, Math.min(1, enterT * 2.2, exitAlpha));
+
+  const panelW = 456;
+  const panelH = 166;
+  const cx = GLACIER_CX;
+  const cy = GLACIER_CY + 8;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.scale(popScale, popScale);
+
+  // Soft drop shadow beneath carved Nordic board
+  ctx.fillStyle = 'rgba(20, 32, 54, 0.34)';
+  ctx.beginPath();
+  ctx.roundRect(-panelW / 2, -panelH / 2 + 8, panelW, panelH, 24);
+  ctx.fill();
+
+  // Warm carved oak outer frame
+  const woodGrad = ctx.createLinearGradient(0, -panelH / 2, 0, panelH / 2);
+  woodGrad.addColorStop(0, PALETTE.woodBirch);
+  woodGrad.addColorStop(1, PALETTE.woodPine);
+  ctx.fillStyle = woodGrad;
+  ctx.beginPath();
+  ctx.roundRect(-panelW / 2, -panelH / 2, panelW, panelH, 22);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Warm parchment inner tray
+  ctx.fillStyle = PALETTE.parchment;
+  ctx.beginPath();
+  ctx.roundRect(-panelW / 2 + 8, -panelH / 2 + 8, panelW - 16, panelH - 16, 16);
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = 'rgba(44, 34, 48, 0.32)';
+  ctx.stroke();
+
+  // Top floating winner crest pill (warm parchment with seat badge so crown & tally pop for all 4 Vikings)
+  const crestW = 160;
+  const crestH = 38;
+  const crestY = -panelH / 2 - 4;
+  const winnerSeat = state.boutWinnerSeat;
+  const winnerSpec = winnerSeat !== null ? getVikingSpec(winnerSeat) : null;
+  const winnerWins =
+    winnerSeat !== null ? (state.vikings[winnerSeat]?.boutWins ?? 0) : 0;
+
+  ctx.fillStyle = PALETTE.parchment;
+  ctx.beginPath();
+  ctx.roundRect(-crestW / 2, crestY - crestH / 2, crestW, crestH, 19);
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  if (winnerSpec) {
+    // Crisp seat-colored badge dot on left of crest
+    const badgeX = -crestW / 2 + 24;
+    ctx.beginPath();
+    ctx.arc(badgeX, crestY, 13, 0, Math.PI * 2);
+    ctx.fillStyle = winnerSpec.color;
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+
+    ctx.fillStyle = winnerSpec.textOnColor;
+    ctx.font = '900 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(winnerSpec.emblemSymbol, badgeX, crestY + 0.5);
+
+    const icon = state.matchWinnerSeat !== null ? '🏆' : '👑';
+    ctx.fillStyle = PALETTE.outline;
+    ctx.font = '900 20px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`${icon} ${winnerWins}/${TARGET_WINS}`, 14, crestY + 1);
+  } else {
+    ctx.fillStyle = PALETTE.outline;
+    ctx.font = '900 20px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🌊  —  🌊', 0, crestY + 1);
+  }
+
+  // 4 Viking mini win-count cards across the tray
+  const cardW = 96;
+  const cardH = 114;
+  const gap = 10;
+  const totalCardsW = state.vikings.length * cardW + Math.max(0, state.vikings.length - 1) * gap;
+  const startX = -totalCardsW / 2;
+  const cardTop = -panelH / 2 + 30;
+
+  for (let i = 0; i < state.vikings.length; i++) {
+    const v = state.vikings[i]!;
+    const spec = getVikingSpec(v.seatIndex);
+    const isWinner = winnerSeat === v.seatIndex;
+    const isMatchPoint = v.boutWins === TARGET_WINS - 1 && state.matchWinnerSeat === null;
+    const cardCx = startX + i * (cardW + gap) + cardW / 2;
+    const liftY = isWinner ? -5 : 0;
+    const cardY = cardTop + liftY;
+
+    ctx.save();
+    // Card background (golden highlight for the bout winner)
+    if (isWinner) {
+      const glowGrad = ctx.createLinearGradient(0, cardY, 0, cardY + cardH);
+      glowGrad.addColorStop(0, '#FFFDF0');
+      glowGrad.addColorStop(1, '#FEF08A');
+      ctx.fillStyle = glowGrad;
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+    }
+    ctx.beginPath();
+    ctx.roundRect(cardCx - cardW / 2, cardY, cardW, cardH, 14);
+    ctx.fill();
+    ctx.lineWidth = isWinner ? 3.2 : 2.2;
+    ctx.strokeStyle = isWinner ? '#B45309' : PALETTE.outline;
+    ctx.stroke();
+
+    // Seat color top ribbon bar
+    ctx.fillStyle = spec.color;
+    ctx.beginPath();
+    ctx.roundRect(cardCx - cardW / 2 + 3, cardY + 3, cardW - 6, 12, [10, 10, 3, 3]);
+    ctx.fill();
+
+    // Cheerful Viking portrait
+    art.drawVikingAvatar(ctx, {
+      x: cardCx,
+      y: cardY + 40,
+      radius: 19,
+      seatIndex: v.seatIndex,
+      mood: isWinner ? 'cheer' : 'happy',
+      showShadow: false,
+    });
+
+    // 3 tactile golden win pips (filled for each bout won, empty recessed slots for remaining)
+    const pipY = cardY + 76;
+    const pipSpacing = 24;
+    for (let k = 0; k < TARGET_WINS; k++) {
+      const px = cardCx + (k - (TARGET_WINS - 1) / 2) * pipSpacing;
+      const earned = k < v.boutWins;
+      const isNewlyEarned = isWinner && k === v.boutWins - 1;
+      const pipPop = isNewlyEarned
+        ? 1 + Math.max(0, Math.sin(Math.min(1, elapsed / 0.35) * Math.PI)) * 0.42
+        : 1;
+
+      ctx.save();
+      ctx.translate(px, pipY);
+      ctx.scale(pipPop, pipPop);
+
+      if (earned) {
+        art.drawEmblem(ctx, 'star', 0, 0, 9.5, PALETTE.gold, PALETTE.outline);
+      } else {
+        // Recessed empty slot (pulses softly in gold when on Match Point!)
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#E2ECF5';
+        ctx.fill();
+        ctx.lineWidth = isMatchPoint && k === TARGET_WINS - 1 ? 2.4 : 1.8;
+        ctx.strokeStyle =
+          isMatchPoint && k === TARGET_WINS - 1
+            ? `rgba(217, 119, 6, ${(0.55 + Math.sin(timeSec * 9) * 0.35).toFixed(2)})`
+            : 'rgba(44, 34, 48, 0.34)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Exact numeric tally (`0/3` .. `3/3`) right below the win pips
+    ctx.fillStyle = isWinner ? '#92400E' : PALETTE.outline;
+    ctx.font = '900 15px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${v.boutWins}/${TARGET_WINS}`, cardCx, cardY + 100);
+
+    ctx.restore();
+  }
+
   ctx.restore();
 }

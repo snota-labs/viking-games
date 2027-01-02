@@ -153,6 +153,7 @@ export function renderPodiumOverlay(
   container: HTMLElement,
   opts: {
     gameTitle: string;
+    scoreUnit?: 'points' | 'wins' | 'goals';
     seats: readonly SeatConfig[];
     result: RoundResult;
     cup: {
@@ -311,6 +312,15 @@ export function renderPodiumOverlay(
     scoreGroup.className = 'vg-podium-score-group';
 
     const roundScore = result.scores[seatIdx] ?? 0;
+    const formatRoundScore = (val: number): string => {
+      if (opts.scoreUnit === 'wins') {
+        return `${val} ${i18n.t(val === 1 ? 'winSingular' : 'winPlural')}`;
+      }
+      if (opts.scoreUnit === 'goals') {
+        return `${val} ${i18n.t(val === 1 ? 'goalSingular' : 'goalPlural')}`;
+      }
+      return `${val} ${i18n.t('points')}`;
+    };
     if (cup?.active) {
       const cupTotal = cup.totals[seatIdx] ?? 0;
       const gained = cup.roundPointsAwarded[seatIdx] ?? 0;
@@ -330,7 +340,7 @@ export function renderPodiumOverlay(
       } else {
         const roundEl = document.createElement('span');
         roundEl.className = 'vg-podium-round-pts';
-        roundEl.textContent = `${roundScore} ${i18n.t('points')}`;
+        roundEl.textContent = formatRoundScore(roundScore);
 
         const deltaEl = document.createElement('span');
         deltaEl.className = 'vg-podium-delta';
@@ -345,7 +355,7 @@ export function renderPodiumOverlay(
     } else {
       const scoreEl = document.createElement('span');
       scoreEl.className = 'vg-podium-score';
-      scoreEl.textContent = `${roundScore} ${i18n.t('points')}`;
+      scoreEl.textContent = formatRoundScore(roundScore);
       scoreGroup.appendChild(scoreEl);
     }
 

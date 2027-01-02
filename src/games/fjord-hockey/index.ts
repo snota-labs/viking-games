@@ -330,6 +330,7 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
   defaultDurationSec: 50,
   implemented: true,
   accentColor: '#2563EB',
+  scoreUnit: 'goals',
   controlHint: {
     gesture: 'drag-paddle',
     hintKey: 'hintDragPaddle',
@@ -588,6 +589,7 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
           x: goalX,
           y: ARENA_HEIGHT / 2 - 24,
           streak: scorer.score,
+          silentAudio: true,
         });
         events.push({
           type: 'sparkle',

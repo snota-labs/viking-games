@@ -823,15 +823,28 @@ async function run() {
       if (opts.screenshots) {
         await page.screenshot({ path: path.join(opts.outDir, `game-${gameId}-1p-portrait.png`) });
         if (gameId === 'shield-bash') {
-          // Also capture Fjord Frenzy state in Shield Bash to visually verify the clear ★ ×2 ice crest
-          await page.evaluate(() => {
-            const s = window.__VIKING_TEST__?.getState();
-            const frames = s ? Math.max(0, Math.round((s.timeLeftSec - 7) * 60)) : 0;
-            if (frames > 0) window.__VIKING_TEST__?.stepFrames(frames);
+          // Advance cleanly until a bout ends so we visually verify the between-bout 3-win scoreboard!
+          const sawBoutScore = await page.evaluate(() => {
+            const testApi = window.__VIKING_TEST__;
+            if (!testApi) return false;
+            const before = (testApi.getState()?.scores ?? []).reduce((a, b) => a + b, 0);
+            for (let i = 0; i < 60; i++) {
+              testApi.stepFrames(15);
+              const snap = testApi.getState();
+              if (!snap || snap.screen !== 'playing') return false;
+              const sum = (snap.scores ?? []).reduce((a, b) => a + b, 0);
+              if (sum > before) {
+                testApi.stepFrames(15);
+                return true;
+              }
+            }
+            return false;
           });
-          await page.screenshot({
-            path: path.join(opts.outDir, 'game-shield-bash-frenzy-portrait.png'),
-          });
+          if (sawBoutScore) {
+            await page.screenshot({
+              path: path.join(opts.outDir, 'game-shield-bash-bout-tally-portrait.png'),
+            });
+          }
         }
       }
 

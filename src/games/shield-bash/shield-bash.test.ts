@@ -11,7 +11,12 @@ import {
   type SeatConfig,
   type SeatInput,
 } from '../types.ts';
-import { getFloeEdgeRadius, shieldBashGame, type ShieldBashState } from './index.ts';
+import {
+  getFloeEdgeRadius,
+  shieldBashGame,
+  TARGET_WINS,
+  type ShieldBashState,
+} from './index.ts';
 
 const FIXED_DT = 1 / 60;
 
@@ -167,7 +172,7 @@ describe('Shield Bash mini-game', () => {
     const initialBout = state.boutNumber;
 
     // Charge seat 0 briefly then release directly into seat 1
-    for (let t = 0; t < 180; t++) {
+    for (let t = 0; t < 240; t++) {
       const inputs = [0, 1, 2, 3].map((i) => {
         if (i !== 0) return createIdleSeatInput(i);
         if (t === 0) {
@@ -185,7 +190,7 @@ describe('Shield Bash mini-game', () => {
       const res = shieldBashGame.step(state, FIXED_DT, inputs, rng);
       state = res.state as ShieldBashState;
       if (res.events.some((e) => e.type === 'splash')) sawSplash = true;
-      if (res.events.some((e) => e.type === 'score' && e.seatIndex === 0)) {
+      if (res.events.some((e) => e.type === 'score' && e.seatIndex === 0 && e.delta === 1)) {
         sawKnockoffScore = true;
       }
       if (state.boutNumber > initialBout) {
@@ -198,7 +203,8 @@ describe('Shield Bash mini-game', () => {
     expect(sawKnockoffScore).toBe(true);
     expect(sawBoutReset).toBe(true);
     expect(state.vikings[0]!.knockoffs).toBeGreaterThanOrEqual(1);
-    expect(state.vikings[0]!.boutWins).toBeGreaterThanOrEqual(1);
+    expect(state.vikings[0]!.boutWins).toBe(1);
+    expect(state.vikings[0]!.score).toBe(1);
     expect(state.vikings.every((v) => v.alive)).toBe(true);
 
     // Verify glacier shrinks during active bout
@@ -262,18 +268,58 @@ describe('Shield Bash mini-game', () => {
     expect(midState.boutResetTimer).toBeGreaterThan(0);
 
     let resetObserved = false;
-    for (let t = 0; t < 150; t++) {
+    for (let t = 0; t < 180; t++) {
       midState = shieldBashGame.step(midState, FIXED_DT, idle, rng2).state as ShieldBashState;
       if (midState.boutNumber === 1) {
         expect(midState.glacierRadius).toBe(midEndRadius);
       } else {
-        expect(midState.glacierRadius).toBe(248);
+        expect(midState.glacierRadius).toBe(244);
         expect(midState.vikings.every((v) => v.alive)).toBe(true);
         resetObserved = true;
         break;
       }
     }
     expect(resetObserved).toBe(true);
+  });
+
+  it('ends the match immediately once a Viking reaches 3 bout wins (first to 3 wins)', () => {
+    const rng = createRng(515);
+    const config = makeConfig(515);
+    let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+
+    // Seat 0 already has 2 wins; set up the 3rd bout win
+    state.vikings[0]!.boutWins = TARGET_WINS - 1;
+    state.vikings[0]!.score = TARGET_WINS - 1;
+    state.vikings[0]!.x = 500;
+    state.vikings[0]!.y = 306;
+    const edgeR = getFloeEdgeRadius(0, state.glacierRadius, state.floeProfile, state.floeRotation);
+    state.vikings[1]!.x = 500 + edgeR - 1;
+    state.vikings[1]!.y = 306;
+    state.vikings[2]!.alive = false;
+    state.vikings[3]!.alive = false;
+
+    const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+    let finishSeen = false;
+    for (let t = 0; t < 120; t++) {
+      const res = shieldBashGame.step(state, FIXED_DT, idle, rng);
+      state = res.state as ShieldBashState;
+      if (res.finished) {
+        finishSeen = true;
+        break;
+      }
+    }
+
+    expect(finishSeen).toBe(true);
+    expect(state.finished).toBe(true);
+    expect(state.matchWinnerSeat).toBe(0);
+    expect(state.vikings[0]!.boutWins).toBe(TARGET_WINS);
+    const hud = shieldBashGame.getHudState(state);
+    expect(hud.targetScore).toBe(TARGET_WINS);
+    expect(hud.frenzy).toBe(false);
+    expect(hud.scores[0]).toBe(TARGET_WINS);
+    const result = shieldBashGame.getResults(state);
+    expect(result.winnerSeatIndices).toEqual([0]);
+    expect(result.durationSec).toBeLessThan(5);
   });
 
   it('splashes Vikings cleanly at the visual faceted glacier rim and prevents parking on the outer bevel', () => {
@@ -328,6 +374,7 @@ describe('Shield Bash mini-game', () => {
       let clumsyScoreSum = 0;
       let expertWins = 0;
       let clumsyNonZeroMatches = 0;
+      let reachedTargetWins = 0;
       const skillTrials = 40;
 
       for (let i = 0; i < skillTrials; i++) {
@@ -346,6 +393,7 @@ describe('Shield Bash mini-game', () => {
         }
         if (result.winnerSeatIndices.includes(expertSeat)) expertWins += 1;
         if ((result.scores[clumsySeat] ?? 0) > 0) clumsyNonZeroMatches += 1;
+        if (Math.max(...result.scores) >= TARGET_WINS) reachedTargetWins += 1;
       }
 
       const avgExpert = expertScoreSum / skillTrials;
@@ -355,8 +403,10 @@ describe('Shield Bash mini-game', () => {
       expect(avgExpert).toBeGreaterThan(avgCasual);
       expect(avgCasual).toBeGreaterThan(avgClumsy);
       expect(expertWins / skillTrials).toBeGreaterThan(0.4);
-      // Clumsy bots still score in the majority of matches so 6yos feel rewarded!
-      expect(clumsyNonZeroMatches / skillTrials).toBeGreaterThan(0.55);
+      // Even against 1 expert + 2 casuals, a clumsy 6yo bot still steals bouts in first-to-3 matches!
+      expect(clumsyNonZeroMatches / skillTrials).toBeGreaterThanOrEqual(0.15);
+      // Most active matches finish decisively by someone hitting 3 wins before the 60s safety clock
+      expect(reachedTargetWins / skillTrials).toBeGreaterThan(0.7);
     },
     15_000,
   );

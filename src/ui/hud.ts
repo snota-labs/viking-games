@@ -376,11 +376,14 @@ export function mountGameHud(
 
   return {
     update(hud: GameHudState): void {
+      const showTargetSuffix =
+        typeof hud.targetScore === 'number' && hud.targetScore >= 2 && hud.targetScore <= 10;
+      const targetSuffix = showTargetSuffix ? `/${hud.targetScore}` : '';
       for (let i = 0; i < scoreValueEls.length; i++) {
         const el = scoreValueEls[i];
         const nextVal = hud.scores[i] ?? 0;
         if (el) {
-          el.textContent = String(nextVal);
+          el.textContent = `${nextVal}${targetSuffix}`;
         }
         if (initializedScores && nextVal > (prevScores[i] ?? 0)) {
           const chip = scoreChipEls[i];
