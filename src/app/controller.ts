@@ -47,6 +47,7 @@ import {
 } from './cup.ts';
 import {
   captureCanvasSnapshot,
+  FeedbackRetryScheduler,
   flushFeedbackQueue,
   getQueuedFeedbackCount,
 } from './feedback.ts';
@@ -97,6 +98,7 @@ export class AppController {
   private readonly input: InputManager;
   private readonly loop: FixedTimestepLoop;
   private readonly viewportGuard: ViewportGuard;
+  private readonly feedbackRetry: FeedbackRetryScheduler;
 
   private screen: AppScreen = 'hub';
   private selectedHumans = 1;
@@ -162,6 +164,22 @@ export class AppController {
       rootEl: canvas.parentElement,
       onSync: this.handleResize,
     });
+    this.feedbackRetry = new FeedbackRetryScheduler({
+      getQueuedCount: () => getQueuedFeedbackCount(),
+      flush: () =>
+        flushFeedbackQueue({
+          onProgress: () => {
+            this.syncFeedbackPendingIndicator();
+          },
+        }),
+      onFlushed: (sentCount, notifyUser) => {
+        this.syncFeedbackPendingIndicator();
+        if (notifyUser && sentCount > 0 && this.screen !== 'playing' && this.screen !== 'hint') {
+          this.showToast(`✓ ${this.i18n.t('feedbackQueuedSent')}`);
+        }
+      },
+    });
+    this.feedbackRetry.setVisible(!document.hidden);
     window.addEventListener('languagechange', this.handleLanguageSync);
     window.addEventListener('online', this.handleOnlineFlush);
     document.addEventListener('visibilitychange', this.handleVisibilitySync);
@@ -282,6 +300,7 @@ export class AppController {
   };
 
   private readonly handleVisibilitySync = (): void => {
+    this.feedbackRetry.setVisible(!document.hidden);
     if (!document.hidden) {
       void this.syncDeviceLocale();
       void this.lockNativePhonePortrait();
@@ -325,15 +344,11 @@ export class AppController {
   }
 
   private async tryFlushQueuedFeedback(notifyUser: boolean): Promise<void> {
-    const sentCount = await flushFeedbackQueue({
-      onProgress: () => {
-        this.syncFeedbackPendingIndicator();
-      },
+    await this.feedbackRetry.triggerFlush({
+      notifyUser,
+      resetBackoff: true,
     });
     this.syncFeedbackPendingIndicator();
-    if (notifyUser && sentCount > 0 && this.screen !== 'playing' && this.screen !== 'hint') {
-      this.showToast(`✓ ${this.i18n.t('feedbackQueuedSent')}`);
-    }
   }
 
   private async syncDeviceLocale(): Promise<void> {
@@ -418,6 +433,7 @@ export class AppController {
   }
 
   showHub(): void {
+    const enteringHub = this.screen !== 'hub';
     this.screen = 'hub';
     this.cup = null;
     this.activeGame = null;
@@ -485,6 +501,10 @@ export class AppController {
         },
       },
     );
+
+    if (enteringHub && queuedFeedbackCount > 0) {
+      void this.tryFlushQueuedFeedback(true);
+    }
   }
 
   private startCup(rounds: 3 | 6): void {
@@ -790,6 +810,9 @@ export class AppController {
 
   private openFeedbackModal(origin: 'hub' | 'paused' | 'podium'): void {
     if (this.feedbackEl) return;
+    if (getQueuedFeedbackCount() > 0) {
+      void this.tryFlushQueuedFeedback(true);
+    }
     this.feedbackOrigin = origin;
     if (origin !== 'hub') {
       this.activeOverlay?.setAttribute('hidden', 'true');
@@ -816,13 +839,20 @@ export class AppController {
       onSubmitted: () => {
         this.syncFeedbackPendingIndicator();
         this.showToast(`✓ ${this.i18n.t('feedbackThanks')}`);
+        if (getQueuedFeedbackCount() > 0) {
+          void this.tryFlushQueuedFeedback(false);
+        }
       },
       onQueued: () => {
         this.syncFeedbackPendingIndicator();
+        this.feedbackRetry.notifyEnqueued();
         this.showToast(`✓ ${this.i18n.t('feedbackQueued')}`);
       },
       onQueueChanged: () => {
         this.syncFeedbackPendingIndicator();
+        if (getQueuedFeedbackCount() > 0) {
+          this.feedbackRetry.notifyEnqueued();
+        }
       },
       onAfterError: () => {
         this.viewportGuard.resetViewport({ settle: true });

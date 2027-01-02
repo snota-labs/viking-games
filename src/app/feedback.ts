@@ -26,7 +26,15 @@ export const MAX_BODY_BYTES = 750 * 1024;
 export const FEEDBACK_QUEUE_STORAGE_KEY = 'viking_games_feedback_queue_v1';
 export const MAX_QUEUED_FEEDBACK = 20;
 const MAX_QUEUE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const SUBMIT_TIMEOUT_MS = 20_000;
+export const SUBMIT_TIMEOUT_MS = 25_000;
+export const FLUSH_TIMEOUT_MS = 60_000;
+export const FEEDBACK_RETRY_BACKOFF_MS = [
+  15_000,
+  30_000,
+  60_000,
+  120_000,
+  300_000,
+] as const;
 
 export interface QueuedFeedbackEntry {
   id?: string;
@@ -47,7 +55,12 @@ export type FeedbackSubmitOutcome =
 
 const WEB_FEEDBACK_ENDPOINT = '/viking-games/api/feedback';
 const NATIVE_FEEDBACK_ENDPOINT = 'https://snotalabs.com/viking-games/api/feedback';
-const DOWNSCALE_STEPS = [640, 480, 320] as const;
+const DOWNSCALE_TARGETS: ReadonlyArray<{ maxDim: number; preferredMaxBytes: number }> = [
+  { maxDim: 640, preferredMaxBytes: 180 * 1024 },
+  { maxDim: 480, preferredMaxBytes: 280 * 1024 },
+  { maxDim: 384, preferredMaxBytes: MAX_DECODED_PNG_BYTES },
+  { maxDim: 320, preferredMaxBytes: MAX_DECODED_PNG_BYTES },
+];
 
 let flushInFlight: Promise<number> | null = null;
 let nextQueueEntrySeq = 0;
@@ -91,7 +104,10 @@ export function captureCanvasSnapshot(canvas: HTMLCanvasElement | null): string 
     return '';
   }
 
-  for (const maxDim of DOWNSCALE_STEPS) {
+  let fallbackB64 = '';
+  let fallbackBytes = Number.POSITIVE_INFINITY;
+
+  for (const { maxDim, preferredMaxBytes } of DOWNSCALE_TARGETS) {
     try {
       const scale = Math.min(1, maxDim / Math.max(canvas.width, canvas.height));
       const targetW = Math.max(1, Math.round(canvas.width * scale));
@@ -101,7 +117,7 @@ export function captureCanvasSnapshot(canvas: HTMLCanvasElement | null): string 
       offscreen.width = targetW;
       offscreen.height = targetH;
       const octx = offscreen.getContext('2d', { alpha: false });
-      if (!octx) return '';
+      if (!octx) return fallbackB64;
 
       octx.fillStyle = '#2B6CB0';
       octx.fillRect(0, 0, targetW, targetH);
@@ -109,18 +125,25 @@ export function captureCanvasSnapshot(canvas: HTMLCanvasElement | null): string 
 
       const dataUrl = offscreen.toDataURL('image/png');
       const rawB64 = stripPngDataUrlPrefix(dataUrl);
+      const decodedBytes = estimateBase64DecodedBytes(rawB64);
       if (
         rawB64.length > 0 &&
         rawB64.length <= MAX_PNG_B64_CHARS &&
-        estimateBase64DecodedBytes(rawB64) <= MAX_DECODED_PNG_BYTES
+        decodedBytes <= MAX_DECODED_PNG_BYTES
       ) {
-        return rawB64;
+        if (decodedBytes <= preferredMaxBytes) {
+          return rawB64;
+        }
+        if (decodedBytes < fallbackBytes) {
+          fallbackB64 = rawB64;
+          fallbackBytes = decodedBytes;
+        }
       }
     } catch {
-      return '';
+      return fallbackB64;
     }
   }
-  return '';
+  return fallbackB64;
 }
 
 function sanitizeContext(
@@ -343,10 +366,14 @@ export function enqueueFeedback(
   return writeQueuedFeedback(current, storage);
 }
 
+export function isRetryableFeedbackStatus(status: number): boolean {
+  return status >= 500 || status === 408 || status === 429;
+}
+
 /**
- * Attempts to send feedback immediately. If the device is offline or the network request
- * fails (e.g., airplane mode / timeout), queues the sanitized payload locally for automatic
- * delivery once connectivity returns.
+ * Attempts to send feedback immediately. If the device is offline, the network request
+ * fails (e.g., airplane mode / timeout), or the server returns a transient status
+ * (5xx, 408, 429), queues the sanitized payload locally for automatic delivery.
  */
 export async function submitFeedbackWithQueue(
   payload: FeedbackPayload,
@@ -354,10 +381,12 @@ export async function submitFeedbackWithQueue(
     fetchImpl?: typeof fetch;
     storage?: FeedbackStorageLike | null;
     nowMs?: number;
+    timeoutMs?: number;
   },
 ): Promise<FeedbackSubmitOutcome> {
   const fetchImpl = opts?.fetchImpl ?? fetch;
   const nowMs = opts?.nowMs ?? Date.now();
+  const timeoutMs = opts?.timeoutMs ?? SUBMIT_TIMEOUT_MS;
 
   if (isBrowserOffline()) {
     const saved = enqueueFeedback(payload, opts?.storage, nowMs);
@@ -365,9 +394,15 @@ export async function submitFeedbackWithQueue(
   }
 
   try {
-    const res = await submitFeedback(payload, fetchImpl);
+    const res = await submitFeedback(payload, fetchImpl, timeoutMs);
     if (res.ok) {
       return { outcome: 'sent', status: res.status };
+    }
+    if (isRetryableFeedbackStatus(res.status)) {
+      const saved = enqueueFeedback(payload, opts?.storage, nowMs);
+      return saved
+        ? { outcome: 'queued', status: res.status }
+        : { outcome: 'error', status: res.status };
     }
     return { outcome: 'error', status: res.status };
   } catch {
@@ -412,6 +447,7 @@ export function flushFeedbackQueue(opts?: {
   fetchImpl?: typeof fetch;
   storage?: FeedbackStorageLike | null;
   nowMs?: number;
+  timeoutMs?: number;
   onProgress?: () => void;
 }): Promise<number> {
   if (flushInFlight && !opts?.storage && !opts?.fetchImpl) {
@@ -422,33 +458,46 @@ export function flushFeedbackQueue(opts?: {
     if (isBrowserOffline()) return 0;
     const fetchImpl = opts?.fetchImpl ?? fetch;
     const nowMs = opts?.nowMs ?? Date.now();
-    const snapshot = readQueuedFeedback(opts?.storage, nowMs);
-    if (snapshot.length === 0) return 0;
+    const timeoutMs = opts?.timeoutMs ?? FLUSH_TIMEOUT_MS;
 
     let sentCount = 0;
+    let attempts = 0;
 
-    for (const entry of snapshot) {
-      try {
-        const res = await submitFeedback(entry.payload, fetchImpl);
-        if (res.ok) {
-          sentCount += 1;
-          removeQueuedEntry(entry, opts?.storage, nowMs);
-          opts?.onProgress?.();
-        } else if (
-          res.status >= 400 &&
-          res.status < 500 &&
-          res.status !== 408 &&
-          res.status !== 429
-        ) {
-          // Drop permanently rejected payloads immediately so they never retry forever.
-          removeQueuedEntry(entry, opts?.storage, nowMs);
-          opts?.onProgress?.();
-        } else {
+    while (attempts < MAX_QUEUED_FEEDBACK) {
+      const snapshot = readQueuedFeedback(opts?.storage, nowMs);
+      if (snapshot.length === 0) break;
+
+      let stopped = false;
+      for (const entry of snapshot) {
+        if (attempts >= MAX_QUEUED_FEEDBACK) {
+          stopped = true;
           break;
         }
-      } catch {
-        break;
+        attempts += 1;
+        try {
+          const res = await submitFeedback(entry.payload, fetchImpl, timeoutMs);
+          if (res.ok) {
+            sentCount += 1;
+            removeQueuedEntry(entry, opts?.storage, nowMs);
+            opts?.onProgress?.();
+          } else if (
+            res.status >= 400 &&
+            res.status < 500 &&
+            !isRetryableFeedbackStatus(res.status)
+          ) {
+            // Drop permanently rejected payloads immediately so they never retry forever.
+            removeQueuedEntry(entry, opts?.storage, nowMs);
+            opts?.onProgress?.();
+          } else {
+            stopped = true;
+            break;
+          }
+        } catch {
+          stopped = true;
+          break;
+        }
       }
+      if (stopped) break;
     }
 
     return sentCount;
@@ -462,4 +511,175 @@ export function flushFeedbackQueue(opts?: {
     return flushInFlight;
   }
   return promise;
+}
+
+export interface FeedbackRetrySchedulerOptions {
+  getQueuedCount: () => number;
+  flush: () => Promise<number>;
+  onFlushed?: (sentCount: number, notifyUser: boolean) => void;
+  isOffline?: () => boolean;
+  backoffMs?: readonly number[];
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
+}
+
+/**
+ * Coordinates automatic background flushing of queued feedback with exponential retry
+ * backoff while items remain queued, plus immediate flush triggers on connectivity,
+ * foreground resume, Hub transitions, and Feedback modal opens.
+ */
+export class FeedbackRetryScheduler {
+  private readonly getQueuedCount: () => number;
+  private readonly flush: () => Promise<number>;
+  private readonly onFlushed?: (sentCount: number, notifyUser: boolean) => void;
+  private readonly isOffline: () => boolean;
+  private readonly backoffMs: readonly number[];
+  private readonly setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  private readonly clearTimer: (id: ReturnType<typeof setTimeout>) => void;
+
+  private timerId: ReturnType<typeof setTimeout> | null = null;
+  private backoffIndex = 0;
+  private visible = true;
+  private flushing = false;
+  private pendingRerun = false;
+  private pendingNotify = false;
+  private destroyed = false;
+
+  constructor(opts: FeedbackRetrySchedulerOptions) {
+    this.getQueuedCount = opts.getQueuedCount;
+    this.flush = opts.flush;
+    this.onFlushed = opts.onFlushed;
+    this.isOffline = opts.isOffline ?? isBrowserOffline;
+    this.backoffMs =
+      opts.backoffMs && opts.backoffMs.length > 0 ? opts.backoffMs : FEEDBACK_RETRY_BACKOFF_MS;
+    this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
+  }
+
+  private clearScheduledTimer(): void {
+    if (this.timerId !== null) {
+      this.clearTimer(this.timerId);
+      this.timerId = null;
+    }
+  }
+
+  private scheduleRetry(): void {
+    this.clearScheduledTimer();
+    if (this.destroyed || !this.visible || this.flushing) return;
+    if (this.getQueuedCount() <= 0) {
+      this.backoffIndex = 0;
+      return;
+    }
+    if (this.isOffline()) return;
+
+    const idx = Math.min(this.backoffIndex, this.backoffMs.length - 1);
+    const delayMs = this.backoffMs[idx] ?? 15_000;
+    this.backoffIndex = Math.min(this.backoffIndex + 1, this.backoffMs.length - 1);
+    this.timerId = this.setTimer(() => {
+      this.timerId = null;
+      void this.triggerFlush({ notifyUser: true, resetBackoff: false });
+    }, delayMs);
+  }
+
+  notifyEnqueued(): void {
+    if (this.destroyed) return;
+    this.backoffIndex = 0;
+    if (!this.flushing) {
+      this.scheduleRetry();
+    }
+  }
+
+  setVisible(visible: boolean): void {
+    if (this.destroyed) return;
+    this.visible = visible;
+    if (!visible) {
+      this.clearScheduledTimer();
+    } else if (!this.flushing && this.getQueuedCount() > 0 && this.timerId === null) {
+      this.scheduleRetry();
+    }
+  }
+
+  async triggerFlush(opts?: {
+    notifyUser?: boolean;
+    resetBackoff?: boolean;
+  }): Promise<number> {
+    if (this.destroyed) return 0;
+    const notifyUser = opts?.notifyUser ?? false;
+    const resetBackoff = opts?.resetBackoff ?? false;
+
+    if (resetBackoff) {
+      this.backoffIndex = 0;
+    }
+
+    if (this.getQueuedCount() <= 0) {
+      this.clearScheduledTimer();
+      this.backoffIndex = 0;
+      return 0;
+    }
+
+    if (this.isOffline()) {
+      this.clearScheduledTimer();
+      return 0;
+    }
+
+    if (this.flushing) {
+      if (resetBackoff) {
+        this.pendingRerun = true;
+        this.pendingNotify = this.pendingNotify || notifyUser;
+      }
+      return 0;
+    }
+
+    this.clearScheduledTimer();
+    this.flushing = true;
+    let totalSent = 0;
+    let effectiveNotify = notifyUser;
+
+    try {
+      for (;;) {
+        let sent = 0;
+        try {
+          sent = await this.flush();
+        } catch {
+          sent = 0;
+        }
+        totalSent += sent;
+        if (sent > 0) {
+          this.backoffIndex = 0;
+          this.onFlushed?.(sent, effectiveNotify);
+        }
+
+        const shouldRerun =
+          this.pendingRerun &&
+          !this.destroyed &&
+          this.getQueuedCount() > 0 &&
+          !this.isOffline();
+        const nextNotify = this.pendingNotify;
+        this.pendingRerun = false;
+        this.pendingNotify = false;
+
+        if (!shouldRerun) {
+          break;
+        }
+        effectiveNotify = nextNotify;
+      }
+    } finally {
+      this.flushing = false;
+      if (!this.destroyed) {
+        if (this.getQueuedCount() > 0) {
+          this.scheduleRetry();
+        } else {
+          this.clearScheduledTimer();
+          this.backoffIndex = 0;
+        }
+      }
+    }
+
+    return totalSent;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.clearScheduledTimer();
+  }
 }
