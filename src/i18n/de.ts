@@ -38,7 +38,7 @@ export const de: Record<I18nKey, string> = {
   readyGo: 'Bereit!',
   hintDrag: 'Steuere mit dem Joystick in alle Richtungen!',
   hintDragPaddle: 'Wische irgendwo auf deiner Hälfte für deinen Schild!',
-  hintHoldRelease: 'Halten & loslassen!',
+  hintHoldRelease: 'Halten: Drehen, loslassen: Stoß!',
   hintPressRelease: 'Drücken bei ↓, loslassen bei ↑ im Takt!',
   hintJump: 'Tippen: Hüpf, Halten: Hoch!',
   hintSwipeLanes: 'Wische ◀ ▶ zum Spurwechsel, tippe oder ▲ zum Springen!',

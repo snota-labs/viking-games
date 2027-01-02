@@ -14,6 +14,8 @@ import {
 import {
   getFloeEdgeRadius,
   shieldBashGame,
+  SPIN_SPEED_MAX,
+  SPIN_SPEED_MIN,
   TARGET_WINS,
   type ShieldBashState,
 } from './index.ts';
@@ -97,21 +99,32 @@ describe('Shield Bash mini-game', () => {
     expect(runA.state.finished).toBe(true);
   });
 
-  it('locks aim while holding and launches stronger lunge after longer charge', () => {
-    const runChargeTest = (holdTicks: number): number => {
+  it('starts stationary, spins increasingly faster while holding, and launches forward on release', () => {
+    const runChargeTest = (holdTicks: number): {
+      launchSpeed: number;
+      launchAngle: number;
+      velocityAngle: number;
+      earlySpinSpeed: number;
+      lateSpinSpeed: number;
+    } => {
       const rng = createRng(101);
       const config = makeConfig(101);
       let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
+      const initialAngle = state.vikings[0]!.aimAngle;
 
-      // Let initial spawn cooldown expire
-      for (let t = 0; t < 20; t++) {
+      // Idle ticks after spawn: Viking must remain stationary (no idle auto-spin)
+      for (let t = 0; t < 24; t++) {
         const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
         state = shieldBashGame.step(state, FIXED_DT, idle, rng).state as ShieldBashState;
+        expect(state.vikings[0]!.aimAngle).toBeCloseTo(initialAngle, 6);
+        expect(state.vikings[0]!.spinSpeed).toBe(0);
       }
 
-      const angleBeforeHold = state.vikings[0]!.aimAngle;
+      let earlySpinSpeed = 0;
+      let lateSpinSpeed = 0;
+      let prevAngle = state.vikings[0]!.aimAngle;
 
-      // Press and hold seat 0
+      // Press and hold seat 0: aim rotates clockwise and spin velocity accelerates
       for (let t = 0; t < holdTicks; t++) {
         const inputs: SeatInput[] = [0, 1, 2, 3].map((i) =>
           i === 0
@@ -125,12 +138,20 @@ describe('Shield Bash mini-game', () => {
             : createIdleSeatInput(i),
         );
         state = shieldBashGame.step(state, FIXED_DT, inputs, rng).state as ShieldBashState;
-        expect(state.vikings[0]!.charging).toBe(true);
-        // Aim must remain locked while holding
-        expect(state.vikings[0]!.aimAngle).toBeCloseTo(angleBeforeHold, 5);
+        const v = state.vikings[0]!;
+        expect(v.charging).toBe(true);
+        expect(v.spinSpeed).toBeGreaterThanOrEqual(SPIN_SPEED_MIN);
+        expect(v.spinSpeed).toBeLessThanOrEqual(SPIN_SPEED_MAX + 1e-6);
+        // Aim must advance every hold tick
+        expect(v.aimAngle).not.toBeCloseTo(prevAngle, 6);
+        prevAngle = v.aimAngle;
+        if (t === 0) earlySpinSpeed = v.spinSpeed;
+        if (t === holdTicks - 1) lateSpinSpeed = v.spinSpeed;
       }
 
-      // Release to lunge
+      const angleAtRelease = state.vikings[0]!.aimAngle;
+
+      // Release to launch forward along current facing angle
       const releaseInputs: SeatInput[] = [0, 1, 2, 3].map((i) =>
         i === 0
           ? { ...createIdleSeatInput(0), pressed: false, justReleased: true }
@@ -139,14 +160,32 @@ describe('Shield Bash mini-game', () => {
       const after = shieldBashGame.step(state, FIXED_DT, releaseInputs, rng);
       const launched = (after.state as ShieldBashState).vikings[0]!;
       expect(launched.charging).toBe(false);
+      expect(launched.spinSpeed).toBe(0);
       expect(after.events.some((e) => e.type === 'whoosh')).toBe(true);
-      return Math.hypot(launched.vx, launched.vy);
+
+      return {
+        launchSpeed: Math.hypot(launched.vx, launched.vy),
+        launchAngle: angleAtRelease,
+        velocityAngle: Math.atan2(launched.vy, launched.vx),
+        earlySpinSpeed,
+        lateSpinSpeed,
+      };
     };
 
-    const quickSpeed = runChargeTest(3);
-    const fullChargeSpeed = runChargeTest(54);
-    expect(quickSpeed).toBeGreaterThan(340);
-    expect(fullChargeSpeed).toBeGreaterThan(quickSpeed + 220);
+    const quick = runChargeTest(4);
+    const full = runChargeTest(70);
+    expect(quick.launchSpeed).toBeGreaterThan(340);
+    expect(full.launchSpeed).toBeGreaterThan(quick.launchSpeed + 220);
+    expect(full.lateSpinSpeed).toBeGreaterThan(full.earlySpinSpeed + 3.0);
+    expect(full.lateSpinSpeed).toBeCloseTo(SPIN_SPEED_MAX, 4);
+    // Launch direction matches exact aimAngle at the moment of release
+    const angleDiff = Math.abs(
+      Math.atan2(
+        Math.sin(full.velocityAngle - full.launchAngle),
+        Math.cos(full.velocityAngle - full.launchAngle),
+      ),
+    );
+    expect(angleDiff).toBeLessThan(0.01);
   });
 
   it('shrinks the glacier over time and awards knockoff splash points + resets bouts', () => {
@@ -155,10 +194,10 @@ describe('Shield Bash mini-game', () => {
     let state = shieldBashGame.createInitialState(config, rng) as ShieldBashState;
     const startRadius = state.glacierRadius;
 
-    // Position seat 0 right behind seat 1 near the right edge, aiming directly at seat 1
+    // Position seat 0 behind seat 1 near the right edge; start aimAngle behind 0 so spinning up sweeps onto seat 1
     state.vikings[0]!.x = 500 + startRadius - 95;
     state.vikings[0]!.y = 306;
-    state.vikings[0]!.aimAngle = 0;
+    state.vikings[0]!.aimAngle = -1.6;
     state.vikings[0]!.cooldown = 0;
     state.vikings[1]!.x = 500 + startRadius - 32;
     state.vikings[1]!.y = 306;
@@ -169,20 +208,24 @@ describe('Shield Bash mini-game', () => {
     let sawSplash = false;
     let sawKnockoffScore = false;
     let sawBoutReset = false;
+    let released = false;
     const initialBout = state.boutNumber;
 
-    // Charge seat 0 briefly then release directly into seat 1
+    // Hold to spin clockwise until seat 0 points right at seat 1 (~0 rad), then release!
     for (let t = 0; t < 240; t++) {
+      const aimNow = state.vikings[0]!.aimAngle;
+      const shouldRelease = !released && t > 10 && Math.abs(aimNow) < 0.14;
       const inputs = [0, 1, 2, 3].map((i) => {
         if (i !== 0) return createIdleSeatInput(i);
         if (t === 0) {
           return { ...createIdleSeatInput(0), pressed: true, justPressed: true };
         }
-        if (t > 0 && t < 30) {
-          return { ...createIdleSeatInput(0), pressed: true, holdSec: t * FIXED_DT };
-        }
-        if (t === 30) {
+        if (shouldRelease) {
+          released = true;
           return { ...createIdleSeatInput(0), pressed: false, justReleased: true };
+        }
+        if (!released) {
+          return { ...createIdleSeatInput(0), pressed: true, holdSec: t * FIXED_DT };
         }
         return createIdleSeatInput(0);
       });

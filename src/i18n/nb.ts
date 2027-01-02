@@ -38,7 +38,7 @@ export const nb: Record<I18nKey, string> = {
   readyGo: 'Klar!',
   hintDrag: 'Styr i alle retninger med spaken!',
   hintDragPaddle: 'Dra hvor som helst på din halvdel for å styre skjoldet!',
-  hintHoldRelease: 'Hold og slipp!',
+  hintHoldRelease: 'Hold for snurr, slipp for dytt!',
   hintPressRelease: 'Trykk på ↓, slipp på ↑ i takt!',
   hintJump: 'Trykk for hopp, hold for svev!',
   hintSwipeLanes: 'Sveip ◀ ▶ for å bytte felt, trykk eller ▲ for å hoppe!',
