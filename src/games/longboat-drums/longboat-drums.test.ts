@@ -18,6 +18,7 @@ import {
   computeOarPose,
   computeRenderCamera,
   expectedHandForBeat,
+  laneYForSeat,
   longboatDrumsGame,
   type LongboatDrumsState,
 } from './index.ts';
@@ -441,6 +442,30 @@ describe('Longboat Drums mini-game', () => {
       landscapeBounds,
     );
     expect(p4Landscape.bars).toHaveLength(4);
+  });
+
+  it('orders boat lanes closest to each player drum (Red bottom, Blue top in 1P–2P; P1/P2 lower, P3/P4 upper in 3P–4P)', () => {
+    // 1P and 2P: P1 (Red) at bottom lane, P2 (Blue) at top lane, Amber & Teal in middle lanes
+    for (const humans of [1, 2]) {
+      const yRed = laneYForSeat(0, humans);
+      const yBlue = laneYForSeat(1, humans);
+      const yAmber = laneYForSeat(2, humans);
+      const yTeal = laneYForSeat(3, humans);
+      expect(yRed).toBeGreaterThan(yAmber);
+      expect(yAmber).toBeGreaterThan(yTeal);
+      expect(yTeal).toBeGreaterThan(yBlue);
+    }
+
+    // 3P and 4P: P1/P2 (bottom drums) in lower two lanes, P3/P4 (top drums) in upper two lanes
+    for (const humans of [3, 4]) {
+      const y0 = laneYForSeat(0, humans);
+      const y1 = laneYForSeat(1, humans);
+      const y2 = laneYForSeat(2, humans);
+      const y3 = laneYForSeat(3, humans);
+      expect(y0).toBeGreaterThan(y1);
+      expect(y1).toBeGreaterThan(y2);
+      expect(y2).toBeGreaterThan(y3);
+    }
   });
 
   it('rows oars forward-propelling: submerged drive pulls backward (-X), aerial recovery swings forward (+X)', () => {

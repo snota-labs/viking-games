@@ -5,6 +5,7 @@ const config: CapacitorConfig = {
   appName: 'Viking Games',
   webDir: 'dist',
   ios: {
+    backgroundColor: '#10355E',
     contentInset: 'never',
     allowsLinkPreview: false,
     scrollEnabled: false,

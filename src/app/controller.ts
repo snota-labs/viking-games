@@ -47,6 +47,16 @@ import { installTestHook, type AppScreen, type TestStateSnapshot } from './testH
 
 const HINT_DURATION_SEC = 2.0;
 
+const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
+  hub: '#2B6CB0',
+  'sea-serpent': '#10355E',
+  'fjord-hockey': '#113A66',
+  'shield-bash': '#144372',
+  'longboat-drums': '#113A66',
+  'feast-grab': '#4E2C16',
+  'axe-toss': '#144372',
+};
+
 export class AppController {
   private readonly stage: CanvasStage;
   private readonly uiLayer: HTMLElement;
@@ -159,11 +169,27 @@ export class AppController {
 
   private readonly handleResize = (): void => {
     const metrics = this.stage.resize();
-    this.activeHud?.setLayout(metrics.layout);
+    this.activeHud?.syncMetrics(metrics);
     if (metrics.layout === 'portrait' && this.rotatePromptEl) {
       this.rotatePromptEl.classList.remove('is-dismissed');
     }
   };
+
+  private syncChromeBackground(screenKey: 'hub' | GameId): void {
+    const color = SCREEN_CHROME_BG[screenKey] ?? '#2B6CB0';
+    if (typeof document !== 'undefined') {
+      if (document.documentElement) {
+        document.documentElement.style.backgroundColor = color;
+      }
+      if (document.body) {
+        document.body.style.backgroundColor = color;
+      }
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', color);
+      }
+    }
+  }
 
   private mountRotatePrompt(): void {
     const prompt = document.createElement('div');
@@ -307,6 +333,7 @@ export class AppController {
     this.activeGame = null;
     this.activeGameState = null;
     this.lastResult = null;
+    this.syncChromeBackground('hub');
     this.clearActiveOverlays();
     this.clearHud();
     this.input.setActive(false);
@@ -401,6 +428,7 @@ export class AppController {
     this.fx.clear();
 
     this.stage.configureLayout(game.inputMode, clampedHumans);
+    this.syncChromeBackground(game.id);
     this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
     this.audio.setPaused(false);
@@ -429,7 +457,7 @@ export class AppController {
       seats,
       humanCount: clampedHumans,
       inputMode: game.inputMode,
-      layout: this.stage.getMetrics().layout,
+      metrics: this.stage.getMetrics(),
       controlHint: game.controlHint,
       muted: this.audio.isMuted(),
       onMuteChange: (fn) => this.audio.onMuteChange(fn),

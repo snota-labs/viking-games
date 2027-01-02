@@ -654,9 +654,35 @@ async function run() {
           await page.mouse.up();
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(8));
         }
+        // Verify tapping directly on the canvas (outside the drum pad) still animates the drum pad!
+        if (gameId === 'longboat-drums') {
+          await page.mouse.move(195, 280);
+          await page.mouse.down();
+          const pressedDuringCanvasTap = await pad.evaluate((el) =>
+            el.classList.contains('is-pressed'),
+          );
+          assert(
+            pressedDuringCanvasTap,
+            'longboat-drums canvas tap outside drum must activate .is-pressed on the drum pad',
+          );
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
+          await page.mouse.up();
+          const releaseDuringCanvasTap = await pad.evaluate((el) =>
+            el.classList.contains('is-release-strike'),
+          );
+          assert(
+            releaseDuringCanvasTap,
+            'longboat-drums canvas release outside drum must trigger .is-release-strike on the drum pad',
+          );
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
+        }
       } else if ((await joy.count()) > 0) {
         const box = await joy.boundingBox();
         if (box) {
+          assert(
+            box.width >= 98 && box.height >= 98,
+            `1P Sea Serpent joystick expected >= 98px, got ${Math.round(box.width)}x${Math.round(box.height)}`,
+          );
           const cx = box.x + box.width / 2;
           const cy = box.y + box.height / 2;
           await page.mouse.move(cx, cy);
@@ -676,6 +702,17 @@ async function run() {
 
       if (opts.screenshots) {
         await page.screenshot({ path: path.join(opts.outDir, `game-${gameId}-1p-portrait.png`) });
+        if (gameId === 'shield-bash') {
+          // Also capture Fjord Frenzy state in Shield Bash to visually verify the clear ★ ×2 ice crest
+          await page.evaluate(() => {
+            const s = window.__VIKING_TEST__?.getState();
+            const frames = s ? Math.max(0, Math.round((s.timeLeftSec - 7) * 60)) : 0;
+            if (frames > 0) window.__VIKING_TEST__?.stepFrames(frames);
+          });
+          await page.screenshot({
+            path: path.join(opts.outDir, 'game-shield-bash-frenzy-portrait.png'),
+          });
+        }
       }
 
       // Pause freeze check + Feedback from Pause returns to Pause
@@ -847,6 +884,45 @@ async function run() {
       await p2Page.locator('[data-action="pause"]').click();
       await p2Page.locator('[data-action="home"]').click();
     }
+
+    // 4P portrait Sea Serpent ergonomic check on 440x894 (case clearance, larger pads, centered vertically)
+    await p2Page.setViewportSize({ width: 440, height: 894 });
+    await p2Page.locator('[data-players="4"]').click();
+    await p2Page.evaluate(() => window.__VIKING_TEST__?.setSeed(7788));
+    await p2Page.locator('[data-game-id="sea-serpent"]').click();
+    await p2Page.evaluate(() => window.__VIKING_TEST__?.skipHint());
+    await p2Page.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
+    await checkViewportIntegrity(p2Page, 'sea-serpent 4P portrait 440x894');
+    await checkHudControlGeometry(p2Page, {
+      expectPortrait2P: false,
+      label: 'sea-serpent 4P portrait 440x894',
+    });
+    const joy4pStats = await p2Page.evaluate(() => {
+      const pads = Array.from(document.querySelectorAll('.vg-joy-pad')).map((el) =>
+        el.getBoundingClientRect(),
+      );
+      return pads.map((r) => ({
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        left: Math.round(r.left),
+        rightGap: Math.round(window.innerWidth - r.right),
+      }));
+    });
+    assert(joy4pStats.length === 4, `Expected 4 joysticks in 4P Sea Serpent, got ${joy4pStats.length}`);
+    for (const s of joy4pStats) {
+      assert(s.w >= 82 && s.h >= 82, `4P portrait joystick expected >= 82px, got ${s.w}x${s.h}`);
+      assert(
+        Math.min(s.left, s.rightGap) >= 24,
+        `4P portrait joystick too close to phone case edge (left=${s.left}, rightGap=${s.rightGap})`,
+      );
+    }
+    if (opts.screenshots) {
+      await p2Page.screenshot({
+        path: path.join(opts.outDir, 'game-sea-serpent-4p-portrait.png'),
+      });
+    }
+    await p2Page.locator('[data-action="pause"]').click();
+    await p2Page.locator('[data-action="home"]').click();
     await p2Ctx.close();
 
     // ------------------------------------------------------------------

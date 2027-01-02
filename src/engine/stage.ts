@@ -20,6 +20,13 @@ export interface StageMetrics {
   readonly layout: 'landscape' | 'portrait';
   readonly rotatedArena: boolean;
   readonly arenaRect: ArenaRect;
+  readonly contentRect: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly safeInsets: Readonly<StageInsets>;
   readonly visibleArena: VisibleArenaBounds;
 }
 
@@ -88,8 +95,14 @@ export class CanvasStage {
   }
 
   resize(): StageMetrics {
-    const clientW = this.canvas.clientWidth;
-    const clientH = this.canvas.clientHeight;
+    const rect =
+      typeof this.canvas.getBoundingClientRect === 'function'
+        ? this.canvas.getBoundingClientRect()
+        : null;
+    const rectW = rect && Number.isFinite(rect.width) ? Math.ceil(rect.width) : 0;
+    const rectH = rect && Number.isFinite(rect.height) ? Math.ceil(rect.height) : 0;
+    const clientW = Math.max(rectW, this.canvas.clientWidth || 0);
+    const clientH = Math.max(rectH, this.canvas.clientHeight || 0);
     const cssWidth = Math.max(
       320,
       Math.round((clientW >= 200 ? clientW : 0) || window.innerWidth || 1024),
@@ -138,6 +151,8 @@ export class CanvasStage {
     let canonicalContentW = ARENA_WIDTH;
     let canonicalContentH = ARENA_HEIGHT;
 
+    let bottomSafeFactor = 1;
+
     if (this.inputMode === 'one-button') {
       if (this.humanCount >= 3) {
         topPad = layout === 'portrait' ? 156 : 88;
@@ -161,30 +176,37 @@ export class CanvasStage {
       centerInViewportY = true;
     } else {
       // drag-free (Sea Serpent): reserve clean space for circular 360° joystick pad(s)
-      // and match side margins to the 12px controller zones in portrait.
-      leftPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 108 : 16;
-      rightPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 108 : 16;
+      // while keeping 1P–4P portrait boards full-width across phones with safe-area insets.
+      leftPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 116 : 16;
+      rightPad = layout === 'portrait' ? 12 : this.humanCount >= 3 ? 116 : 16;
       canonicalContentW = 916;
       canonicalContentH = 612;
-      if (this.humanCount >= 2 && layout === 'portrait') {
-        topPad = 149;
-        bottomPad = 99;
+      if (this.humanCount >= 3 && layout === 'portrait') {
+        // 3–4P corner pads sit left/right beneath score chips & pause buttons (clear of center timer),
+        // and clear the bottom rounded corners without over-reserving the center home-indicator inset.
+        topPad = cssWidth <= 520 ? 138 : 150;
+        bottomPad = 96;
+        bottomSafeFactor = 0.45;
+      } else if (this.humanCount === 2 && layout === 'portrait') {
+        topPad = cssWidth <= 520 ? 150 : 158;
+        bottomPad = 100;
+        bottomSafeFactor = 0.5;
       } else if (layout === 'portrait') {
         topPad = 62;
-        bottomPad = 114;
+        bottomPad = 118;
       } else if (this.humanCount >= 3) {
         topPad = 64;
         bottomPad = 20;
       } else {
         topPad = 62;
-        bottomPad = 112;
+        bottomPad = 118;
       }
     }
 
     const safe = this.readSafeAreaInsets();
     this.insets = {
       top: topPad + safe.top,
-      bottom: bottomPad + safe.bottom,
+      bottom: bottomPad + Math.round(safe.bottom * bottomSafeFactor),
       left: leftPad + safe.left,
       right: rightPad + safe.right,
     };
@@ -234,6 +256,8 @@ export class CanvasStage {
       layout,
       rotatedArena,
       arenaRect: { x, y, width: drawW, height: drawH, scale },
+      contentRect: { x: contentX, y: contentY, width: contentDrawW, height: contentDrawH },
+      safeInsets: safe,
       visibleArena,
     };
   }

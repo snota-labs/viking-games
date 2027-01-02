@@ -1,11 +1,12 @@
 import { getVikingSpec } from '../art/index.ts';
 import type { InputManager } from '../engine/input.ts';
+import type { StageMetrics } from '../engine/stage.ts';
 import type { ControlHintSpec, GameHudState, GameId, InputMode, SeatConfig } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
 
 export interface ActiveHudHandles {
   update(hud: GameHudState): void;
-  setLayout(layout: 'landscape' | 'portrait'): void;
+  syncMetrics(metrics: StageMetrics): void;
   destroy(): void;
 }
 
@@ -91,7 +92,7 @@ export function mountGameHud(
     seats: readonly SeatConfig[];
     humanCount: number;
     inputMode: InputMode;
-    layout: 'landscape' | 'portrait';
+    metrics: StageMetrics;
     controlHint?: ControlHintSpec;
     muted: boolean;
     onMuteChange(fn: (muted: boolean) => void): () => void;
@@ -108,12 +109,61 @@ export function mountGameHud(
 
   const root = document.createElement('div');
   root.className = 'vg-hud-root';
-  root.dataset.layout = opts.layout;
+  root.dataset.layout = opts.metrics.layout;
   root.dataset.humans = String(humanCount);
   root.dataset.inputMode = inputMode;
   if (opts.gameId) {
     root.dataset.game = opts.gameId;
   }
+
+  const syncJoystickPositions = (metrics: StageMetrics): void => {
+    if (inputMode !== 'drag-free' || metrics.layout !== 'portrait') {
+      root.style.removeProperty('--vg-joy-bottom-cy');
+      root.style.removeProperty('--vg-joy-top-cy');
+      return;
+    }
+
+    const padSize = humanCount === 1 ? 100 : 84;
+    const halfPad = padSize / 2;
+    const boardTop = metrics.contentRect.y;
+    const boardBottom = metrics.contentRect.y + metrics.contentRect.height;
+
+    // Center bottom joystick(s) evenly between the bottom wooden board rim and the bottom edge of the screen
+    const visualBottom = metrics.cssHeight - Math.min(metrics.safeInsets.bottom * 0.4, 14);
+    const minBottomCy = boardBottom + halfPad + 5;
+    const maxBottomCy = metrics.cssHeight - Math.max(8, Math.round(metrics.safeInsets.bottom * 0.45)) - halfPad;
+    const idealBottomCy = (boardBottom + visualBottom) / 2;
+    const bottomCy =
+      minBottomCy <= maxBottomCy
+        ? Math.max(minBottomCy, Math.min(maxBottomCy, idealBottomCy))
+        : (minBottomCy + maxBottomCy) / 2;
+    root.style.setProperty('--vg-joy-bottom-cy', `${bottomCy.toFixed(1)}px`);
+
+    // Center top joystick(s) (2P–4P portrait) evenly between the top HUD clearance and the top wooden board rim
+    if (humanCount >= 2) {
+      const hudClearY =
+        (humanCount === 2
+          ? metrics.cssWidth <= 520
+            ? opts.cupBanner
+              ? 72
+              : 62
+            : 66
+          : metrics.cssWidth <= 520
+            ? 48
+            : 58) + metrics.safeInsets.top;
+      const minTopCy = hudClearY + halfPad + 2;
+      const maxTopCy = boardTop - halfPad - 5;
+      const idealTopCy = (hudClearY + boardTop) / 2;
+      const topCy =
+        minTopCy <= maxTopCy
+          ? Math.max(minTopCy, Math.min(maxTopCy, idealTopCy))
+          : Math.max(minTopCy, (hudClearY + boardTop) / 2);
+      root.style.setProperty('--vg-joy-top-cy', `${topCy.toFixed(1)}px`);
+    } else {
+      root.style.removeProperty('--vg-joy-top-cy');
+    }
+  };
+  syncJoystickPositions(opts.metrics);
 
   // Top HUD bar
   const topBar = document.createElement('div');
@@ -347,8 +397,9 @@ export function mountGameHud(
       timerEl.classList.toggle('is-urgent', secs <= 5);
       frenzyEl.hidden = !hud.frenzy;
     },
-    setLayout(layout: 'landscape' | 'portrait'): void {
-      root.dataset.layout = layout;
+    syncMetrics(metrics: StageMetrics): void {
+      root.dataset.layout = metrics.layout;
+      syncJoystickPositions(metrics);
     },
     destroy(): void {
       for (const fn of cleanups) fn();

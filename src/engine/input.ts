@@ -47,6 +47,7 @@ export class InputManager {
   private onPauseRequested?: () => void;
   private onFirstGesture?: () => void;
   private readonly boundElements = new Map<HTMLElement, () => void>();
+  private readonly seatButtonEls = new Map<number, Set<HTMLElement>>();
   private readonly boundKnobs = new Set<HTMLElement>();
   private readonly releaseStrikeTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
   private readonly cleanups: (() => void)[] = [];
@@ -138,10 +139,54 @@ export class InputManager {
     }
   }
 
+  /** Syncs bound seat button press & release-strike visuals across direct pad touches, canvas taps, and keyboard. */
+  private syncSeatButtonVisual(
+    seatIndex: number,
+    pressed: boolean,
+    triggerReleaseStrike: boolean,
+  ): void {
+    const els = this.seatButtonEls.get(seatIndex);
+    if (!els || els.size === 0) return;
+
+    for (const el of els) {
+      if (pressed) {
+        const prevTimer = this.releaseStrikeTimers.get(el);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          this.releaseStrikeTimers.delete(el);
+        }
+        el.classList.remove('is-release-strike');
+        el.classList.add('is-pressed');
+      } else {
+        el.classList.remove('is-pressed');
+        if (triggerReleaseStrike) {
+          el.classList.remove('is-release-strike');
+          // Force reflow on real DOM elements so rapid consecutive releases restart the strike animation cleanly
+          void (el as Partial<HTMLElement>).offsetWidth;
+          el.classList.add('is-release-strike');
+          const prevTimer = this.releaseStrikeTimers.get(el);
+          if (prevTimer !== undefined) clearTimeout(prevTimer);
+          const timer = setTimeout(() => {
+            el.classList.remove('is-release-strike');
+            this.releaseStrikeTimers.delete(el);
+          }, 180);
+          this.releaseStrikeTimers.set(el, timer);
+        }
+      }
+    }
+  }
+
   /** Binds a dedicated corner touch button DOM element to a seat (multi-touch safe). */
   bindSeatButton(seatIndex: number, el: HTMLElement): () => void {
     const existing = this.boundElements.get(el);
     if (existing) existing();
+
+    let seatSet = this.seatButtonEls.get(seatIndex);
+    if (!seatSet) {
+      seatSet = new Set();
+      this.seatButtonEls.set(seatIndex, seatSet);
+    }
+    seatSet.add(el);
 
     const onDown = (e: PointerEvent): void => {
       this.onFirstGesture?.();
@@ -153,34 +198,12 @@ export class InputManager {
       } catch {
         // Ignore capture failures on synthetic events.
       }
-      const prevTimer = this.releaseStrikeTimers.get(el);
-      if (prevTimer !== undefined) {
-        clearTimeout(prevTimer);
-        this.releaseStrikeTimers.delete(el);
-      }
-      el.classList.remove('is-release-strike');
       const pt = this.stage.clientToArena(e.clientX, e.clientY);
       this.pointerDownForSeat(seatIndex, e.pointerId, pt.x, pt.y);
-      el.classList.add('is-pressed');
     };
 
     const onEnd = (e: PointerEvent): void => {
-      const wasActive = this.pointerSeatMap.get(e.pointerId) === seatIndex;
-      this.pointerUpById(e.pointerId);
-      if ((this.seats[seatIndex]?.activePointerIds.size ?? 0) === 0) {
-        el.classList.remove('is-pressed');
-        if (wasActive && this.active && e.type === 'pointerup') {
-          el.classList.remove('is-release-strike');
-          el.classList.add('is-release-strike');
-          const prevTimer = this.releaseStrikeTimers.get(el);
-          if (prevTimer !== undefined) clearTimeout(prevTimer);
-          const timer = setTimeout(() => {
-            el.classList.remove('is-release-strike');
-            this.releaseStrikeTimers.delete(el);
-          }, 180);
-          this.releaseStrikeTimers.set(el, timer);
-        }
-      }
+      this.pointerUpById(e.pointerId, e.type === 'pointerup');
     };
 
     el.addEventListener('pointerdown', onDown);
@@ -198,6 +221,7 @@ export class InputManager {
         clearTimeout(prevTimer);
         this.releaseStrikeTimers.delete(el);
       }
+      this.seatButtonEls.get(seatIndex)?.delete(el);
       this.boundElements.delete(el);
     };
     this.boundElements.set(el, cleanup);
@@ -372,7 +396,7 @@ export class InputManager {
     };
 
     const onCanvasPointerEnd = (e: PointerEvent): void => {
-      this.pointerUpById(e.pointerId);
+      this.pointerUpById(e.pointerId, e.type === 'pointerup');
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -531,10 +555,11 @@ export class InputManager {
       s.latchedJustPressed = true;
       s.bufferTimer = PRESS_BUFFER_SEC;
       s.holdSec = 0;
+      this.syncSeatButtonVisual(seatIndex, true, false);
     }
   }
 
-  private pointerUpById(pointerId: number): void {
+  private pointerUpById(pointerId: number, triggerReleaseStrike = true): void {
     const seatIndex = this.pointerSeatMap.get(pointerId);
     if (seatIndex === undefined) return;
     this.pointerSeatMap.delete(pointerId);
@@ -544,6 +569,7 @@ export class InputManager {
     if (s.activePointerIds.size === 0 && s.activeKeys.size === 0 && s.pressed) {
       s.pressed = false;
       s.latchedJustReleased = true;
+      this.syncSeatButtonVisual(seatIndex, false, triggerReleaseStrike && this.active);
     }
   }
 
@@ -556,6 +582,7 @@ export class InputManager {
       s.latchedJustPressed = true;
       s.bufferTimer = PRESS_BUFFER_SEC;
       s.holdSec = 0;
+      this.syncSeatButtonVisual(seatIndex, true, false);
     }
   }
 
@@ -565,6 +592,7 @@ export class InputManager {
     if (s.activePointerIds.size === 0 && s.activeKeys.size === 0 && s.pressed) {
       s.pressed = false;
       s.latchedJustReleased = true;
+      this.syncSeatButtonVisual(seatIndex, false, this.active);
     }
   }
 
