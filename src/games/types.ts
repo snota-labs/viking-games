@@ -12,18 +12,20 @@ export type RealGameId =
   | 'longboat-drums'
   | 'feast-grab'
   | 'axe-toss'
-  | 'sled-dash';
+  | 'sled-dash'
+  | 'rune-run';
 
 export type GameId = RealGameId;
 
-export type InputMode = 'drag-free' | 'drag-halves' | 'one-button';
+export type InputMode = 'drag-free' | 'drag-halves' | 'one-button' | 'swipe-lanes';
 
 export type ControlGesture =
   | 'drag'
   | 'drag-paddle'
   | 'hold-release'
   | 'press-release'
-  | 'tap';
+  | 'tap'
+  | 'swipe-lanes';
 
 export type BotProfile = 'clumsy' | 'casual' | 'expert';
 
@@ -59,6 +61,8 @@ export interface SeatInput {
   readonly dy: number;
   /** True when touch drag should apply relative deltas (dx/dy) instead of absolute (x/y) targeting. */
   readonly relativeDrag?: boolean;
+  /** Discrete lane shift (-1 left, 0 none, +1 right) for swipe-lanes runner games, cleared when consumed. */
+  readonly laneDelta?: -1 | 0 | 1;
 }
 
 export function createIdleSeatInput(seatIndex: number): SeatInput {
@@ -76,6 +80,7 @@ export function createIdleSeatInput(seatIndex: number): SeatInput {
     originY: ARENA_HEIGHT / 2,
     dx: 0,
     dy: 0,
+    laneDelta: 0,
   };
 }
 

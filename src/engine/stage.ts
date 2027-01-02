@@ -182,6 +182,22 @@ export class CanvasStage {
         topPad = 72;
         bottomPad = layout === 'portrait' ? 124 : 108;
       }
+    } else if (this.inputMode === 'swipe-lanes') {
+      // Portrait-native 3-lane vertical runner: fill portrait phone width boldly
+      // while reserving clean non-overlapping space for the top HUD & bottom ◀ ▲ ▶ bar.
+      if (layout === 'portrait') {
+        leftPad = 0;
+        rightPad = 0;
+        topPad = 68;
+        bottomPad = 104;
+        canonicalContentW = 540;
+        canonicalContentH = 620;
+      } else {
+        leftPad = 16;
+        rightPad = 16;
+        topPad = 68;
+        bottomPad = 98;
+      }
     } else if (this.inputMode === 'drag-halves') {
       topPad = 62;
       bottomPad = 16;

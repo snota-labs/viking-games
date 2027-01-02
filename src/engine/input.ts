@@ -10,6 +10,23 @@ const PRESS_BUFFER_SEC = 0.11;
 const VIRTUAL_KEY_DRAG_SPEED = 560; // canonical arena px/sec
 /** Fixed-center joystick virtual travel in canonical arena px (kept below JOY_MAX_RADIUS so anchor stays locked to pad center). */
 const JOYSTICK_PAD_ARENA_RADIUS = 36;
+/** Client-pixel threshold for recognizing a horizontal lane swipe or upward jump swipe. */
+const SWIPE_THRESHOLD_PX = 24;
+/** Maximum movement and hold duration for a canvas touch to qualify as a clean tap-to-jump. */
+const TAP_MAX_DIST_PX = 16;
+const TAP_MAX_DURATION_MS = 350;
+const MAX_QUEUED_LANE_STEPS = 2;
+
+export type LaneAction = 'left' | 'jump' | 'right';
+
+interface SwipeTracker {
+  seatIndex: number;
+  startX: number;
+  startY: number;
+  startTimeMs: number;
+  maxDist: number;
+  triggered: boolean;
+}
 
 interface SeatTracker {
   pressed: boolean;
@@ -26,6 +43,7 @@ interface SeatTracker {
   accumDx: number;
   accumDy: number;
   relativeDrag: boolean;
+  laneQueue: (-1 | 1)[];
 }
 
 const ONE_BUTTON_KEYS: readonly (readonly string[])[] = [
@@ -48,6 +66,9 @@ export class InputManager {
   private onFirstGesture?: () => void;
   private readonly boundElements = new Map<HTMLElement, () => void>();
   private readonly seatButtonEls = new Map<number, Set<HTMLElement>>();
+  private readonly laneButtonEls = new Map<string, Set<HTMLElement>>();
+  private readonly lanePulseTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+  private readonly activeSwipes = new Map<number, SwipeTracker>();
   private readonly boundKnobs = new Set<HTMLElement>();
   private readonly releaseStrikeTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
   private readonly cleanups: (() => void)[] = [];
@@ -81,6 +102,7 @@ export class InputManager {
       accumDx: 0,
       accumDy: 0,
       relativeDrag: false,
+      laneQueue: [],
     };
   }
 
@@ -101,11 +123,16 @@ export class InputManager {
   resetAll(): void {
     this.pointerSeatMap.clear();
     this.pointerTypeMap.clear();
+    this.activeSwipes.clear();
     this.pressedDirectionKeys.clear();
     for (const timer of this.releaseStrikeTimers.values()) {
       clearTimeout(timer);
     }
     this.releaseStrikeTimers.clear();
+    for (const timer of this.lanePulseTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.lanePulseTimers.clear();
     for (const el of this.boundElements.keys()) {
       el.classList.remove('is-pressed');
       el.classList.remove('is-release-strike');
@@ -125,6 +152,7 @@ export class InputManager {
       s.accumDx = 0;
       s.accumDy = 0;
       s.relativeDrag = false;
+      s.laneQueue.length = 0;
       if (this.inputMode === 'drag-halves') {
         s.x = i === 0 ? ARENA_WIDTH * 0.2 : ARENA_WIDTH * 0.8;
         s.y = ARENA_HEIGHT / 2;
@@ -348,6 +376,101 @@ export class InputManager {
     return cleanup;
   }
 
+  /** Flashes a lane-action button briefly when triggered via canvas swipe or keyboard. */
+  private pulseLaneButton(seatIndex: number, action: LaneAction): void {
+    const els = this.laneButtonEls.get(`${seatIndex}:${action}`);
+    if (!els) return;
+    for (const el of els) {
+      el.classList.add('is-pressed');
+      const prev = this.lanePulseTimers.get(el);
+      if (prev !== undefined) clearTimeout(prev);
+      const timer = setTimeout(() => {
+        el.classList.remove('is-pressed');
+        this.lanePulseTimers.delete(el);
+      }, 130);
+      this.lanePulseTimers.set(el, timer);
+    }
+  }
+
+  private enqueueLaneStep(seatIndex: number, delta: -1 | 1): void {
+    const s = this.seats[seatIndex];
+    if (!s) return;
+    if (s.laneQueue.length < MAX_QUEUED_LANE_STEPS) {
+      s.laneQueue.push(delta);
+    } else {
+      s.laneQueue[s.laneQueue.length - 1] = delta;
+    }
+    this.pulseLaneButton(seatIndex, delta < 0 ? 'left' : 'right');
+  }
+
+  private triggerLaneJump(seatIndex: number): void {
+    const s = this.seats[seatIndex];
+    if (!s) return;
+    s.latchedJustPressed = true;
+    s.bufferTimer = PRESS_BUFFER_SEC;
+    this.pulseLaneButton(seatIndex, 'jump');
+  }
+
+  /** Binds a dedicated lane-runner touch button (Left / Jump / Right) to a seat. */
+  bindLaneActionButton(seatIndex: number, action: LaneAction, el: HTMLElement): () => void {
+    const existing = this.boundElements.get(el);
+    if (existing) existing();
+
+    const key = `${seatIndex}:${action}`;
+    let set = this.laneButtonEls.get(key);
+    if (!set) {
+      set = new Set();
+      this.laneButtonEls.set(key, set);
+    }
+    set.add(el);
+
+    const onDown = (e: PointerEvent): void => {
+      this.onFirstGesture?.();
+      if (!this.active) return;
+      if (seatIndex >= this.humanCount) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic events.
+      }
+      el.classList.add('is-pressed');
+      if (action === 'left') {
+        this.enqueueLaneStep(seatIndex, -1);
+      } else if (action === 'right') {
+        this.enqueueLaneStep(seatIndex, 1);
+      } else {
+        this.triggerLaneJump(seatIndex);
+      }
+    };
+
+    const onEnd = (): void => {
+      el.classList.remove('is-pressed');
+    };
+
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onEnd);
+    el.addEventListener('pointercancel', onEnd);
+    el.addEventListener('lostpointercapture', onEnd);
+
+    const cleanup = (): void => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onEnd);
+      el.removeEventListener('pointercancel', onEnd);
+      el.removeEventListener('lostpointercapture', onEnd);
+      const prev = this.lanePulseTimers.get(el);
+      if (prev !== undefined) {
+        clearTimeout(prev);
+        this.lanePulseTimers.delete(el);
+      }
+      this.laneButtonEls.get(key)?.delete(el);
+      this.boundElements.delete(el);
+    };
+    this.boundElements.set(el, cleanup);
+    return cleanup;
+  }
+
   private attachGlobalListeners(): void {
     const canvas = this.stage.canvas;
 
@@ -371,6 +494,21 @@ export class InputManager {
       const rawPt = this.mapCanvasPointer(e.clientX, e.clientY);
       const seatIndex = this.resolveCanvasSeat(rawPt.x, rawPt.y);
       if (seatIndex === null) return;
+
+      if (this.inputMode === 'swipe-lanes') {
+        // Lock to primary active swipe pointer so resting palms don't interfere
+        if (this.activeSwipes.size > 0) return;
+        this.activeSwipes.set(e.pointerId, {
+          seatIndex,
+          startX: e.clientX,
+          startY: e.clientY,
+          startTimeMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          maxDist: 0,
+          triggered: false,
+        });
+        return;
+      }
+
       // Lock each drag seat to its primary active pointer so palm/second-finger contact never causes a teleport spike.
       if (this.inputMode !== 'one-button' && this.seats[seatIndex]!.activePointerIds.size > 0) {
         return;
@@ -384,6 +522,27 @@ export class InputManager {
 
     const onCanvasPointerMove = (e: PointerEvent): void => {
       if (!this.active) return;
+
+      if (this.inputMode === 'swipe-lanes') {
+        const swipe = this.activeSwipes.get(e.pointerId);
+        if (!swipe || swipe.triggered) return;
+        e.preventDefault();
+        const dx = e.clientX - swipe.startX;
+        const dy = e.clientY - swipe.startY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > swipe.maxDist) {
+          swipe.maxDist = dist;
+        }
+        if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) >= Math.abs(dy) * 0.9) {
+          swipe.triggered = true;
+          this.enqueueLaneStep(swipe.seatIndex, dx < 0 ? -1 : 1);
+        } else if (dy <= -SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
+          swipe.triggered = true;
+          this.triggerLaneJump(swipe.seatIndex);
+        }
+        return;
+      }
+
       const seatIndex = this.pointerSeatMap.get(e.pointerId);
       if (seatIndex === undefined) return;
       e.preventDefault();
@@ -396,6 +555,28 @@ export class InputManager {
     };
 
     const onCanvasPointerEnd = (e: PointerEvent): void => {
+      if (this.inputMode === 'swipe-lanes') {
+        const swipe = this.activeSwipes.get(e.pointerId);
+        if (swipe) {
+          this.activeSwipes.delete(e.pointerId);
+          // Clean quick tap on canvas (no drag/downward swipe/long press) triggers a crisp hop
+          const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const finalDist = Math.max(
+            swipe.maxDist,
+            Math.hypot(e.clientX - swipe.startX, e.clientY - swipe.startY),
+          );
+          if (
+            e.type === 'pointerup' &&
+            !swipe.triggered &&
+            finalDist <= TAP_MAX_DIST_PX &&
+            nowMs - swipe.startTimeMs <= TAP_MAX_DURATION_MS &&
+            this.active
+          ) {
+            this.triggerLaneJump(swipe.seatIndex);
+          }
+        }
+        return;
+      }
       this.pointerUpById(e.pointerId, e.type === 'pointerup');
     };
 
@@ -411,6 +592,25 @@ export class InputManager {
         return;
       }
       if (!this.active) return;
+
+      if (this.inputMode === 'swipe-lanes') {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          e.preventDefault();
+          if (!e.repeat) this.enqueueLaneStep(0, -1);
+          return;
+        }
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          e.preventDefault();
+          if (!e.repeat) this.enqueueLaneStep(0, 1);
+          return;
+        }
+        if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+          e.preventDefault();
+          if (!e.repeat) this.triggerLaneJump(0);
+          return;
+        }
+        return;
+      }
 
       if (this.inputMode === 'one-button') {
         for (let i = 0; i < this.humanCount; i++) {
@@ -611,6 +811,7 @@ export class InputManager {
       const bufferedPress = s.bufferTimer > 0;
       const dx = s.accumDx;
       const dy = s.accumDy;
+      const laneDelta: -1 | 0 | 1 = s.laneQueue.length > 0 ? (s.laneQueue.shift() ?? 0) : 0;
 
       if (s.pressed) {
         s.holdSec += dt;
@@ -631,6 +832,7 @@ export class InputManager {
         dx,
         dy,
         relativeDrag: s.relativeDrag,
+        laneDelta,
       };
 
       // Clear latched edges & per-step deltas ONLY upon fixed-step consumption
@@ -681,7 +883,7 @@ export class InputManager {
   }
 
   private applyKeyboardDragFallback(dt: number): void {
-    if (this.inputMode === 'one-button') return;
+    if (this.inputMode === 'one-button' || this.inputMode === 'swipe-lanes') return;
     const step = VIRTUAL_KEY_DRAG_SPEED * dt;
     const rotated = this.stage.getMetrics().rotatedArena;
     const toArenaVec = (sx: number, sy: number): { ax: number; ay: number } =>

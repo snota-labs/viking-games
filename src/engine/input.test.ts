@@ -541,4 +541,164 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       g.document = prevDoc;
     }
   });
+
+  it('handles swipe-lanes canvas swipes, canvas tap-to-jump without double trigger, queued lane shifts, buttons, and keyboard', () => {
+    const mockCanvas = createMockEventTarget();
+    const mockWindow = createMockEventTarget();
+    const mockDocument = {
+      ...createMockEventTarget(),
+      hidden: false,
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWin = g.window;
+    const prevDoc = g.document;
+    g.window = mockWindow;
+    g.document = mockDocument;
+
+    try {
+      const mockStage = {
+        canvas: mockCanvas,
+        getMetrics: () => ({
+          cssWidth: 390,
+          cssHeight: 844,
+          dpr: 2,
+          layout: 'portrait' as const,
+          rotatedArena: false,
+          arenaRect: { x: 0, y: 0, width: 390, height: 844, scale: 0.72 },
+        }),
+        clientToArena: (cx: number, cy: number) => ({ x: cx, y: cy }),
+        clientToArenaUnclamped: (cx: number, cy: number) => ({ x: cx, y: cy }),
+      } as unknown as CanvasStage;
+
+      const input = new InputManager(mockStage);
+      input.configure('swipe-lanes', 1, true);
+
+      // 1) Horizontal swipe right triggers laneDelta=+1 immediately on move, and lifting does NOT also jump
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 51,
+        clientX: 180,
+        clientY: 420,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 51,
+        clientX: 215,
+        clientY: 422,
+        preventDefault() {},
+      });
+      const swipeRight = input.consumeStepInputs(1, 1 / 60);
+      expect(swipeRight[0]?.laneDelta).toBe(1);
+      expect(swipeRight[0]?.justPressed).toBe(false);
+
+      mockCanvas.dispatch('pointerup', {
+        pointerId: 51,
+        type: 'pointerup',
+        clientX: 220,
+        clientY: 422,
+        preventDefault() {},
+      });
+      const afterSwipeLift = input.consumeStepInputs(1, 1 / 60);
+      expect(afterSwipeLift[0]?.laneDelta).toBe(0);
+      expect(afterSwipeLift[0]?.justPressed).toBe(false);
+
+      // 2) Clean canvas tap (no swipe movement) triggers jump on pointerup
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 52,
+        clientX: 195,
+        clientY: 420,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerup', {
+        pointerId: 52,
+        type: 'pointerup',
+        clientX: 198,
+        clientY: 421,
+        preventDefault() {},
+      });
+      const tapJump = input.consumeStepInputs(1, 1 / 60);
+      expect(tapJump[0]?.justPressed).toBe(true);
+      expect(tapJump[0]?.laneDelta).toBe(0);
+
+      // 3) Upward swipe triggers jump immediately on move
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 53,
+        clientX: 195,
+        clientY: 440,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 53,
+        clientX: 196,
+        clientY: 405,
+        preventDefault() {},
+      });
+      const swipeUp = input.consumeStepInputs(1, 1 / 60);
+      expect(swipeUp[0]?.justPressed).toBe(true);
+      mockCanvas.dispatch('pointerup', {
+        pointerId: 53,
+        type: 'pointerup',
+        clientX: 196,
+        clientY: 405,
+        preventDefault() {},
+      });
+      input.consumeStepInputs(1, 1 / 60);
+
+      // 4) Rapid double-left keyboard presses queue cleanly across two ticks
+      mockWindow.dispatch('keydown', { code: 'ArrowLeft', repeat: false, preventDefault() {} });
+      mockWindow.dispatch('keydown', { code: 'ArrowLeft', repeat: false, preventDefault() {} });
+      expect(input.consumeStepInputs(1, 1 / 60)[0]?.laneDelta).toBe(-1);
+      expect(input.consumeStepInputs(1, 1 / 60)[0]?.laneDelta).toBe(-1);
+      expect(input.consumeStepInputs(1, 1 / 60)[0]?.laneDelta).toBe(0);
+
+      // 5) Downward drag on canvas must NOT accidentally trigger jump on pointerup
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 55,
+        clientX: 195,
+        clientY: 400,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointermove', {
+        pointerId: 55,
+        clientX: 198,
+        clientY: 455,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerup', {
+        pointerId: 55,
+        type: 'pointerup',
+        clientX: 198,
+        clientY: 455,
+        preventDefault() {},
+      });
+      const afterDownDrag = input.consumeStepInputs(1, 1 / 60);
+      expect(afterDownDrag[0]?.justPressed).toBe(false);
+      expect(afterDownDrag[0]?.laneDelta).toBe(0);
+
+      // 6) Dedicated lane button binding works cleanly
+      const rightBtn = {
+        ...createMockEventTarget(),
+        classList: {
+          add() {},
+          remove() {},
+        },
+      };
+      const unbindRight = input.bindLaneActionButton(0, 'right', rightBtn as unknown as HTMLElement);
+      rightBtn.dispatch('pointerdown', {
+        pointerId: 54,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+      expect(input.consumeStepInputs(1, 1 / 60)[0]?.laneDelta).toBe(1);
+      unbindRight();
+
+      input.destroy();
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+    }
+  });
 });

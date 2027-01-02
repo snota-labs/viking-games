@@ -367,6 +367,38 @@ export function mountGameHud(
       root.appendChild(zone);
       cleanups.push(input.bindSeatJoystick(i, pad, knob));
     }
+  } else if (inputMode === 'swipe-lanes') {
+    const spec = getVikingSpec(0);
+    const laneBar = document.createElement('div');
+    laneBar.className = 'vg-lane-controls';
+    laneBar.style.setProperty('--seat-color', spec.color);
+    laneBar.style.setProperty('--seat-text', spec.textOnColor);
+
+    const makeLaneBtn = (
+      action: 'left' | 'jump' | 'right',
+      glyph: string,
+      ariaKey: 'laneLeftAria' | 'laneJumpAria' | 'laneRightAria',
+      extraClass: string,
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `vg-lane-btn ${extraClass}`;
+      btn.dataset.laneAction = action;
+      if (action === 'jump') {
+        btn.dataset.seatPad = '0';
+      }
+      btn.setAttribute('aria-label', i18n.t(ariaKey));
+      btn.textContent = glyph;
+      cleanups.push(input.bindLaneActionButton(0, action, btn));
+      return btn;
+    };
+
+    const leftBtn = makeLaneBtn('left', '◀', 'laneLeftAria', 'vg-lane-btn-side');
+    const jumpBtn = makeLaneBtn('jump', '▲', 'laneJumpAria', 'vg-lane-btn-jump');
+    const rightBtn = makeLaneBtn('right', '▶', 'laneRightAria', 'vg-lane-btn-side');
+
+    laneBar.append(leftBtn, jumpBtn, rightBtn);
+    root.appendChild(laneBar);
   }
 
   container.appendChild(root);

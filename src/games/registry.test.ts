@@ -9,7 +9,7 @@ import {
 } from './registry.ts';
 
 describe('Game registry & Viking Cup playlist', () => {
-  it('registers all 7 core games with valid metadata and implemented: true', () => {
+  it('registers all 8 core games with valid metadata and implemented: true', () => {
     expect(CORE_GAMES.map((g) => g.id)).toEqual([
       'sea-serpent',
       'fjord-hockey',
@@ -18,6 +18,7 @@ describe('Game registry & Viking Cup playlist', () => {
       'feast-grab',
       'axe-toss',
       'sled-dash',
+      'rune-run',
     ]);
     for (const g of CORE_GAMES) {
       expect(g.implemented).toBe(true);
@@ -28,9 +29,9 @@ describe('Game registry & Viking Cup playlist', () => {
     }
   });
 
-  it('shows exactly the 7 playable core cards on Hub', () => {
+  it('shows exactly the 8 playable core cards on Hub', () => {
     const hub = getHubGames();
-    expect(hub.length).toBe(7);
+    expect(hub.length).toBe(8);
     expect(hub.map((g) => g.id)).toEqual(CORE_GAMES.map((g) => g.id));
     for (const g of hub) {
       expect(g.implemented).toBe(true);
@@ -39,7 +40,7 @@ describe('Game registry & Viking Cup playlist', () => {
 
   it('cycles compatible playable games to exact 3-round and 6-round Cup lengths with zero repeats in 6-round 3P/4P Cups', () => {
     const expectedCompatibleCounts: Record<number, number> = {
-      1: 7,
+      1: 8,
       2: 7,
       3: 6,
       4: 6,

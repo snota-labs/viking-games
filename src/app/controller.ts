@@ -68,6 +68,7 @@ const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
   'feast-grab': '#4E2C16',
   'axe-toss': '#144372',
   'sled-dash': '#276FAF',
+  'rune-run': '#268BB6',
 };
 
 export class AppController {

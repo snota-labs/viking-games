@@ -20,6 +20,7 @@ const VALID_GESTURES = new Set<ControlGesture>([
   'hold-release',
   'press-release',
   'tap',
+  'swipe-lanes',
 ]);
 
 /**
@@ -213,6 +214,14 @@ describe('Cross-game playability, invariants, and shipped 1P solo balance', () =
               dx: Math.cos(angle) * 6,
               dy: Math.sin(angle) * 6,
               relativeDrag: game.inputMode === 'drag-halves',
+              laneDelta:
+                game.inputMode === 'swipe-lanes'
+                  ? t % 17 === 0
+                    ? 1
+                    : t % 23 === 0
+                      ? -1
+                      : 0
+                  : 0,
             };
           });
           const res = game.step(spamState, FIXED_DT, spamInputs, spamRng);

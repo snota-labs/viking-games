@@ -36,7 +36,9 @@ export function renderHintOverlay(
         ? '🛡️'
         : game.controlHint.gesture === 'press-release'
           ? '🥁'
-          : '👇';
+          : game.controlHint.gesture === 'swipe-lanes'
+            ? '👆'
+            : '👇';
   visual.append(ring, hand);
 
   const hintText = document.createElement('p');
