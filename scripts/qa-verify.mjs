@@ -616,7 +616,7 @@ async function run() {
           const text = msg.text();
           if (
             allowExpectedFeedbackFaultConsole &&
-            /503 \(Service Unavailable\)|ERR_INTERNET_DISCONNECTED/.test(text)
+            /400 \(Bad Request\)|503 \(Service Unavailable\)|ERR_INTERNET_DISCONNECTED/.test(text)
           ) {
             return;
           }
@@ -646,6 +646,14 @@ async function run() {
         }
         if (feedbackRouteMode === 'error-once') {
           feedbackRouteMode = 'ok';
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false }),
+          });
+          return;
+        }
+        if (feedbackRouteMode === '503') {
           await route.fulfill({
             status: 503,
             contentType: 'application/json',
@@ -742,7 +750,7 @@ async function run() {
     }
     await page.locator('.vg-textarea').fill('QA harness verification note from Hub');
 
-    // Simulate transient 503 error, then verify clicking Send again works immediately WITHOUT touching textarea
+    // Simulate non-queueable 400 error, then verify clicking Send again works immediately WITHOUT touching textarea
     feedbackRouteMode = 'error-once';
     allowExpectedFeedbackFaultConsole = true;
     await page.locator('[data-action="submit-feedback"]').click();
@@ -757,6 +765,33 @@ async function run() {
     assert(feedbackPosts.length === 1, `Expected 1 Hub feedback POST after retry, got ${feedbackPosts.length}`);
     validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
     await checkViewportIntegrity(page, 'Post-Hub-Feedback scroll reset');
+
+    // Simulate transient HTTP 503: queues locally, shows pending dot, and auto-flushes on opening Feedback modal
+    feedbackPosts = [];
+    feedbackRouteMode = '503';
+    allowExpectedFeedbackFaultConsole = true;
+    await page.locator('[data-action="open-feedback"]').click();
+    await page.locator('.vg-textarea').fill('QA transient 503 queued note');
+    await page.locator('[data-action="submit-feedback"]').click();
+    await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+    allowExpectedFeedbackFaultConsole = false;
+    assert(feedbackPosts.length === 0, 'HTTP 503 feedback should queue locally without succeeding');
+    await page
+      .locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]')
+      .waitFor({ state: 'visible', timeout: 2000 });
+    feedbackRouteMode = 'ok';
+    await page.locator('[data-action="open-feedback"]').click();
+    await page.waitForTimeout(350);
+    assert(
+      feedbackPosts.length === 1,
+      `Expected queued 503 feedback to auto-flush when opening Feedback modal, got ${feedbackPosts.length}`,
+    );
+    validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
+    await page.locator('[data-action="close-feedback"]').click();
+    assert(
+      (await page.locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]').count()) === 0,
+      'Pending feedback dot must clear after Feedback-open flush',
+    );
 
     // Simulate offline network disconnect: feedback queues locally, shows pending red dot, and auto-flushes on `online`
     assert(
@@ -1050,8 +1085,36 @@ async function run() {
         await page.locator('[data-players="1"]').click();
       } else {
         await page.locator('[data-action="pause"]').click();
+        if (gameId === 'longboat-drums') {
+          // Verify queued Pause feedback auto-flushes automatically when returning to Hub
+          feedbackPosts = [];
+          feedbackRouteMode = '503';
+          allowExpectedFeedbackFaultConsole = true;
+          await page.locator('[data-action="open-feedback"]').click();
+          await page.locator('.vg-textarea').fill('QA pause queued note for Hub flush');
+          await page.locator('[data-action="submit-feedback"]').click();
+          await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+          allowExpectedFeedbackFaultConsole = false;
+          assert(feedbackPosts.length === 0, 'Queued 503 Pause feedback should stay queued before Hub return');
+          await page
+            .locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]')
+            .waitFor({ state: 'visible', timeout: 2000 });
+          feedbackRouteMode = 'ok';
+        }
         await page.locator('[data-action="home"]').click();
         await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
+        if (gameId === 'longboat-drums') {
+          await page.waitForTimeout(350);
+          assert(
+            feedbackPosts.length === 1,
+            `Expected queued Pause feedback to auto-flush on Hub return, got ${feedbackPosts.length}`,
+          );
+          validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: true });
+          assert(
+            (await page.locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]').count()) === 0,
+            'Pending feedback dot must clear after Hub-return flush',
+          );
+        }
       }
     }
 

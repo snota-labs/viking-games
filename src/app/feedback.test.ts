@@ -3,13 +3,18 @@ import {
   buildFeedbackPayload,
   enqueueFeedback,
   FEEDBACK_QUEUE_STORAGE_KEY,
+  FEEDBACK_RETRY_BACKOFF_MS,
+  FeedbackRetryScheduler,
+  FLUSH_TIMEOUT_MS,
   flushFeedbackQueue,
   getFeedbackEndpoint,
   getQueuedFeedbackCount,
+  isRetryableFeedbackStatus,
   MAX_CONTEXT_BYTES,
   MAX_MESSAGE_CHARS,
   MAX_QUEUED_FEEDBACK,
   readQueuedFeedback,
+  SUBMIT_TIMEOUT_MS,
   submitFeedback,
   submitFeedbackWithQueue,
   utf8ByteLength,
@@ -151,17 +156,33 @@ describe('Feedback API contract (ops/collector.py)', () => {
     expect(r2.outcome).toBe('queued');
     expect(readQueuedFeedback(store, 1_002_000)).toHaveLength(2);
 
-    // Online HTTP 500 should return retryable error without duplicating into queue
-    const errFetch = vi.fn().mockResolvedValue(new Response('err', { status: 500 }));
-    const rErr = await submitFeedbackWithQueue(payload1, {
-      fetchImpl: errFetch as unknown as typeof fetch,
+    // Permanent HTTP 400 should return error without queueing
+    const badReqFetch = vi.fn().mockResolvedValue(new Response('bad', { status: 400 }));
+    const rBad = await submitFeedbackWithQueue(payload1, {
+      fetchImpl: badReqFetch as unknown as typeof fetch,
       storage: store,
       nowMs: 1_002_000,
     });
-    expect(rErr).toEqual({ outcome: 'error', status: 500 });
+    expect(rBad).toEqual({ outcome: 'error', status: 400 });
     expect(readQueuedFeedback(store, 1_002_000)).toHaveLength(2);
 
-    // Flush sends both queued items in FIFO order and clears storage
+    // Transient HTTP 503 / 500 / 408 / 429 should queue locally for automatic retry
+    const payload3 = buildFeedbackPayload({
+      category: 'other',
+      message: 'Third transient server error observation',
+      context: { screen: 'hub', locale: 'en' },
+      screenshotPngB64: '',
+    });
+    const serverErrFetch = vi.fn().mockResolvedValue(new Response('err', { status: 503 }));
+    const r503 = await submitFeedbackWithQueue(payload3, {
+      fetchImpl: serverErrFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 1_002_500,
+    });
+    expect(r503).toEqual({ outcome: 'queued', status: 503 });
+    expect(readQueuedFeedback(store, 1_002_500)).toHaveLength(3);
+
+    // Flush sends all queued items in FIFO order and clears storage
     const sentMessages: string[] = [];
     const okFetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
       const parsed = JSON.parse(String(init.body)) as { message: string };
@@ -173,8 +194,12 @@ describe('Feedback API contract (ops/collector.py)', () => {
       storage: store,
       nowMs: 1_005_000,
     });
-    expect(flushed).toBe(2);
-    expect(sentMessages).toEqual(['First offline observation', 'Second offline observation']);
+    expect(flushed).toBe(3);
+    expect(sentMessages).toEqual([
+      'First offline observation',
+      'Second offline observation',
+      'Third transient server error observation',
+    ]);
     expect(store.getItem(FEEDBACK_QUEUE_STORAGE_KEY)).toBeNull();
   });
 
@@ -333,5 +358,164 @@ describe('Feedback API contract (ops/collector.py)', () => {
     expect(observedCountsDuringFlush).toEqual([2]);
     const remaining = readQueuedFeedback(store, 24_000).map((e) => e.payload.message);
     expect(remaining).toEqual(['Queued 2', 'Concurrent 3']);
+  });
+
+  it('classifies retryable statuses and uses generous background flush timeout', async () => {
+    expect(isRetryableFeedbackStatus(500)).toBe(true);
+    expect(isRetryableFeedbackStatus(502)).toBe(true);
+    expect(isRetryableFeedbackStatus(503)).toBe(true);
+    expect(isRetryableFeedbackStatus(504)).toBe(true);
+    expect(isRetryableFeedbackStatus(408)).toBe(true);
+    expect(isRetryableFeedbackStatus(429)).toBe(true);
+    expect(isRetryableFeedbackStatus(400)).toBe(false);
+    expect(isRetryableFeedbackStatus(403)).toBe(false);
+    expect(isRetryableFeedbackStatus(413)).toBe(false);
+    expect(FLUSH_TIMEOUT_MS).toBeGreaterThan(SUBMIT_TIMEOUT_MS);
+    expect(FLUSH_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+
+    const store = createMemoryStorage();
+    const payload = buildFeedbackPayload({
+      category: 'other',
+      message: 'Slow upload note',
+      context: { screen: 'podium' },
+      screenshotPngB64: '',
+    });
+
+    // Simulate slow request aborting on timeout -> queues locally
+    const hangingFetch = vi.fn().mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    const outcome = await submitFeedbackWithQueue(payload, {
+      fetchImpl: hangingFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 50_000,
+      timeoutMs: 15,
+    });
+    expect(outcome).toEqual({ outcome: 'queued', status: 0 });
+    expect(getQueuedFeedbackCount(store, 50_000)).toBe(1);
+  });
+
+  it('retries queued feedback with exponential backoff and pauses while hidden or offline', async () => {
+    vi.useFakeTimers();
+    try {
+      let queued = 2;
+      let offline = false;
+      const scheduledDelays: number[] = [];
+      const flushResults: number[] = [0, 0, 1, 0, 1];
+      let flushCalls = 0;
+      const flushedEvents: Array<{ sent: number; notify: boolean }> = [];
+
+      const scheduler = new FeedbackRetryScheduler({
+        getQueuedCount: () => queued,
+        isOffline: () => offline,
+        backoffMs: FEEDBACK_RETRY_BACKOFF_MS,
+        setTimer: (fn, ms) => {
+          scheduledDelays.push(ms);
+          return setTimeout(fn, ms);
+        },
+        flush: async () => {
+          const sent = flushResults[flushCalls] ?? 0;
+          flushCalls += 1;
+          queued = Math.max(0, queued - sent);
+          return sent;
+        },
+        onFlushed: (sent, notify) => {
+          flushedEvents.push({ sent, notify });
+        },
+      });
+
+      // Initial startup flush fails -> schedules 15s backoff
+      await scheduler.triggerFlush({ notifyUser: false, resetBackoff: true });
+      expect(flushCalls).toBe(1);
+      expect(scheduledDelays).toEqual([15_000]);
+
+      // 15s timer fires, still fails -> schedules 30s backoff
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(flushCalls).toBe(2);
+      expect(scheduledDelays).toEqual([15_000, 30_000]);
+
+      // 30s timer fires, sends 1 of 2 items -> resets backoff back to 15s!
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(flushCalls).toBe(3);
+      expect(queued).toBe(1);
+      expect(flushedEvents).toEqual([{ sent: 1, notify: true }]);
+      expect(scheduledDelays).toEqual([15_000, 30_000, 15_000]);
+
+      // Hide app -> cancels pending timer, advancing time does not flush
+      scheduler.setVisible(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(flushCalls).toBe(3);
+
+      // Go offline and become visible -> does not schedule timer while offline
+      offline = true;
+      scheduler.setVisible(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(flushCalls).toBe(3);
+
+      // Back online -> explicit trigger resets backoff and runs immediately (fails -> schedules 15s)
+      offline = false;
+      await scheduler.triggerFlush({ notifyUser: true, resetBackoff: true });
+      expect(flushCalls).toBe(4);
+      expect(scheduledDelays).toEqual([15_000, 30_000, 15_000, 15_000]);
+
+      // Next 15s timer sends final queued item -> queue empty, no more timers scheduled
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(flushCalls).toBe(5);
+      expect(queued).toBe(0);
+      expect(flushedEvents).toEqual([
+        { sent: 1, notify: true },
+        { sent: 1, notify: true },
+      ]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(flushCalls).toBe(5);
+
+      scheduler.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('coalesces a mid-flight triggerFlush into an immediate rerun once current flush settles', async () => {
+    let queued = 1;
+    let callNum = 0;
+    let resolveFirst!: (n: number) => void;
+    const flushedEvents: Array<{ sent: number; notify: boolean }> = [];
+
+    const scheduler = new FeedbackRetryScheduler({
+      getQueuedCount: () => queued,
+      isOffline: () => false,
+      flush: () => {
+        callNum += 1;
+        if (callNum === 1) {
+          return new Promise<number>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        queued = 0;
+        return Promise.resolve(1);
+      },
+      onFlushed: (sent, notify) => {
+        flushedEvents.push({ sent, notify });
+      },
+    });
+
+    const firstPromise = scheduler.triggerFlush({ notifyUser: false, resetBackoff: true });
+    // Online / Feedback-open trigger arrives while first flush is still in flight
+    await scheduler.triggerFlush({ notifyUser: true, resetBackoff: true });
+    expect(callNum).toBe(1);
+
+    // First slow attempt fails with 0 sent -> immediately reruns once and succeeds!
+    resolveFirst(0);
+    const totalSent = await firstPromise;
+    expect(callNum).toBe(2);
+    expect(totalSent).toBe(1);
+    expect(flushedEvents).toEqual([{ sent: 1, notify: true }]);
+    scheduler.destroy();
   });
 });
