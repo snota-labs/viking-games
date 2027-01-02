@@ -11,7 +11,15 @@ import {
   type SeatInput,
 } from '../types.ts';
 import { fjordHockeyGame } from './index.ts';
-import { PADDLE_R, RINK_LEFT, RINK_RIGHT, TARGET_SCORE, type FjordHockeyState } from './model.ts';
+import {
+  PADDLE_R,
+  PUCK_R,
+  RINK_LEFT,
+  RINK_RIGHT,
+  RINK_TOP,
+  TARGET_SCORE,
+  type FjordHockeyState,
+} from './model.ts';
 
 function makeSeats(profiles: readonly [BotProfile, BotProfile]): SeatConfig[] {
   return profiles.map((botProfile, seatIndex) => {
@@ -266,6 +274,123 @@ describe('Fjord Hockey headless simulation', () => {
 
     expect(sawWhoosh).toBe(true);
     expect(moved).toBe(true);
+  });
+
+  it('launches the puck cleanly on fast shield swipes without embedding or multi-frame jitter', () => {
+    const rng = createRng(901);
+    const seats = makeSeats(['casual', 'casual']);
+    let state = fjordHockeyGame.createInitialState(
+      {
+        seats,
+        seed: 901,
+        durationSec: 50,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as FjordHockeyState;
+
+    state.kickoffTimer = 0;
+    state.paddles[0].x = 180;
+    state.paddles[0].y = ARENA_HEIGHT / 2;
+    state.paddles[0].targetX = 180;
+    state.paddles[0].targetY = ARENA_HEIGHT / 2;
+    state.puck.x = 265;
+    state.puck.y = ARENA_HEIGHT / 2 - 14;
+    state.puck.vx = -220;
+    state.puck.vy = 20;
+
+    // Slam paddle rapidly diagonally across the left half (huge relative drag deltas every tick)
+    const fastSwipe: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      relativeDrag: true,
+      dx: 42,
+      dy: -16,
+    };
+
+    let hitCount = 0;
+    let firstHitTick = -1;
+    let overlapTicksAfterHit = 0;
+    const minDist = PADDLE_R + PUCK_R;
+
+    for (let tick = 0; tick < 24; tick++) {
+      const res = fjordHockeyGame.step(state, FIXED_DT, [fastSwipe, createIdleSeatInput(1)], rng);
+      state = res.state as FjordHockeyState;
+      const dist = Math.hypot(
+        state.puck.x - state.paddles[0].x,
+        state.puck.y - state.paddles[0].y,
+      );
+      if (res.events.some((e) => e.type === 'hit')) {
+        hitCount += 1;
+        if (firstHitTick < 0) firstHitTick = tick;
+      }
+      if (firstHitTick >= 0 && tick > firstHitTick && dist < minDist - 0.5) {
+        overlapTicksAfterHit += 1;
+      }
+    }
+
+    expect(firstHitTick).toBeGreaterThanOrEqual(0);
+    // Crisp single launch without multi-frame jitter re-hits
+    expect(hitCount).toBe(1);
+    expect(overlapTicksAfterHit).toBe(0);
+    expect(state.puck.vx).toBeGreaterThan(450);
+  });
+
+  it('pops the puck cleanly out when slammed against a rink board without trapping inside the shield', () => {
+    const rng = createRng(902);
+    const seats = makeSeats(['casual', 'casual']);
+    let state = fjordHockeyGame.createInitialState(
+      {
+        seats,
+        seed: 902,
+        durationSec: 50,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as FjordHockeyState;
+
+    // Place puck flush against the top board and slam paddle directly upward into it
+    state.kickoffTimer = 0;
+    state.puck.x = 290;
+    state.puck.y = RINK_TOP + PUCK_R + 1;
+    state.puck.vx = 0;
+    state.puck.vy = 0;
+    state.paddles[0].x = 290;
+    state.paddles[0].y = RINK_TOP + PUCK_R + PADDLE_R + 12;
+    state.paddles[0].targetX = 290;
+    state.paddles[0].targetY = state.paddles[0].y;
+
+    const slamUp: SeatInput = {
+      ...createIdleSeatInput(0),
+      pressed: true,
+      pointerActive: true,
+      relativeDrag: true,
+      dx: 0,
+      dy: -40,
+    };
+
+    const minDist = PADDLE_R + PUCK_R;
+    let stuckCount = 0;
+    for (let tick = 0; tick < 18; tick++) {
+      const res = fjordHockeyGame.step(state, FIXED_DT, [slamUp, createIdleSeatInput(1)], rng);
+      state = res.state as FjordHockeyState;
+      const dist = Math.hypot(
+        state.puck.x - state.paddles[0].x,
+        state.puck.y - state.paddles[0].y,
+      );
+      if (dist < minDist - 1) {
+        stuckCount += 1;
+      }
+    }
+
+    expect(stuckCount).toBe(0);
+    expect(Math.hypot(state.puck.vx, state.puck.vy)).toBeGreaterThan(260);
+    expect(
+      Math.hypot(state.puck.x - state.paddles[0].x, state.puck.y - state.paddles[0].y),
+    ).toBeGreaterThan(minDist + 4);
   });
 
   it(

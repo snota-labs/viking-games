@@ -2,12 +2,14 @@ import { getCardArtUrl } from '../art/cardArt.ts';
 import { NORSE_ART } from '../art/index.ts';
 import type { AnyMiniGame, GameId } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
+import { applyFeedbackPendingDot } from './feedbackModal.ts';
 
 export interface HubViewState {
   games: readonly AnyMiniGame[];
   selectedHumans: number;
   muted: boolean;
   canStartCup: boolean;
+  queuedFeedbackCount: number;
 }
 
 export interface HubHandlers {
@@ -62,6 +64,7 @@ export function renderHubView(
   feedbackBtn.className = 'vg-icon-btn';
   feedbackBtn.dataset.action = 'open-feedback';
   feedbackBtn.textContent = `💬 ${i18n.t('feedbackButton')}`;
+  applyFeedbackPendingDot(feedbackBtn, state.queuedFeedbackCount, i18n);
   feedbackBtn.addEventListener('click', () => handlers.onOpenFeedback());
 
   controls.append(muteBtn, feedbackBtn);

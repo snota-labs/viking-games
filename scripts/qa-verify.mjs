@@ -703,7 +703,11 @@ async function run() {
     validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
     await checkViewportIntegrity(page, 'Post-Hub-Feedback scroll reset');
 
-    // Simulate offline network disconnect: feedback queues locally and auto-flushes on `online`
+    // Simulate offline network disconnect: feedback queues locally, shows pending red dot, and auto-flushes on `online`
+    assert(
+      (await page.locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]').count()) === 0,
+      'Hub Feedback button must not show pending dot when queue is empty',
+    );
     feedbackPosts = [];
     feedbackRouteMode = 'abort';
     allowExpectedFeedbackFaultConsole = true;
@@ -713,12 +717,22 @@ async function run() {
     await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
     allowExpectedFeedbackFaultConsole = false;
     assert(feedbackPosts.length === 0, 'Offline feedback should queue locally without hitting server');
+    await page
+      .locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]')
+      .waitFor({ state: 'visible', timeout: 2000 });
+    if (opts.screenshots) {
+      await page.screenshot({ path: path.join(opts.outDir, 'hub-pending-feedback-portrait.png') });
+    }
     feedbackRouteMode = 'ok';
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.waitForTimeout(350);
     assert(
       feedbackPosts.length === 1,
       `Expected queued offline feedback to auto-flush on online event, got ${feedbackPosts.length}`,
+    );
+    assert(
+      (await page.locator('[data-action="open-feedback"] [data-role="feedback-pending-dot"]').count()) === 0,
+      'Pending feedback dot must clear immediately after offline queue flushes',
     );
     validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
 

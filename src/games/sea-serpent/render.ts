@@ -700,17 +700,6 @@ function drawSerpent(
   ctx.save();
   ctx.translate(serpent.x, serpent.y);
 
-  // Human player tracking halo so kids always spot their own serpent(s) instantly (1P & 2P)
-  if (serpent.isHuman) {
-    ctx.beginPath();
-    ctx.arc(0, 0, HEAD_RADIUS + 8.5, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 247, 230, 0.86)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
   ctx.rotate(serpent.angle);
   const chompScale = serpent.chompTimer > 0 ? 1 + Math.sin((serpent.chompTimer / 0.22) * Math.PI) * 0.16 : 1;
   ctx.scale(chompScale, chompScale);
@@ -762,19 +751,90 @@ function drawSerpent(
 
   ctx.restore();
 
-  // Shimmering invulnerability bubble after respawn
+  // Temporary spawn/respawn grace arcs that visibly wind down and vanish as invulnTimer expires
   if (serpent.invulnTimer > 0) {
+    const frac = Math.max(0, Math.min(1, serpent.invulnTimer / 1.25));
+    const arcSpan = Math.PI * 0.62 * frac;
+    const spin = timeSec * 4.2 + serpent.seatIndex * 1.1;
+    const ringR = HEAD_RADIUS + 10.5;
     ctx.save();
     ctx.translate(serpent.x, serpent.y);
-    ctx.beginPath();
-    ctx.arc(0, 0, HEAD_RADIUS + 11, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(221, 243, 252, 0.28)';
-    ctx.fill();
+    ctx.globalAlpha = Math.min(0.88, 0.25 + frac * 0.7);
     ctx.strokeStyle = PALETTE.glacierLight;
     ctx.lineWidth = 3;
-    ctx.stroke();
+    ctx.lineCap = 'round';
+    for (const baseAng of [spin, spin + Math.PI]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, baseAng, baseAng + arcSpan);
+      ctx.stroke();
+
+      // Tiny frost glint on the leading tip of each shrinking grace arc
+      const tipX = Math.cos(baseAng + arcSpan) * ringR;
+      const tipY = Math.sin(baseAng + arcSpan) * ringR;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 2.4 * Math.max(0.5, frac), 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+    }
     ctx.restore();
   }
+
+  ctx.restore();
+}
+
+/**
+ * Unmistakable screen-upright overhead player marker (▼) so kids always spot their own
+ * serpent without confusing a circular ring around the head for a shield or bubble power-up.
+ */
+function drawHumanPlayerMarker(
+  ctx: CanvasRenderingContext2D,
+  serpent: SerpentEntity,
+  timeSec: number,
+  rotatedArena: boolean,
+): void {
+  if (serpent.respawnTimer > 0) return;
+  const spec = getVikingSpec(serpent.seatIndex);
+  const bob = Math.sin(timeSec * 5.2 + serpent.seatIndex * 1.3) * 2.4;
+  const tipY = -(HEAD_RADIUS + 10 + bob);
+  const topY = tipY - 11;
+  const halfW = 8.5;
+
+  ctx.save();
+  ctx.translate(serpent.x, serpent.y);
+  if (rotatedArena) {
+    ctx.rotate(Math.PI / 2);
+  }
+
+  // Soft drop shadow for clean figure-ground contrast on sunlit fjord water
+  ctx.beginPath();
+  ctx.moveTo(0, tipY + 2.2);
+  ctx.lineTo(-halfW, topY + 2.2);
+  ctx.lineTo(halfW, topY + 2.2);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(20, 28, 46, 0.34)';
+  ctx.fill();
+
+  // Crisp seat-colored downward pointer triangle
+  ctx.beginPath();
+  ctx.moveTo(0, tipY);
+  ctx.lineTo(-halfW, topY);
+  ctx.lineTo(halfW, topY);
+  ctx.closePath();
+  ctx.fillStyle = spec.color;
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Bright parchment inner specular chevron for instant visibility on any water tone
+  ctx.beginPath();
+  ctx.moveTo(0, tipY - 3.2);
+  ctx.lineTo(-halfW * 0.45, topY + 2.4);
+  ctx.lineTo(halfW * 0.45, topY + 2.4);
+  ctx.closePath();
+  ctx.fillStyle = PALETTE.parchment;
+  ctx.fill();
 
   ctx.restore();
 }
@@ -846,6 +906,17 @@ export function renderSeaSerpent(
   // Draw AI serpents first, Player 0 (P1) on top so player always stays clearly visible
   for (let i = state.serpents.length - 1; i >= 0; i--) {
     drawSerpent(ctx, state.serpents[i]!, view.timeSec, art);
+  }
+
+  // Overhead upright player pointer (▼) for human serpents (always on vs bots; kickoff intro in 4P)
+  const hasBots = state.serpents.some((s) => !s.isHuman);
+  if (hasBots || state.elapsedSec < 3.5) {
+    for (let i = state.serpents.length - 1; i >= 0; i--) {
+      const s = state.serpents[i]!;
+      if (s.isHuman) {
+        drawHumanPlayerMarker(ctx, s, view.timeSec, view.rotatedArena);
+      }
+    }
   }
 
   // Subtle floating joystick indicator while touching directly on the water

@@ -56,6 +56,7 @@ export const en = {
   game_sled_dash_name: 'Sled Dash',
   game_sled_dash_desc: 'Hop over sheep & scoop golden berries',
   feedbackButton: 'Feedback',
+  feedbackPendingAria: 'Feedback (unsent saved)',
   feedbackTitle: 'Send Feedback',
   feedbackSubtitle: 'Share a bug, idea, or anything on your mind (no personal info).',
   feedbackPlaceholder: 'Write your feedback here...',

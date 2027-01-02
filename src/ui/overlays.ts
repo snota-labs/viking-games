@@ -2,6 +2,7 @@ import type { CupRoundHistoryEntry } from '../app/cup.ts';
 import { getVikingSpec } from '../art/index.ts';
 import type { AnyMiniGame, RoundResult, SeatConfig } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
+import { applyFeedbackPendingDot } from './feedbackModal.ts';
 
 export function renderHintOverlay(
   container: HTMLElement,
@@ -80,6 +81,7 @@ export function renderPauseOverlay(
   opts: {
     gameTitle: string;
     muted: boolean;
+    queuedFeedbackCount?: number;
     i18n: I18n;
     onResume(): void;
     onRestart(): void;
@@ -133,6 +135,7 @@ export function renderPauseOverlay(
   feedbackBtn.className = 'vg-btn vg-btn-secondary';
   feedbackBtn.dataset.action = 'open-feedback';
   feedbackBtn.textContent = `💬 ${i18n.t('feedbackButton')}`;
+  applyFeedbackPendingDot(feedbackBtn, opts.queuedFeedbackCount ?? 0, i18n);
   feedbackBtn.addEventListener('click', () => opts.onFeedback());
 
   const homeBtn = document.createElement('button');
@@ -154,6 +157,7 @@ export function renderPodiumOverlay(
   opts: {
     gameTitle: string;
     scoreUnit?: 'points' | 'wins' | 'goals';
+    queuedFeedbackCount?: number;
     seats: readonly SeatConfig[];
     result: RoundResult;
     cup: {
@@ -379,6 +383,7 @@ export function renderPodiumOverlay(
   feedbackBtn.className = 'vg-btn vg-btn-secondary';
   feedbackBtn.dataset.action = 'open-feedback';
   feedbackBtn.textContent = `💬 ${i18n.t('feedbackButton')}`;
+  applyFeedbackPendingDot(feedbackBtn, opts.queuedFeedbackCount ?? 0, i18n);
   feedbackBtn.addEventListener('click', () => opts.onFeedback());
 
   const homeBtn = document.createElement('button');

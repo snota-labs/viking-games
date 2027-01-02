@@ -58,6 +58,7 @@ export const nb: Record<I18nKey, string> = {
   game_sled_dash_name: 'Kjelkeløp',
   game_sled_dash_desc: 'Hopp over sauer og fang gylne bær',
   feedbackButton: 'Tilbakemelding',
+  feedbackPendingAria: 'Tilbakemelding (venter på sending)',
   feedbackTitle: 'Send tilbakemelding',
   feedbackSubtitle: 'Del en idé, feil eller hva du tenker (ingen personinfo).',
   feedbackPlaceholder: 'Skriv tilbakemeldingen din her...',
