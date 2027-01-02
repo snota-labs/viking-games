@@ -593,6 +593,16 @@ export class NorseAudioEngine {
         this.playNorseDrum(ctx, event.hand, event.quality, Boolean(event.isBot));
         break;
       }
+      case 'rune-note': {
+        this.playRuneNote(
+          ctx,
+          event.noteIndex,
+          event.phase,
+          Boolean(event.isBot),
+          Boolean(event.clearChord),
+        );
+        break;
+      }
       case 'bonk': {
         this.playBonk(ctx, event.intensity ?? 1);
         break;
@@ -606,6 +616,7 @@ export class NorseAudioEngine {
         break;
       }
       case 'sparkle': {
+        if (event.silentAudio) break;
         const now = ctx.currentTime;
         // Skip redundant sparkle chime when a score chime, horn, or recent sparkle already played
         if (
@@ -887,6 +898,38 @@ export class NorseAudioEngine {
     // Warm bell synth fallback
     this.tone(ctx, clampedHz, clampedHz, 0.19, 'sine', volume * 0.38, delaySec);
     this.tone(ctx, clampedHz * 2, clampedHz * 2, 0.09, 'triangle', volume * 0.08, delaySec);
+  }
+
+  /**
+   * Plays one of four unmistakable warm pentatonic Nordic runestone pitches
+   * (C5, D5, E5, G5) layering acoustic glockenspiel shimmer with a woody harp body.
+   */
+  private playRuneNote(
+    ctx: AudioContext,
+    noteIndex: 0 | 1 | 2 | 3,
+    phase: 'watch' | 'echo',
+    isBot: boolean,
+    clearChord = false,
+  ): void {
+    // Keep bot echo taps silent so human melody recall stays crystal-clear in 1P Cup duels
+    if (isBot && phase === 'echo') return;
+    const RUNE_FREQS_HZ = [523.25, 587.33, 659.25, 783.99] as const;
+    const freqHz = RUNE_FREQS_HZ[noteIndex] ?? 523.25;
+    const chimeVol = phase === 'watch' ? 0.28 : 0.34;
+    const bodyVol = phase === 'watch' ? 0.11 : 0.13;
+
+    this.playChimeNote(ctx, freqHz, chimeVol, 0);
+    // Warm sub-octave wooden harp/marimba resonance so every stone feels deep & musical
+    this.tone(ctx, freqHz * 0.5, freqHz * 0.5, 0.24, 'triangle', bodyVol, 0);
+
+    // On full sequence clear, follow the final pure note with a staggered C-major pentatonic harmony chord
+    if (clearChord) {
+      this.lastScoreChimeSec = ctx.currentTime;
+      this.playChimeNote(ctx, 523.25, 0.22, 0.11);
+      this.playChimeNote(ctx, 659.25, 0.24, 0.18);
+      this.playChimeNote(ctx, 783.99, 0.26, 0.25);
+      this.playChimeNote(ctx, 1046.5, 0.24, 0.32);
+    }
   }
 
   /**

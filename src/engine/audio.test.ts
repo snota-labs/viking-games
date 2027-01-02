@@ -404,4 +404,30 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
     await Promise.resolve();
     expect(engine.getActiveAmbientScene()).toBe('none');
   });
+
+  it('plays distinct pitched pentatonic rune-note chimes, staggered C-major clear chord, and respects silentAudio on sparkle', () => {
+    const engine = new NorseAudioEngine();
+    const mock = createMockAudioContext();
+    const chime = { duration: 0.62 } as AudioBuffer;
+    engine.setSfxBuffersForTest({ chime }, mock.ctx);
+
+    engine.playEvent({ type: 'rune-note', noteIndex: 0, phase: 'watch' });
+    engine.playEvent({ type: 'rune-note', noteIndex: 3, phase: 'echo', seatIndex: 0, isBot: false });
+    engine.playEvent({ type: 'rune-note', noteIndex: 2, phase: 'echo', seatIndex: 1, isBot: true });
+    engine.playEvent({ type: 'sparkle', x: 500, y: 300, silentAudio: true });
+
+    expect(mock.bufferPlays).toHaveLength(2);
+    expect(mock.bufferPlays[0]!.playbackRate).toBeLessThan(mock.bufferPlays[1]!.playbackRate);
+
+    // Final completed note emits a 4-note C-major pentatonic clear arpeggio after the note
+    engine.playEvent({
+      type: 'rune-note',
+      noteIndex: 1,
+      phase: 'echo',
+      seatIndex: 0,
+      isBot: false,
+      clearChord: true,
+    });
+    expect(mock.bufferPlays).toHaveLength(7);
+  });
 });

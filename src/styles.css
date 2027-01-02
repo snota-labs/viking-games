@@ -321,7 +321,8 @@ body {
   margin: 0 auto;
 }
 
-.vg-game-grid[data-count='7'] .vg-game-card:last-child {
+.vg-game-grid[data-count='7'] .vg-game-card:last-child,
+.vg-game-grid[data-count='10'] .vg-game-card:last-child {
   grid-column: 2;
 }
 

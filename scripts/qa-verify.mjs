@@ -35,6 +35,7 @@ const ALL_GAMES = [
   'sled-dash',
   'rune-run',
   'puffin-pop',
+  'rune-echo',
 ];
 const ALL_LOCALES = ['en', 'nb', 'de'];
 
@@ -67,7 +68,14 @@ function parseArgs(argv) {
     if (arg === '--screenshots') {
       opts.screenshots = true;
     } else if (arg === '--filmstrip') {
-      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash', 'rune-run', 'puffin-pop'];
+      opts.filmstripGames = [
+        'longboat-drums',
+        'shield-bash',
+        'sled-dash',
+        'rune-run',
+        'puffin-pop',
+        'rune-echo',
+      ];
     } else if (arg.startsWith('--filmstrip=')) {
       opts.filmstripGames = arg
         .slice('--filmstrip='.length)
@@ -436,8 +444,8 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
   await page.locator(`[data-game-id="${gameId}"]`).click();
   await page.evaluate(() => window.__VIKING_TEST__?.skipHint());
 
-  // Warm up into lively gameplay (short warmup for shield-bash so P1 starts alive & stationary on frame 0)
-  const warmupFrames = gameId === 'shield-bash' ? 20 : 90;
+  // Warm up into lively gameplay (short warmup for shield-bash & rune-echo so frame 0 captures Watch/poise)
+  const warmupFrames = gameId === 'shield-bash' || gameId === 'rune-echo' ? 20 : 90;
   await page.evaluate((n) => window.__VIKING_TEST__?.stepFrames(n), warmupFrames);
 
   const frameStep =
@@ -445,7 +453,9 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
       ? 8
       : gameId === 'sled-dash' || gameId === 'rune-run' || gameId === 'puffin-pop'
         ? 10
-        : 16;
+        : gameId === 'rune-echo'
+          ? 20
+          : 16;
   const frameB64s = [];
   const holdPad =
     gameId === 'sled-dash' || gameId === 'shield-bash'
@@ -488,6 +498,14 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
       } else if (i === 4) {
         await page.mouse.click(82, 326);
         await page.mouse.click(308, 538);
+      }
+    } else if (gameId === 'rune-echo') {
+      // With seed=4242, Wave 1 sequence is [2 (bottom-left Pine), 1 (top-right Wave)].
+      // Frames 0-2 capture Watch notes + Aurora Firefly; frame 3 enters Echo; frames 4-5 tap [2, 1] for Clear!
+      if (i === 4) {
+        await page.mouse.click(110, 520);
+      } else if (i === 5) {
+        await page.mouse.click(280, 355);
       }
     }
     if (i > 0) {
@@ -673,8 +691,8 @@ async function run() {
       });
     });
     assert(
-      cardArtStatus.length === 9,
-      `Expected 9 illustrated Hub card images, got ${cardArtStatus.length}`,
+      cardArtStatus.length === 10,
+      `Expected 10 illustrated Hub card images, got ${cardArtStatus.length}`,
     );
     for (const [idx, st] of cardArtStatus.entries()) {
       assert(
@@ -683,13 +701,13 @@ async function run() {
       );
     }
 
-    // Verify player-count filtering on Hub: 1P => 9 cards, 2P => 8 cards, 3P/4P => 6 cards
+    // Verify player-count filtering on Hub: 1P => 10 cards, 2P => 9 cards, 3P/4P => 6 cards
     for (const [players, expectedCards] of [
-      [1, 9],
-      [2, 8],
+      [1, 10],
+      [2, 9],
       [3, 6],
       [4, 6],
-      [1, 9],
+      [1, 10],
     ]) {
       await page.locator(`[data-players="${players}"]`).click();
       const count = await page.locator('.vg-game-card').count();
@@ -884,6 +902,28 @@ async function run() {
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(2));
         }
         await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
+      } else if (gameId === 'rune-echo') {
+        // Step past Wave 1 Watch into Echo, then probe the 4 runestone quadrants until at least 1 note scores
+        // so 1P Quick Play Solo Personal Best triggers cleanly on Podium & Hub!
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(45));
+        const stoneCoords = [
+          [110, 355],
+          [280, 355],
+          [110, 520],
+          [280, 520],
+        ];
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const snapBefore = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+          if ((snapBefore?.scores?.[0] ?? 0) > 0) break;
+          const [sx, sy] = stoneCoords[attempt];
+          await page.mouse.click(sx, sy);
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
+          const snapAfter = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+          if ((snapAfter?.scores?.[0] ?? 0) > 0) break;
+          // If that first tap missed, advance through celebrate + next Wave Watch into next Echo
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(150));
+        }
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
       } else {
         // drag-halves (Fjord Hockey): drag in bottom half
         await page.mouse.move(195, 650);
@@ -961,7 +1001,12 @@ async function run() {
         `${gameId} resume failed`,
       );
 
-      if (gameId === 'sled-dash' || gameId === 'rune-run' || gameId === 'puffin-pop') {
+      if (
+        gameId === 'sled-dash' ||
+        gameId === 'rune-run' ||
+        gameId === 'puffin-pop' ||
+        gameId === 'rune-echo'
+      ) {
         // Verify 1P Quick Play Solo finishes cleanly, records a versioned Personal Best,
         // displays the solo Podium + New Best badge, and surfaces ★ best badge on the 1P Hub card!
         const snapSolo = await page.evaluate(() => window.__VIKING_TEST__?.getState());
@@ -1123,7 +1168,8 @@ async function run() {
       await p2Page.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
       await checkViewportIntegrity(p2Page, `${gameId} 2P portrait 440x956`);
       await checkHudControlGeometry(p2Page, {
-        expectPortrait2P: gameId !== 'fjord-hockey' && gameId !== 'puffin-pop',
+        expectPortrait2P:
+          gameId !== 'fjord-hockey' && gameId !== 'puffin-pop' && gameId !== 'rune-echo',
         label: `${gameId} 2P portrait 440x956`,
       });
       if (opts.screenshots) {
@@ -1223,8 +1269,8 @@ async function run() {
       await ipadPage.screenshot({ path: path.join(opts.outDir, 'hub-landscape-de.png') });
     }
 
-    // 1P iPad landscape check on dedicated 1P Rune Run & 1P Puffin Pop
-    for (const soloLandGame of ['rune-run', 'puffin-pop']) {
+    // 1P iPad landscape check on dedicated 1P Rune Run, Puffin Pop & Rune Echo
+    for (const soloLandGame of ['rune-run', 'puffin-pop', 'rune-echo']) {
       await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8877));
       await ipadPage.locator(`[data-game-id="${soloLandGame}"]`).click();
       await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
@@ -1243,24 +1289,26 @@ async function run() {
       await ipadPage.locator('[data-action="home"]').click();
     }
 
-    // 2P iPad landscape check on Puffin Pop mirrored duel
+    // 2P iPad landscape check on Puffin Pop & Rune Echo mirrored duels
     await ipadPage.locator('[data-players="2"]').click();
-    await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8880));
-    await ipadPage.locator('[data-game-id="puffin-pop"]').click();
-    await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
-    await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
-    await checkViewportIntegrity(ipadPage, 'puffin-pop 2P iPad landscape');
-    await checkHudControlGeometry(ipadPage, {
-      expectPortrait2P: false,
-      label: 'puffin-pop 2P iPad landscape',
-    });
-    if (opts.screenshots) {
-      await ipadPage.screenshot({
-        path: path.join(opts.outDir, 'game-puffin-pop-2p-landscape.png'),
+    for (const duelLandGame of ['puffin-pop', 'rune-echo']) {
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8880));
+      await ipadPage.locator(`[data-game-id="${duelLandGame}"]`).click();
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
+      await checkViewportIntegrity(ipadPage, `${duelLandGame} 2P iPad landscape`);
+      await checkHudControlGeometry(ipadPage, {
+        expectPortrait2P: false,
+        label: `${duelLandGame} 2P iPad landscape`,
       });
+      if (opts.screenshots) {
+        await ipadPage.screenshot({
+          path: path.join(opts.outDir, `game-${duelLandGame}-2p-landscape.png`),
+        });
+      }
+      await ipadPage.locator('[data-action="pause"]').click();
+      await ipadPage.locator('[data-action="home"]').click();
     }
-    await ipadPage.locator('[data-action="pause"]').click();
-    await ipadPage.locator('[data-action="home"]').click();
 
     // 4P iPad check on Sea Serpent, Longboat Drums & Sled Dash
     await ipadPage.locator('[data-players="4"]').click();

@@ -3,6 +3,7 @@ import feastGrabCardUrl from '../assets/cards/feast-grab.webp';
 import fjordHockeyCardUrl from '../assets/cards/fjord-hockey.webp';
 import longboatDrumsCardUrl from '../assets/cards/longboat-drums.webp';
 import puffinPopCardUrl from '../assets/cards/puffin-pop.webp';
+import runeEchoCardUrl from '../assets/cards/rune-echo.webp';
 import runeRunCardUrl from '../assets/cards/rune-run.webp';
 import seaSerpentCardUrl from '../assets/cards/sea-serpent.webp';
 import shieldBashCardUrl from '../assets/cards/shield-bash.webp';
@@ -19,6 +20,7 @@ export const CARD_ART_URLS: Readonly<Record<GameId, string>> = {
   'sled-dash': sledDashCardUrl,
   'rune-run': runeRunCardUrl,
   'puffin-pop': puffinPopCardUrl,
+  'rune-echo': runeEchoCardUrl,
 };
 
 export function getCardArtUrl(gameId: GameId): string {
