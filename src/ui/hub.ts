@@ -1,3 +1,4 @@
+import { getCardArtUrl } from '../art/cardArt.ts';
 import { NORSE_ART } from '../art/index.ts';
 import type { AnyMiniGame, GameId } from '../games/types.ts';
 import type { I18n } from '../i18n/index.ts';
@@ -146,22 +147,47 @@ export function renderHubView(
       card.addEventListener('click', () => handlers.onLaunchGame(game.id));
     }
 
-    // Procedural Canvas thumbnail
+    // Illustrated game banner artwork (with procedural Canvas fallback on load error)
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'vg-card-thumb-wrap';
-    const thumb = document.createElement('canvas');
-    thumb.className = 'vg-card-thumb';
-    thumb.width = 240;
-    thumb.height = 120;
-    const tctx = thumb.getContext('2d');
-    if (tctx) {
-      if (game.renderCardArt) {
-        game.renderCardArt(tctx, thumb.width, thumb.height, NORSE_ART);
-      } else {
-        NORSE_ART.drawFjordBackdrop(tctx, thumb.width, thumb.height, 0);
+    const artUrl = getCardArtUrl(game.id);
+    const mountFallbackCanvas = (): void => {
+      const thumb = document.createElement('canvas');
+      thumb.className = 'vg-card-thumb';
+      thumb.width = 240;
+      thumb.height = 135;
+      const tctx = thumb.getContext('2d');
+      if (tctx) {
+        if (game.renderCardArt) {
+          game.renderCardArt(tctx, thumb.width, thumb.height, NORSE_ART);
+        } else {
+          NORSE_ART.drawFjordBackdrop(tctx, thumb.width, thumb.height, 0);
+        }
       }
+      thumbWrap.prepend(thumb);
+    };
+
+    if (artUrl) {
+      const img = document.createElement('img');
+      img.className = 'vg-card-thumb vg-card-thumb-img';
+      img.src = artUrl;
+      img.alt = '';
+      img.width = 768;
+      img.height = 432;
+      img.decoding = 'async';
+      img.draggable = false;
+      img.addEventListener(
+        'error',
+        () => {
+          img.remove();
+          mountFallbackCanvas();
+        },
+        { once: true },
+      );
+      thumbWrap.appendChild(img);
+    } else {
+      mountFallbackCanvas();
     }
-    thumbWrap.appendChild(thumb);
 
     // Player count badge (highlighted when current Hub player count exceeds game max)
     const playerBadge = document.createElement('span');

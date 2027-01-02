@@ -526,6 +526,7 @@ async function run() {
   const consoleErrors = [];
   const pageErrors = [];
   const failedRequests = [];
+  const loadedDrumWavs = new Set();
   let feedbackPosts = [];
   let browser;
 
@@ -543,8 +544,12 @@ async function run() {
         pageErrors.push(String(err));
       });
       page.on('response', (res) => {
-        if (res.status() >= 400 && !res.url().includes('/api/feedback')) {
-          failedRequests.push(`${res.status()} ${res.url()}`);
+        const url = res.url();
+        if (res.status() === 200 && /drum-.*\.wav($|\?)/.test(url)) {
+          loadedDrumWavs.add(url.split('/').pop() ?? url);
+        }
+        if (res.status() >= 400 && !url.includes('/api/feedback')) {
+          failedRequests.push(`${res.status()} ${url}`);
         }
       });
     };
@@ -576,6 +581,29 @@ async function run() {
 
     await page.goto(`${baseUrl}?lang=en`, { waitUntil: 'networkidle' });
     await checkViewportIntegrity(page, 'Hub portrait 390x844 en');
+
+    // Verify all 6 illustrated Hub card banners decoded cleanly with crisp 16:9 dimensions
+    const cardArtStatus = await page.evaluate(() => {
+      const imgs = Array.from(document.querySelectorAll('.vg-card-thumb-img'));
+      return imgs.map((el) => {
+        const img = el;
+        return {
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+        };
+      });
+    });
+    assert(
+      cardArtStatus.length === 6,
+      `Expected 6 illustrated Hub card images, got ${cardArtStatus.length}`,
+    );
+    for (const [idx, st] of cardArtStatus.entries()) {
+      assert(
+        st.complete && st.naturalWidth >= 700 && st.naturalHeight >= 400,
+        `Hub card image #${idx} failed to load cleanly: ${JSON.stringify(st)}`,
+      );
+    }
 
     // Verify player-count filtering on Hub: 1P/2P => 6 cards, 3P/4P => 5 cards
     for (const [players, expectedCards] of [
@@ -666,15 +694,36 @@ async function run() {
             'longboat-drums canvas tap outside drum must activate .is-pressed on the drum pad',
           );
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
+          // Observe transient 180ms .is-release-strike synchronously via MutationObserver to avoid IPC timing jitter
+          await pad.evaluate((el) => {
+            const win = window;
+            win.__vgSawReleaseStrike = el.classList.contains('is-release-strike');
+            const obs = new MutationObserver(() => {
+              if (el.classList.contains('is-release-strike')) {
+                win.__vgSawReleaseStrike = true;
+              }
+            });
+            obs.observe(el, { attributes: true, attributeFilter: ['class'] });
+            win.__vgReleaseStrikeObs = obs;
+          });
           await page.mouse.up();
-          const releaseDuringCanvasTap = await pad.evaluate((el) =>
-            el.classList.contains('is-release-strike'),
-          );
+          const releaseDuringCanvasTap = await pad.evaluate((el) => {
+            const win = window;
+            const saw = Boolean(win.__vgSawReleaseStrike || el.classList.contains('is-release-strike'));
+            win.__vgReleaseStrikeObs?.disconnect();
+            delete win.__vgReleaseStrikeObs;
+            delete win.__vgSawReleaseStrike;
+            return saw;
+          });
           assert(
             releaseDuringCanvasTap,
             'longboat-drums canvas release outside drum must trigger .is-release-strike on the drum pad',
           );
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
+          assert(
+            loadedDrumWavs.size >= 6,
+            `Expected all 6 CC0 acoustic drum WAV samples to load with HTTP 200, got ${loadedDrumWavs.size}`,
+          );
         }
       } else if ((await joy.count()) > 0) {
         const box = await joy.boundingBox();
