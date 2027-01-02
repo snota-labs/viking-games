@@ -14,7 +14,8 @@ export type RealGameId =
   | 'axe-toss'
   | 'sled-dash'
   | 'rune-run'
-  | 'puffin-pop';
+  | 'puffin-pop'
+  | 'rune-echo';
 
 export type GameId = RealGameId;
 
@@ -143,7 +144,22 @@ export type GameEvent =
       silentHaptics?: boolean;
     }
   | { type: 'snow'; x: number; y: number; count?: number }
-  | { type: 'sparkle'; x: number; y: number; color?: string; count?: number }
+  | {
+      type: 'sparkle';
+      x: number;
+      y: number;
+      color?: string;
+      count?: number;
+      silentAudio?: boolean;
+    }
+  | {
+      type: 'rune-note';
+      noteIndex: 0 | 1 | 2 | 3;
+      phase: 'watch' | 'echo';
+      seatIndex?: number;
+      isBot?: boolean;
+      clearChord?: boolean;
+    }
   | { type: 'frenzy_start' }
   | { type: 'countdown'; secondsLeft: number }
   | { type: 'horn'; kind: 'start' | 'finish' | 'goal' }

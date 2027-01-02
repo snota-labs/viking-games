@@ -220,4 +220,33 @@ describe('NorseHapticsEngine', () => {
     expect(() => h.engine.playPodiumCelebration(true)).not.toThrow();
     expect(h.calls[h.calls.length - 1]).toEqual({ kind: 'notification', arg: 'success' });
   });
+
+  it('fires selection haptic on human rune-note echo taps while staying silent on watch phase and bot echoes', async () => {
+    const h = createHarness(true);
+    const humans = new Set([0]);
+
+    h.engine.handleEvents([{ type: 'rune-note', noteIndex: 0, phase: 'watch' }], humans);
+    h.engine.handleEvents(
+      [{ type: 'rune-note', noteIndex: 1, phase: 'echo', seatIndex: 1, isBot: true }],
+      humans,
+    );
+    expect(h.calls).toHaveLength(0);
+
+    h.engine.handleEvents(
+      [{ type: 'rune-note', noteIndex: 2, phase: 'echo', seatIndex: 0, isBot: false }],
+      humans,
+    );
+    await Promise.resolve();
+    expect(h.calls).toEqual([
+      { kind: 'selectionStart' },
+      { kind: 'selectionChanged' },
+    ]);
+
+    h.advance(120);
+    h.engine.handleEvents(
+      [{ type: 'rune-note', noteIndex: 3, phase: 'echo', seatIndex: 0, isBot: false, clearChord: true }],
+      humans,
+    );
+    expect(h.calls[h.calls.length - 1]).toEqual({ kind: 'notification', arg: 'success' });
+  });
 });

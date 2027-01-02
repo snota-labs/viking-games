@@ -71,6 +71,7 @@ const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
   'sled-dash': '#276FAF',
   'rune-run': '#268BB6',
   'puffin-pop': '#2B7CC2',
+  'rune-echo': '#22599A',
 };
 
 const GAME_AMBIENT_SCENE: Readonly<Record<GameId, AmbientScene>> = {
@@ -83,6 +84,7 @@ const GAME_AMBIENT_SCENE: Readonly<Record<GameId, AmbientScene>> = {
   'sled-dash': 'alpine',
   'rune-run': 'fjord',
   'puffin-pop': 'fjord',
+  'rune-echo': 'alpine',
 };
 
 export class AppController {

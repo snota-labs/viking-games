@@ -81,6 +81,10 @@ function eventHapticPriority(
     case 'drum':
       if (event.isBot || event.quality === 'miss') return 0;
       return event.quality === 'perfect' ? 62 : 55;
+    case 'rune-note':
+      if (event.isBot || event.phase !== 'echo') return 0;
+      if (!involvesHuman(humanSeats, event.seatIndex)) return 0;
+      return event.clearChord ? 80 : 48;
     case 'splash':
       if (event.silentHaptics) return 0;
       return involvesHuman(humanSeats, event.seatIndex, event.involvedSeats) ? 50 : 0;
@@ -229,6 +233,18 @@ export class NorseHapticsEngine {
         this.safeCall(
           this.driver.impact(event.quality === 'perfect' ? 'medium' : 'light'),
         );
+        break;
+      }
+      case 'rune-note': {
+        if (event.isBot || event.phase !== 'echo') return;
+        if (!involvesHuman(humanSeats, event.seatIndex)) return;
+        if (event.clearChord) {
+          if (!this.canFire('score', 75)) return;
+          this.safeCall(this.driver.notification('success'));
+          return;
+        }
+        if (!this.canFire('rune-note', 48)) return;
+        this.fireSelection();
         break;
       }
       case 'score': {

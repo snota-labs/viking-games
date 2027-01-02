@@ -4,6 +4,7 @@ import { feastGrabGame } from './feast-grab/index.ts';
 import { fjordHockeyGame } from './fjord-hockey/index.ts';
 import { longboatDrumsGame } from './longboat-drums/index.ts';
 import { puffinPopGame } from './puffin-pop/index.ts';
+import { runeEchoGame } from './rune-echo/index.ts';
 import { runeRunGame } from './rune-run/index.ts';
 import { seaSerpentGame } from './sea-serpent/index.ts';
 import { shieldBashGame } from './shield-bash/index.ts';
@@ -11,7 +12,7 @@ import { sledDashGame } from './sled-dash/index.ts';
 import type { AnyMiniGame, GameId } from './types.ts';
 
 /**
- * The 9 core Viking Games mini-games.
+ * The 10 core Viking Games mini-games.
  */
 export const CORE_GAMES: readonly AnyMiniGame[] = [
   seaSerpentGame,
@@ -23,6 +24,7 @@ export const CORE_GAMES: readonly AnyMiniGame[] = [
   sledDashGame,
   runeRunGame,
   puffinPopGame,
+  runeEchoGame,
 ] as const;
 
 export const ALL_GAMES: readonly AnyMiniGame[] = CORE_GAMES;
@@ -34,7 +36,7 @@ export function getGameById(id: GameId): AnyMiniGame | undefined {
 }
 
 /**
- * Returns the 9 Viking Games mini-games displayed on the Hub.
+ * Returns the 10 Viking Games mini-games displayed on the Hub.
  */
 export function getHubGames(): readonly AnyMiniGame[] {
   return CORE_GAMES;
