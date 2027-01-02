@@ -267,4 +267,71 @@ describe('Feedback API contract (ops/collector.py)', () => {
     expect(getQueuedFeedbackCount(partialQuotaStore, 13_000)).toBe(1);
     expect(readQueuedFeedback(partialQuotaStore, 13_000)[0]!.payload.message).toBe('Newer entry');
   });
+
+  it('persists each delivered item immediately and preserves concurrent enqueues during flush', async () => {
+    const store = createMemoryStorage();
+    enqueueFeedback(
+      buildFeedbackPayload({
+        category: 'other',
+        message: 'Queued 1',
+        context: { screen: 'podium' },
+        screenshotPngB64: '',
+      }),
+      store,
+      20_000,
+    );
+    enqueueFeedback(
+      buildFeedbackPayload({
+        category: 'other',
+        message: 'Queued 2',
+        context: { screen: 'hub' },
+        screenshotPngB64: '',
+      }),
+      store,
+      21_000,
+    );
+
+    const observedCountsDuringFlush: number[] = [];
+    let callIdx = 0;
+    const stepFetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      callIdx += 1;
+      // Wire payload must never leak internal queue ids
+      const wire = JSON.parse(String(init.body)) as Record<string, unknown>;
+      expect(Object.keys(wire).sort()).toEqual([
+        'category',
+        'context',
+        'message',
+        'screenshot_png_b64',
+      ]);
+
+      if (callIdx === 1) {
+        // Simulate user queueing a 3rd note while item 1 is still in flight
+        enqueueFeedback(
+          buildFeedbackPayload({
+            category: 'other',
+            message: 'Concurrent 3',
+            context: { screen: 'paused' },
+            screenshotPngB64: '',
+          }),
+          store,
+          22_000,
+        );
+        return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
+      }
+      // Before item 2 even resolves, item 1 must already be removed from storage!
+      observedCountsDuringFlush.push(getQueuedFeedbackCount(store, 23_000));
+      return Promise.reject(new TypeError('offline mid-flush'));
+    });
+
+    const sent = await flushFeedbackQueue({
+      fetchImpl: stepFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 23_000,
+    });
+    expect(sent).toBe(1);
+    // When call 2 started, Queued 1 was already removed, leaving Queued 2 + Concurrent 3
+    expect(observedCountsDuringFlush).toEqual([2]);
+    const remaining = readQueuedFeedback(store, 24_000).map((e) => e.payload.message);
+    expect(remaining).toEqual(['Queued 2', 'Concurrent 3']);
+  });
 });

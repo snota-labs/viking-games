@@ -11,6 +11,7 @@ export interface FeedbackModalOptions {
   i18n: I18n;
   onSubmitted?(): void;
   onQueued?(): void;
+  onQueueChanged?(): void;
   onAfterError?(): void;
   onClose(): void;
 }
@@ -205,7 +206,12 @@ export function renderFeedbackModal(
 
     void submitFeedbackWithQueue(payload)
       .then((res) => {
-        if (closed) return;
+        if (closed) {
+          if (res.outcome === 'queued' || res.outcome === 'sent') {
+            opts.onQueueChanged?.();
+          }
+          return;
+        }
         if (res.outcome === 'sent') {
           opts.onSubmitted?.();
           handleClose();
