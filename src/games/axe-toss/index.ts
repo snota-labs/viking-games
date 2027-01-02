@@ -495,6 +495,7 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
           type: 'splash',
           x: splashX,
           y: splashY,
+          intensity: 0.7,
           seatIndex: axe.seatIndex,
         });
 

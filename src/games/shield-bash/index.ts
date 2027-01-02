@@ -732,6 +732,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           type: 'splash',
           x: v.x,
           y: v.y,
+          intensity: 1.5,
           involvedSeats:
             v.lastBumpedBy !== null && v.lastBumpedTimer > 0
               ? [v.seatIndex, v.lastBumpedBy]

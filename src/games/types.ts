@@ -139,8 +139,10 @@ export type GameEvent =
       x: number;
       y: number;
       color?: string;
+      intensity?: number;
       seatIndex?: number;
       involvedSeats?: readonly number[];
+      silentAudio?: boolean;
       silentHaptics?: boolean;
     }
   | { type: 'snow'; x: number; y: number; count?: number }
@@ -178,6 +180,7 @@ export interface GameHudState {
   readonly timeLeftSec: number;
   readonly totalDurationSec: number;
   readonly frenzy: boolean;
+  readonly frenzyKind?: 'points' | 'sprint';
   readonly targetScore?: number;
   readonly activeSeats?: readonly boolean[];
 }

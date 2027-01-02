@@ -227,10 +227,13 @@ function drawAlpineBackdrop(
   ctx.lineTo(2400, horizonY(2400));
   ctx.stroke();
 
-  // 5. Parallax snow-dusted Nordic pines lining the tilted upper mountainside crest
-  const treeScroll = (avgDist * 0.28) % 210;
+  const trackScreenScale = state.isSolo ? SLED_SOLO_ZOOM : 1;
+
+  // 5. Parallax snow-dusted Nordic pines lining the tilted upper mountainside crest (behind track -> slower)
+  const bgTreePeriod = 210;
+  const treeScroll = (((avgDist * 0.34 * trackScreenScale) % bgTreePeriod) + bgTreePeriod) % bgTreePeriod;
   for (let i = -3; i <= 10; i++) {
-    const tx = i * 210 - treeScroll;
+    const tx = i * bgTreePeriod - treeScroll;
     drawPineTree(ctx, tx, horizonY(tx) + 8, 0.78 + ((i & 1) * 0.16), '#2E7D52');
     drawPineTree(ctx, tx + 98, horizonY(tx + 98) + 10, 0.62, '#3B8F5E');
   }
@@ -245,46 +248,57 @@ function drawAlpineBackdrop(
     ctx.stroke();
   }
 
-  // 6. Tilted lower foreground snowbanks & pine groves for tall portrait screens
+  // 6. Tilted lower foreground snowbanks & pine groves (closer to camera than track -> strictly faster parallax!)
   const lowerRidgeBase = state.isSolo ? 530 : 624;
   const lowerY = (x: number): number => lowerRidgeBase + (x - 500) * slopeTan;
 
+  const fgPeriod = 260;
+  const fgTreeScroll = (((avgDist * 1.18 * trackScreenScale) % fgPeriod) + fgPeriod) % fgPeriod;
   ctx.fillStyle = '#C4E3F5';
   ctx.beginPath();
-  ctx.moveTo(-900, lowerY(-900));
-  for (let x = -900; x <= 2100; x += 200) {
-    ctx.quadraticCurveTo(x + 100, lowerY(x + 100) - 22, x + 200, lowerY(x + 200));
+  const fgStartX = -4 * fgPeriod - fgTreeScroll;
+  ctx.moveTo(fgStartX, lowerY(fgStartX));
+  for (let i = -4; i <= 10; i++) {
+    const x0 = i * fgPeriod - fgTreeScroll;
+    const xMid = x0 + fgPeriod * 0.5;
+    const x1 = x0 + fgPeriod;
+    ctx.quadraticCurveTo(xMid, lowerY(xMid) - 20, x1, lowerY(x1));
   }
-  ctx.lineTo(2100, 2000);
-  ctx.lineTo(-900, 2000);
+  ctx.lineTo(2800, 2000);
+  ctx.lineTo(-1400, 2000);
   ctx.closePath();
   ctx.fill();
 
-  const fgTreeScroll = (avgDist * 0.48) % 260;
-  for (let i = -3; i <= 9; i++) {
-    const tx = i * 260 - fgTreeScroll;
-    drawPineTree(ctx, tx + 40, lowerY(tx + 40) + 52, 1.05, '#256B45');
-    drawPineTree(ctx, tx + 138, lowerY(tx + 138) + 74, 0.88, '#2E7D52');
+  for (let i = -4; i <= 10; i++) {
+    const tx = i * fgPeriod - fgTreeScroll;
+    drawPineTree(ctx, tx + 44, lowerY(tx + 44) + 52, 1.05, '#256B45');
+    drawPineTree(ctx, tx + 148, lowerY(tx + 148) + 72, 0.9, '#2E7D52');
   }
 
-  // Deeper foreground snowbank
+  // Deeper foreground snowbank (closest layer -> fastest parallax!)
   const deepBase = lowerRidgeBase + 124;
   const deepY = (x: number): number => deepBase + (x - 500) * slopeTan;
+  const deepPeriod = 340;
+  const deepTreeScroll = (((avgDist * 1.42 * trackScreenScale) % deepPeriod) + deepPeriod) % deepPeriod;
+
   ctx.fillStyle = '#ABD3EC';
   ctx.beginPath();
-  ctx.moveTo(-900, deepY(-900));
-  for (let x = -900; x <= 2100; x += 240) {
-    ctx.quadraticCurveTo(x + 120, deepY(x + 120) - 26, x + 240, deepY(x + 240));
+  const deepStartX = -3 * deepPeriod - deepTreeScroll;
+  ctx.moveTo(deepStartX, deepY(deepStartX));
+  for (let i = -3; i <= 9; i++) {
+    const x0 = i * deepPeriod - deepTreeScroll;
+    const xMid = x0 + deepPeriod * 0.5;
+    const x1 = x0 + deepPeriod;
+    ctx.quadraticCurveTo(xMid, deepY(xMid) - 24, x1, deepY(x1));
   }
-  ctx.lineTo(2100, 2000);
-  ctx.lineTo(-900, 2000);
+  ctx.lineTo(2800, 2000);
+  ctx.lineTo(-1400, 2000);
   ctx.closePath();
   ctx.fill();
 
-  const deepTreeScroll = (avgDist * 0.72) % 340;
-  for (let i = -2; i <= 8; i++) {
-    const tx = i * 340 - deepTreeScroll;
-    drawPineTree(ctx, tx + 90, deepY(tx + 90) + 64, 1.25, '#1F5C3B');
+  for (let i = -3; i <= 9; i++) {
+    const tx = i * deepPeriod - deepTreeScroll;
+    drawPineTree(ctx, tx + 96, deepY(tx + 96) + 64, 1.25, '#1F5C3B');
   }
 
   // 7. Crisp drifting winter snowflakes angled subtly with downhill breeze
