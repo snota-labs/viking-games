@@ -34,6 +34,7 @@ const ALL_GAMES = [
   'axe-toss',
   'sled-dash',
   'rune-run',
+  'puffin-pop',
 ];
 const ALL_LOCALES = ['en', 'nb', 'de'];
 
@@ -66,7 +67,7 @@ function parseArgs(argv) {
     if (arg === '--screenshots') {
       opts.screenshots = true;
     } else if (arg === '--filmstrip') {
-      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash', 'rune-run'];
+      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash', 'rune-run', 'puffin-pop'];
     } else if (arg.startsWith('--filmstrip=')) {
       opts.filmstripGames = arg
         .slice('--filmstrip='.length)
@@ -439,7 +440,11 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
   await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(90));
 
   const frameStep =
-    gameId === 'longboat-drums' ? 8 : gameId === 'sled-dash' || gameId === 'rune-run' ? 10 : 16;
+    gameId === 'longboat-drums'
+      ? 8
+      : gameId === 'sled-dash' || gameId === 'rune-run' || gameId === 'puffin-pop'
+        ? 10
+        : 16;
   const frameB64s = [];
   const sledPad = gameId === 'sled-dash' ? page.locator('[data-seat-pad="0"]') : null;
   const sledPadBox = sledPad ? await sledPad.boundingBox() : null;
@@ -461,6 +466,14 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
         await page.locator('[data-lane-action="jump"]').click();
       } else if (i === 4) {
         await page.locator('[data-lane-action="left"]').click();
+      }
+    } else if (gameId === 'puffin-pop') {
+      // Tap across actual 3x3 portrait burrow positions so filmstrip captures pop, catch sparkles & ripples
+      if (i === 2) {
+        await page.mouse.click(195, 432);
+      } else if (i === 4) {
+        await page.mouse.click(82, 326);
+        await page.mouse.click(308, 538);
       }
     }
     if (i > 0) {
@@ -646,8 +659,8 @@ async function run() {
       });
     });
     assert(
-      cardArtStatus.length === 8,
-      `Expected 8 illustrated Hub card images, got ${cardArtStatus.length}`,
+      cardArtStatus.length === 9,
+      `Expected 9 illustrated Hub card images, got ${cardArtStatus.length}`,
     );
     for (const [idx, st] of cardArtStatus.entries()) {
       assert(
@@ -656,13 +669,13 @@ async function run() {
       );
     }
 
-    // Verify player-count filtering on Hub: 1P => 8 cards, 2P => 7 cards, 3P/4P => 6 cards
+    // Verify player-count filtering on Hub: 1P => 9 cards, 2P => 8 cards, 3P/4P => 6 cards
     for (const [players, expectedCards] of [
-      [1, 8],
-      [2, 7],
+      [1, 9],
+      [2, 8],
       [3, 6],
       [4, 6],
-      [1, 8],
+      [1, 9],
     ]) {
       await page.locator(`[data-players="${players}"]`).click();
       const count = await page.locator('.vg-game-card').count();
@@ -845,6 +858,18 @@ async function run() {
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
           await page.mouse.up();
         }
+      } else if (gameId === 'puffin-pop') {
+        // Direct-tap sweep across exact 3x3 portrait burrow centers, stepping 2 frames per row
+        // so MAX_QUEUED_TAP_POINTS (4) never drops a tap even under CPU load
+        const cols = [82, 195, 308];
+        const rows = [326, 432, 538];
+        for (const r of rows) {
+          for (const c of cols) {
+            await page.mouse.click(c, r);
+          }
+          await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(2));
+        }
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
       } else {
         // drag-halves (Fjord Hockey): drag in bottom half
         await page.mouse.move(195, 650);
@@ -922,7 +947,7 @@ async function run() {
         `${gameId} resume failed`,
       );
 
-      if (gameId === 'sled-dash' || gameId === 'rune-run') {
+      if (gameId === 'sled-dash' || gameId === 'rune-run' || gameId === 'puffin-pop') {
         // Verify 1P Quick Play Solo finishes cleanly, records a versioned Personal Best,
         // displays the solo Podium + New Best badge, and surfaces ★ best badge on the 1P Hub card!
         const snapSolo = await page.evaluate(() => window.__VIKING_TEST__?.getState());
@@ -1084,7 +1109,7 @@ async function run() {
       await p2Page.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
       await checkViewportIntegrity(p2Page, `${gameId} 2P portrait 440x956`);
       await checkHudControlGeometry(p2Page, {
-        expectPortrait2P: gameId !== 'fjord-hockey',
+        expectPortrait2P: gameId !== 'fjord-hockey' && gameId !== 'puffin-pop',
         label: `${gameId} 2P portrait 440x956`,
       });
       if (opts.screenshots) {
@@ -1184,19 +1209,40 @@ async function run() {
       await ipadPage.screenshot({ path: path.join(opts.outDir, 'hub-landscape-de.png') });
     }
 
-    // 1P iPad landscape check on dedicated 1P Rune Run
-    await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8877));
-    await ipadPage.locator('[data-game-id="rune-run"]').click();
+    // 1P iPad landscape check on dedicated 1P Rune Run & 1P Puffin Pop
+    for (const soloLandGame of ['rune-run', 'puffin-pop']) {
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8877));
+      await ipadPage.locator(`[data-game-id="${soloLandGame}"]`).click();
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
+      await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
+      await checkViewportIntegrity(ipadPage, `${soloLandGame} 1P iPad landscape`);
+      await checkHudControlGeometry(ipadPage, {
+        expectPortrait2P: false,
+        label: `${soloLandGame} 1P iPad landscape`,
+      });
+      if (opts.screenshots) {
+        await ipadPage.screenshot({
+          path: path.join(opts.outDir, `game-${soloLandGame}-1p-landscape.png`),
+        });
+      }
+      await ipadPage.locator('[data-action="pause"]').click();
+      await ipadPage.locator('[data-action="home"]').click();
+    }
+
+    // 2P iPad landscape check on Puffin Pop mirrored duel
+    await ipadPage.locator('[data-players="2"]').click();
+    await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8880));
+    await ipadPage.locator('[data-game-id="puffin-pop"]').click();
     await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
-    await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
-    await checkViewportIntegrity(ipadPage, 'rune-run 1P iPad landscape');
+    await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(75));
+    await checkViewportIntegrity(ipadPage, 'puffin-pop 2P iPad landscape');
     await checkHudControlGeometry(ipadPage, {
       expectPortrait2P: false,
-      label: 'rune-run 1P iPad landscape',
+      label: 'puffin-pop 2P iPad landscape',
     });
     if (opts.screenshots) {
       await ipadPage.screenshot({
-        path: path.join(opts.outDir, 'game-rune-run-1p-landscape.png'),
+        path: path.join(opts.outDir, 'game-puffin-pop-2p-landscape.png'),
       });
     }
     await ipadPage.locator('[data-action="pause"]').click();

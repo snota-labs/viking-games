@@ -179,6 +179,18 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       expect(mRune.rotatedArena).toBe(false);
       expect(mRune.visibleArena.left).toBeCloseTo(230, 0);
       expect(mRune.visibleArena.right).toBeCloseTo(770, 0);
+
+      // Puffin Pop (tap-targets): upright 3x3 solo zoom for 1 seat, -90° split duel for 2 seats
+      stage390.configureLayout('tap-targets', 1, 'puffin-pop', 1);
+      const mPuffin1 = stage390.getMetrics();
+      expect(mPuffin1.rotatedArena).toBe(false);
+      expect(mPuffin1.visibleArena.left).toBeCloseTo(210, 0);
+      expect(mPuffin1.visibleArena.right).toBeCloseTo(790, 0);
+
+      stage390.configureLayout('tap-targets', 2, 'puffin-pop', 2);
+      const mPuffin2 = stage390.getMetrics();
+      expect(mPuffin2.rotatedArena).toBe(true);
+      expect(mPuffin2.contentRect.y).toBeGreaterThanOrEqual(62);
     } finally {
       g.window = prevWin;
       g.document = prevDoc;

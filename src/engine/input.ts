@@ -16,6 +16,7 @@ const SWIPE_THRESHOLD_PX = 24;
 const TAP_MAX_DIST_PX = 16;
 const TAP_MAX_DURATION_MS = 350;
 const MAX_QUEUED_LANE_STEPS = 2;
+const MAX_QUEUED_TAP_POINTS = 4;
 
 export type LaneAction = 'left' | 'jump' | 'right';
 
@@ -44,6 +45,7 @@ interface SeatTracker {
   accumDy: number;
   relativeDrag: boolean;
   laneQueue: (-1 | 1)[];
+  tapQueue: { x: number; y: number }[];
 }
 
 const ONE_BUTTON_KEYS: readonly (readonly string[])[] = [
@@ -103,6 +105,7 @@ export class InputManager {
       accumDy: 0,
       relativeDrag: false,
       laneQueue: [],
+      tapQueue: [],
     };
   }
 
@@ -153,6 +156,7 @@ export class InputManager {
       s.accumDy = 0;
       s.relativeDrag = false;
       s.laneQueue.length = 0;
+      s.tapQueue.length = 0;
       if (this.inputMode === 'drag-halves') {
         s.x = i === 0 ? ARENA_WIDTH * 0.2 : ARENA_WIDTH * 0.8;
         s.y = ARENA_HEIGHT / 2;
@@ -509,6 +513,31 @@ export class InputManager {
         return;
       }
 
+      if (this.inputMode === 'tap-targets') {
+        const metrics = this.stage.getMetrics();
+        const bounds =
+          !metrics.rotatedArena && metrics.visibleArena
+            ? metrics.visibleArena
+            : { left: 0, right: ARENA_WIDTH, top: 0, bottom: ARENA_HEIGHT };
+        const clampedX = Math.max(bounds.left, Math.min(bounds.right, rawPt.x));
+        const clampedY = Math.max(bounds.top, Math.min(bounds.bottom, rawPt.y));
+        const s = this.seats[seatIndex]!;
+        if (s.tapQueue.length < MAX_QUEUED_TAP_POINTS) {
+          s.tapQueue.push({ x: clampedX, y: clampedY });
+        }
+        this.pointerTypeMap.set(e.pointerId, e.pointerType || 'touch');
+        this.pointerSeatMap.set(e.pointerId, seatIndex);
+        s.activePointerIds.add(e.pointerId);
+        s.x = clampedX;
+        s.y = clampedY;
+        s.originX = clampedX;
+        s.originY = clampedY;
+        s.pressed = true;
+        s.latchedJustPressed = true;
+        s.bufferTimer = PRESS_BUFFER_SEC;
+        return;
+      }
+
       // Lock each drag seat to its primary active pointer so palm/second-finger contact never causes a teleport spike.
       if (this.inputMode !== 'one-button' && this.seats[seatIndex]!.activePointerIds.size > 0) {
         return;
@@ -522,6 +551,7 @@ export class InputManager {
 
     const onCanvasPointerMove = (e: PointerEvent): void => {
       if (!this.active) return;
+      if (this.inputMode === 'tap-targets') return;
 
       if (this.inputMode === 'swipe-lanes') {
         const swipe = this.activeSwipes.get(e.pointerId);
@@ -609,6 +639,10 @@ export class InputManager {
           if (!e.repeat) this.triggerLaneJump(0);
           return;
         }
+        return;
+      }
+
+      if (this.inputMode === 'tap-targets') {
         return;
       }
 
@@ -712,6 +746,12 @@ export class InputManager {
       const idx = top ? (right ? 3 : 2) : right ? 1 : 0;
       return idx < this.humanCount ? idx : null;
     }
+    if (this.inputMode === 'tap-targets') {
+      if (this.humanCount === 1) {
+        return 0;
+      }
+      return arenaX < ARENA_WIDTH / 2 ? 0 : 1;
+    }
     if (this.inputMode === 'drag-halves') {
       if (this.humanCount === 1) {
         return 0;
@@ -812,6 +852,8 @@ export class InputManager {
       const dx = s.accumDx;
       const dy = s.accumDy;
       const laneDelta: -1 | 0 | 1 = s.laneQueue.length > 0 ? (s.laneQueue.shift() ?? 0) : 0;
+      const tapPoints = s.tapQueue.length > 0 ? s.tapQueue.splice(0, s.tapQueue.length) : undefined;
+      const primaryTap = tapPoints?.[0];
 
       if (s.pressed) {
         s.holdSec += dt;
@@ -820,19 +862,20 @@ export class InputManager {
       const snapshot: SeatInput = {
         seatIndex: i,
         pressed: s.pressed,
-        justPressed,
+        justPressed: justPressed || Boolean(primaryTap),
         justReleased,
-        bufferedPress,
+        bufferedPress: bufferedPress || Boolean(primaryTap),
         holdSec: s.holdSec,
         pointerActive: s.activePointerIds.size > 0 || this.hasDirectionKeyForSeat(i),
-        x: s.x,
-        y: s.y,
+        x: primaryTap ? primaryTap.x : s.x,
+        y: primaryTap ? primaryTap.y : s.y,
         originX: s.originX,
         originY: s.originY,
         dx,
         dy,
         relativeDrag: s.relativeDrag,
         laneDelta,
+        tapPoints,
       };
 
       // Clear latched edges & per-step deltas ONLY upon fixed-step consumption
@@ -883,7 +926,13 @@ export class InputManager {
   }
 
   private applyKeyboardDragFallback(dt: number): void {
-    if (this.inputMode === 'one-button' || this.inputMode === 'swipe-lanes') return;
+    if (
+      this.inputMode === 'one-button' ||
+      this.inputMode === 'swipe-lanes' ||
+      this.inputMode === 'tap-targets'
+    ) {
+      return;
+    }
     const step = VIRTUAL_KEY_DRAG_SPEED * dt;
     const rotated = this.stage.getMetrics().rotatedArena;
     const toArenaVec = (sx: number, sy: number): { ax: number; ay: number } =>

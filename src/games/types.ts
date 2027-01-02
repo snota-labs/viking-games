@@ -13,11 +13,17 @@ export type RealGameId =
   | 'feast-grab'
   | 'axe-toss'
   | 'sled-dash'
-  | 'rune-run';
+  | 'rune-run'
+  | 'puffin-pop';
 
 export type GameId = RealGameId;
 
-export type InputMode = 'drag-free' | 'drag-halves' | 'one-button' | 'swipe-lanes';
+export type InputMode =
+  | 'drag-free'
+  | 'drag-halves'
+  | 'one-button'
+  | 'swipe-lanes'
+  | 'tap-targets';
 
 export type ControlGesture =
   | 'drag'
@@ -25,7 +31,8 @@ export type ControlGesture =
   | 'hold-release'
   | 'press-release'
   | 'tap'
-  | 'swipe-lanes';
+  | 'swipe-lanes'
+  | 'tap-targets';
 
 export type BotProfile = 'clumsy' | 'casual' | 'expert';
 
@@ -63,6 +70,8 @@ export interface SeatInput {
   readonly relativeDrag?: boolean;
   /** Discrete lane shift (-1 left, 0 none, +1 right) for swipe-lanes runner games, cleared when consumed. */
   readonly laneDelta?: -1 | 0 | 1;
+  /** Queued direct-tap arena coordinates for multi-finger/rapid tap-targets games, cleared when consumed. */
+  readonly tapPoints?: readonly { readonly x: number; readonly y: number }[];
 }
 
 export function createIdleSeatInput(seatIndex: number): SeatInput {

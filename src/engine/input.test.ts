@@ -701,4 +701,85 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       g.document = prevDoc;
     }
   });
+
+  it('queues multi-finger direct canvas taps per half in tap-targets mode without blocking on resting touches', () => {
+    const mockCanvas = createMockEventTarget();
+    const mockWindow = createMockEventTarget();
+    const mockDocument = {
+      ...createMockEventTarget(),
+      hidden: false,
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWin = g.window;
+    const prevDoc = g.document;
+    g.window = mockWindow;
+    g.document = mockDocument;
+
+    try {
+      const mockStage = {
+        canvas: mockCanvas,
+        getMetrics: () => ({
+          cssWidth: 1000,
+          cssHeight: 620,
+          dpr: 1,
+          layout: 'landscape' as const,
+          rotatedArena: false,
+          arenaRect: { x: 0, y: 0, width: 1000, height: 620, scale: 1 },
+        }),
+        clientToArena: (cx: number, cy: number) => ({ x: cx, y: cy }),
+        clientToArenaUnclamped: (cx: number, cy: number) => ({ x: cx, y: cy }),
+      } as unknown as CanvasStage;
+
+      const input = new InputManager(mockStage);
+      input.configure('tap-targets', 2, true);
+
+      // Simultaneous 2P taps + second-finger tap on Seat 0 while pointer 71 is still down
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 71,
+        pointerType: 'touch',
+        clientX: 150,
+        clientY: 310,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 72,
+        pointerType: 'touch',
+        clientX: 350,
+        clientY: 145,
+        preventDefault() {},
+      });
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 73,
+        pointerType: 'touch',
+        clientX: 840,
+        clientY: 475,
+        preventDefault() {},
+      });
+
+      const step1 = input.consumeStepInputs(2, 1 / 60);
+      expect(step1[0]?.justPressed).toBe(true);
+      expect(step1[0]?.tapPoints).toEqual([
+        { x: 150, y: 310 },
+        { x: 350, y: 145 },
+      ]);
+      expect(step1[1]?.justPressed).toBe(true);
+      expect(step1[1]?.tapPoints).toEqual([{ x: 840, y: 475 }]);
+
+      // Next tick clears queued tapPoints cleanly even while pointers remain held
+      const step2 = input.consumeStepInputs(2, 1 / 60);
+      expect(step2[0]?.justPressed).toBe(false);
+      expect(step2[0]?.tapPoints).toBeUndefined();
+      expect(step2[1]?.justPressed).toBe(false);
+      expect(step2[1]?.tapPoints).toBeUndefined();
+
+      input.destroy();
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+    }
+  });
 });

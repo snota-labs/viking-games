@@ -21,6 +21,7 @@ const VALID_GESTURES = new Set<ControlGesture>([
   'press-release',
   'tap',
   'swipe-lanes',
+  'tap-targets',
 ]);
 
 /**

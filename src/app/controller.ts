@@ -70,6 +70,7 @@ const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
   'axe-toss': '#144372',
   'sled-dash': '#276FAF',
   'rune-run': '#268BB6',
+  'puffin-pop': '#2B7CC2',
 };
 
 const GAME_AMBIENT_SCENE: Readonly<Record<GameId, AmbientScene>> = {
@@ -81,6 +82,7 @@ const GAME_AMBIENT_SCENE: Readonly<Record<GameId, AmbientScene>> = {
   'axe-toss': 'fjord',
   'sled-dash': 'alpine',
   'rune-run': 'fjord',
+  'puffin-pop': 'fjord',
 };
 
 export class AppController {
@@ -529,7 +531,7 @@ export class AppController {
     this.lastSoloBest = null;
     this.fx.clear();
 
-    this.stage.configureLayout(game.inputMode, clampedHumans, game.id);
+    this.stage.configureLayout(game.inputMode, clampedHumans, game.id, totalSeats);
     this.syncChromeBackground(game.id);
     this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
