@@ -288,6 +288,18 @@ jobs:
           plist["CFBundleVersion"] = str(os.environ["BUILD_NUMBER"])
           plist["ITSAppUsesNonExemptEncryption"] = False
           plist["UIRequiresFullScreen"] = True
+          plist["UISupportedInterfaceOrientations"] = [
+              "UIInterfaceOrientationPortrait",
+          ]
+          plist["UISupportedInterfaceOrientations~iphone"] = [
+              "UIInterfaceOrientationPortrait",
+          ]
+          plist["UISupportedInterfaceOrientations~ipad"] = [
+              "UIInterfaceOrientationPortrait",
+              "UIInterfaceOrientationPortraitUpsideDown",
+              "UIInterfaceOrientationLandscapeLeft",
+              "UIInterfaceOrientationLandscapeRight",
+          ]
           with open(plist_path, "wb") as f:
               plistlib.dump(plist, f, fmt=plistlib.FMT_XML, sort_keys=False)
           subprocess.check_call(["plutil", "-lint", plist_path])
