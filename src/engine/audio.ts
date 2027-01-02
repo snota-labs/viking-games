@@ -27,6 +27,16 @@ interface WindowWithWebkitAudio extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+export type AmbientScene = 'none' | 'fjord' | 'alpine' | 'hearth';
+
+interface AmbientGraph {
+  scene: Exclude<AmbientScene, 'none'>;
+  source: AudioBufferSourceNode;
+  lfo: OscillatorNode;
+  masterGain: GainNode;
+  nodes: AudioNode[];
+}
+
 export interface AcousticDrumBuffers {
   left: AudioBuffer[];
   right: AudioBuffer[];
@@ -85,6 +95,9 @@ export class NorseAudioEngine {
   private lastScoreChimeSec = -1;
   private lastHornSec = -1;
   private lastSparkleSec = -1;
+  private desiredAmbientScene: AmbientScene = 'none';
+  private ambientNoiseBuffer: AudioBuffer | null = null;
+  private ambientGraph: AmbientGraph | null = null;
 
   constructor() {
     this.muted = this.loadMuted();
@@ -119,12 +132,17 @@ export class NorseAudioEngine {
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
       if (document.hidden) {
+        this.stopAmbient();
         void this.ctx.suspend().catch(() => {});
       } else if (!this.muted && !this.paused) {
-        void this.ctx.resume().catch(() => {});
+        void this.ctx
+          .resume()
+          .then(() => this.syncAmbient())
+          .catch(() => {});
       }
     });
     window.addEventListener('pagehide', () => {
+      this.stopAmbient();
       if (this.ctx) {
         void this.ctx.suspend().catch(() => {});
       }
@@ -147,9 +165,13 @@ export class NorseAudioEngine {
     }
     if (this.ctx) {
       if (next) {
+        this.stopAmbient();
         void this.ctx.suspend().catch(() => {});
       } else if (!this.paused) {
-        void this.ctx.resume().catch(() => {});
+        void this.ctx
+          .resume()
+          .then(() => this.syncAmbient())
+          .catch(() => {});
       }
     }
     for (const fn of this.listeners) fn(next);
@@ -171,10 +193,27 @@ export class NorseAudioEngine {
     this.paused = paused;
     if (!this.ctx) return;
     if (paused) {
+      this.stopAmbient();
       void this.ctx.suspend().catch(() => {});
     } else if (!this.muted) {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx
+        .resume()
+        .then(() => this.syncAmbient())
+        .catch(() => {});
     }
+  }
+
+  /**
+   * Sets the subtle procedural Nordic ambient soundbed for the current arena
+   * ('fjord' wave hush, 'alpine' snow breeze, 'hearth' feast-hall murmur, or 'none').
+   */
+  setAmbientScene(scene: AmbientScene): void {
+    this.desiredAmbientScene = scene;
+    this.syncAmbient();
+  }
+
+  getActiveAmbientScene(): AmbientScene {
+    return this.ambientGraph?.scene ?? 'none';
   }
 
   /** Must be called synchronously inside a direct user gesture (pointerdown/keydown). */
@@ -194,7 +233,12 @@ export class NorseAudioEngine {
 
     const state = this.ctx.state as WebKitAudioContextState;
     if (!this.muted && !this.paused && (state === 'suspended' || state === 'interrupted')) {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx
+        .resume()
+        .then(() => this.syncAmbient())
+        .catch(() => {});
+    } else {
+      this.syncAmbient();
     }
 
     this.preloadDrumSamples();
@@ -295,11 +339,155 @@ export class NorseAudioEngine {
     return rate;
   }
 
+  private ensureAmbientNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.ambientNoiseBuffer) {
+      return this.ambientNoiseBuffer;
+    }
+    const durationSec = 3.2;
+    const length = Math.max(4096, Math.floor(ctx.sampleRate * durationSec));
+    const fadeLen = Math.min(Math.floor(length * 0.08), Math.floor(ctx.sampleRate * 0.16));
+    const raw = new Float32Array(length + fadeLen);
+
+    // Deterministic warm pink-weighted noise (zero harsh high-frequency hiss)
+    let seed = 0x51a7f3c9;
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < raw.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = (seed / 0xffffffff) * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      raw[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.015) * 2.2));
+    }
+
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    data.set(raw.subarray(fadeLen, fadeLen + length));
+
+    // Crossfade ONLY the tail smoothly into raw[0..fadeLen-1] so the loop wrap
+    // data[length - 1] -> data[0] (raw[fadeLen - 1] -> raw[fadeLen]) is 100% continuous
+    for (let i = 0; i < fadeLen; i++) {
+      const t = (i + 1) / (fadeLen + 1);
+      const tailIdx = length - fadeLen + i;
+      data[tailIdx] = raw[fadeLen + tailIdx]! * (1 - t) + raw[i]! * t;
+    }
+
+    this.ambientNoiseBuffer = buffer;
+    return buffer;
+  }
+
+  private stopAmbient(): void {
+    const graph = this.ambientGraph;
+    if (!graph) return;
+    this.ambientGraph = null;
+    try {
+      graph.source.stop();
+    } catch {
+      // Ignore already-stopped source.
+    }
+    try {
+      graph.lfo.stop();
+    } catch {
+      // Ignore already-stopped oscillator.
+    }
+    for (const node of graph.nodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors in minimal audio contexts.
+      }
+    }
+  }
+
+  private syncAmbient(): void {
+    if (
+      this.muted ||
+      this.paused ||
+      this.desiredAmbientScene === 'none' ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      this.stopAmbient();
+      return;
+    }
+    const ctx = this.readyCtx();
+    if (!ctx) {
+      return;
+    }
+    if (this.ambientGraph?.scene === this.desiredAmbientScene) {
+      return;
+    }
+
+    this.stopAmbient();
+    const scene = this.desiredAmbientScene;
+    const now = ctx.currentTime;
+    const source = ctx.createBufferSource();
+    source.buffer = this.ensureAmbientNoiseBuffer(ctx);
+    source.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    const lfoFilterGain = ctx.createGain();
+    const masterGain = ctx.createGain();
+
+    let targetVol: number;
+    if (scene === 'fjord') {
+      // Soft rhythmic fjord ocean-wave hush breathing every ~6.2s
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(360, now);
+      filter.Q.setValueAtTime(0.65, now);
+      lfo.frequency.setValueAtTime(0.16, now);
+      lfoFilterGain.gain.setValueAtTime(140, now);
+      targetVol = 0.038;
+    } else if (scene === 'alpine') {
+      // Gentle snowy mountain breeze whisper
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(660, now);
+      filter.Q.setValueAtTime(0.9, now);
+      lfo.frequency.setValueAtTime(0.12, now);
+      lfoFilterGain.gain.setValueAtTime(180, now);
+      targetVol = 0.026;
+    } else {
+      // Cozy Norse feast-hall hearth murmur
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(250, now);
+      filter.Q.setValueAtTime(0.75, now);
+      lfo.frequency.setValueAtTime(0.34, now);
+      lfoFilterGain.gain.setValueAtTime(80, now);
+      targetVol = 0.034;
+    }
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(targetVol, now + 0.45);
+
+    source.connect(filter);
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+    lfo.connect(lfoFilterGain);
+    lfoFilterGain.connect(filter.frequency);
+
+    source.start(now);
+    lfo.start(now);
+
+    this.ambientGraph = {
+      scene,
+      source,
+      lfo,
+      masterGain,
+      nodes: [source, filter, lfo, lfoFilterGain, masterGain],
+    };
+  }
+
   private readyCtx(): AudioContext | null {
     if (this.muted || this.paused || !this.ctx) return null;
     const state = this.ctx.state as WebKitAudioContextState;
     if (state === 'suspended' || state === 'interrupted') {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx
+        .resume()
+        .then(() => this.syncAmbient())
+        .catch(() => {});
       return null;
     }
     if (state !== 'running') return null;

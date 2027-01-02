@@ -842,7 +842,13 @@ export const sledDashGame = defineMiniGame<SledDashState>({
             );
             events.push({ type: 'snow', x: arenaFx.x, y: arenaFx.y, count: 10 });
             if (!state.seats[racer.seatIndex]?.isBot) {
-              events.push({ type: 'bonk', x: arenaFx.x, y: arenaFx.y, intensity: 0.78 });
+              events.push({
+                type: 'bonk',
+                x: arenaFx.x,
+                y: arenaFx.y,
+                intensity: 0.78,
+                seatIndex: racer.seatIndex,
+              });
             }
           }
         } else if (passed) {

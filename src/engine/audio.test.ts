@@ -12,6 +12,9 @@ interface RecordedBufferPlay {
   buffer: AudioBuffer | null;
   playbackRate: number;
   startedAt: number | null;
+  loop: boolean;
+  stopped: boolean;
+  disconnected: boolean;
 }
 
 interface RecordedFilter {
@@ -62,7 +65,14 @@ function createMockAudioContext() {
       } as unknown as AudioBuffer;
     },
     createBufferSource() {
-      const record: RecordedBufferPlay = { buffer: null, playbackRate: 1, startedAt: null };
+      const record: RecordedBufferPlay = {
+        buffer: null,
+        playbackRate: 1,
+        startedAt: null,
+        loop: false,
+        stopped: false,
+        disconnected: false,
+      };
       bufferPlays.push(record);
       const rateParam = makeParam(1);
       return {
@@ -71,6 +81,12 @@ function createMockAudioContext() {
         },
         set buffer(b: AudioBuffer | null) {
           record.buffer = b;
+        },
+        get loop() {
+          return record.loop;
+        },
+        set loop(v: boolean) {
+          record.loop = v;
         },
         playbackRate: {
           ...rateParam,
@@ -82,11 +98,14 @@ function createMockAudioContext() {
         connect() {
           return undefined;
         },
+        disconnect() {
+          record.disconnected = true;
+        },
         start(when = 0) {
           record.startedAt = when;
         },
         stop() {
-          return undefined;
+          record.stopped = true;
         },
       };
     },
@@ -96,6 +115,9 @@ function createMockAudioContext() {
         type: 'sine' as OscillatorType,
         frequency: makeParam(440),
         connect() {
+          return undefined;
+        },
+        disconnect() {
           return undefined;
         },
         start() {
@@ -137,6 +159,9 @@ function createMockAudioContext() {
         connect() {
           return undefined;
         },
+        disconnect() {
+          return undefined;
+        },
       };
     },
     createGain() {
@@ -150,8 +175,15 @@ function createMockAudioContext() {
             rec.value = v;
             gainParam.value = v;
           },
+          linearRampToValueAtTime(v: number) {
+            rec.value = v;
+            gainParam.value = v;
+          },
         },
         connect() {
+          return undefined;
+        },
+        disconnect() {
           return undefined;
         },
       };
@@ -321,5 +353,55 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
     (mock.ctx as { currentTime: number }).currentTime += 0.25;
     engine.playEvent({ type: 'sparkle', x: 500, y: 300 });
     expect(mock.bufferPlays.length).toBe(playsAfterFirst + 1);
+  });
+
+  it('starts, switches, pauses, mutes, and cleans up procedural Nordic ambient soundbeds', async () => {
+    const engine = new NorseAudioEngine();
+    const mock = createMockAudioContext();
+    engine.setSfxBuffersForTest({}, mock.ctx);
+
+    expect(engine.getActiveAmbientScene()).toBe('none');
+
+    // Start fjord wave hush: looping noise buffer + LFO + soft lowpass gain <= 0.05
+    engine.setAmbientScene('fjord');
+    expect(engine.getActiveAmbientScene()).toBe('fjord');
+    expect(mock.bufferPlays).toHaveLength(1);
+    expect(mock.bufferPlays[0]?.loop).toBe(true);
+    expect(mock.getOscillatorCount()).toBe(1);
+    expect(mock.filters.some((f) => f.type === 'lowpass' && f.frequency <= 450)).toBe(true);
+    expect(mock.gains.some((g) => g.value > 0 && g.value <= 0.05)).toBe(true);
+
+    // Loop seam must be continuous without duplicating the head slice at the tail
+    const noiseBuf = mock.bufferPlays[0]?.buffer;
+    expect(noiseBuf).not.toBeNull();
+    const samples = noiseBuf!.getChannelData(0);
+    expect(Math.abs(samples[samples.length - 1]! - samples[0]!)).toBeLessThan(0.18);
+    const fadeLen = Math.min(Math.floor(samples.length * 0.08), Math.floor(44100 * 0.16));
+    expect(samples[samples.length - fadeLen]).not.toBe(samples[0]);
+
+    // Switching to alpine breeze stops & disconnects prior fjord source cleanly
+    engine.setAmbientScene('alpine');
+    expect(engine.getActiveAmbientScene()).toBe('alpine');
+    expect(mock.bufferPlays[0]?.stopped).toBe(true);
+    expect(mock.bufferPlays[0]?.disconnected).toBe(true);
+    expect(mock.bufferPlays).toHaveLength(2);
+    expect(mock.filters.some((f) => f.type === 'bandpass')).toBe(true);
+
+    // Pausing stops ambient cleanly; unpausing restores alpine automatically
+    engine.setPaused(true);
+    expect(engine.getActiveAmbientScene()).toBe('none');
+    expect(mock.bufferPlays[1]?.stopped).toBe(true);
+
+    engine.setPaused(false);
+    await Promise.resolve();
+    expect(engine.getActiveAmbientScene()).toBe('alpine');
+
+    // Muting stops ambient; clearing to 'none' keeps it off even after unmuting
+    engine.setMuted(true);
+    expect(engine.getActiveAmbientScene()).toBe('none');
+    engine.setAmbientScene('none');
+    engine.setMuted(false);
+    await Promise.resolve();
+    expect(engine.getActiveAmbientScene()).toBe('none');
   });
 });

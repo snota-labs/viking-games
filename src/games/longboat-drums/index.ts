@@ -507,6 +507,8 @@ function applyDrumStrike(
       type: 'splash',
       x: bx - 10,
       y: laneY + 12,
+      seatIndex: boat.seatIndex,
+      silentHaptics: true,
     });
   }
 
@@ -632,6 +634,8 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
             type: 'splash',
             x: projectFxX(boatWorldX(boat.distance), prev.camX, prev.camSpan) - 12,
             y: laneY + 12,
+            seatIndex: boat.seatIndex,
+            silentHaptics: true,
           });
         } else if (passedBeat > boat.lastHitBeatIndex && passedBeat > boat.lastOverholdBeatIndex) {
           // Missed beat gently breaks streak & relaxes cadence without stalling

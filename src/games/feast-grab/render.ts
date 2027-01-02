@@ -871,6 +871,351 @@ function drawVikingSeats(
   }
 }
 
+function drawPortraitFeastHallDiorama(
+  ctx: CanvasRenderingContext2D,
+  art: NorseArt,
+  view: RenderView,
+  frenzy: boolean,
+  timeSec: number,
+): void {
+  const vis = view.visibleArena;
+  if (!vis) return;
+
+  // Upper portrait Great Hall hearth, woven Scandinavian tapestries & wall lanterns
+  // Rendered strictly when portrait provides generous upper headroom (keeps iPad landscape uncluttered)
+  if (vis.top < -160) {
+    ctx.save();
+
+    const wallBottomY = -46;
+    const gradTopY = Math.min(-480, vis.top - 40);
+    const wallFillTopY = -2400;
+
+    // Rich timber longhouse back wall extending cleanly to top of viewport (zero seam behind HUD/2P pad)
+    const wallGrad = ctx.createLinearGradient(0, gradTopY, 0, wallBottomY);
+    wallGrad.addColorStop(0, '#4E2C16');
+    wallGrad.addColorStop(0.55, '#5E361C');
+    wallGrad.addColorStop(1, '#6D4022');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(-2400, wallFillTopY, 6000, wallBottomY - wallFillTopY);
+
+    // Vertical carved timber wall paneling seams
+    ctx.strokeStyle = 'rgba(34, 18, 10, 0.25)';
+    ctx.lineWidth = 2.2;
+    for (let x = -120; x <= 1120; x += 92) {
+      ctx.beginPath();
+      ctx.moveTo(x, wallFillTopY);
+      ctx.lineTo(x, wallBottomY);
+      ctx.stroke();
+    }
+
+    // Horizontal carved oak wainscoting baseboard beam separating wall and floor
+    ctx.fillStyle = '#4B2A15';
+    ctx.fillRect(-1200, wallBottomY - 18, 3400, 22);
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-1200, wallBottomY - 18);
+    ctx.lineTo(2200, wallBottomY - 18);
+    ctx.moveTo(-1200, wallBottomY + 4);
+    ctx.lineTo(2200, wallBottomY + 4);
+    ctx.stroke();
+
+    // Soft cast shadow on floor below wainscot wall
+    ctx.fillStyle = 'rgba(28, 14, 8, 0.24)';
+    ctx.fillRect(-1200, wallBottomY + 4, 3400, 24);
+
+    // Warm flickering hearth & lantern ambient glow pool on the upper wall
+    const flicker = 0.24 + Math.sin(timeSec * 8.5) * 0.04 + Math.sin(timeSec * 14.2) * 0.02;
+    const fireGlow = ctx.createRadialGradient(
+      FEAST_PLATTER_CX,
+      -120,
+      20,
+      FEAST_PLATTER_CX,
+      -140,
+      360,
+    );
+    fireGlow.addColorStop(0, `rgba(255, 198, 92, ${(flicker + (frenzy ? 0.08 : 0)).toFixed(3)})`);
+    fireGlow.addColorStop(1, 'rgba(255, 198, 92, 0)');
+    ctx.fillStyle = fireGlow;
+    ctx.fillRect(100, -520, 800, 760);
+
+    // Flanking woven Scandinavian tapestry banners (left: crimson wool, right: fjord-teal wool)
+    const banners: readonly [number, string, string][] = [
+      [175, '#8F3340', PALETTE.gold],
+      [825, '#1F6A7A', PALETTE.gold],
+    ];
+    for (const [bx, fabric, trim] of banners) {
+      const topY = -335;
+      const bw = 112;
+      const bh = 188;
+
+      // Subtle wall shadow behind tapestry
+      ctx.fillStyle = 'rgba(26, 12, 8, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(bx - bw / 2 + 5, topY + 6);
+      ctx.lineTo(bx + bw / 2 + 5, topY + 6);
+      ctx.lineTo(bx + bw / 2 + 5, topY + bh - 22);
+      ctx.lineTo(bx + 5, topY + bh + 6);
+      ctx.lineTo(bx - bw / 2 + 5, topY + bh - 22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Woven wool banner body with swallowtail bottom point
+      ctx.fillStyle = fabric;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw / 2, topY);
+      ctx.lineTo(bx + bw / 2, topY);
+      ctx.lineTo(bx + bw / 2, topY + bh - 28);
+      ctx.lineTo(bx, topY + bh);
+      ctx.lineTo(bx - bw / 2, topY + bh - 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Golden woven Nordic diamond & chevron border trim
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw / 2 + 12, topY + 14);
+      ctx.lineTo(bx + bw / 2 - 12, topY + 14);
+      ctx.moveTo(bx - bw / 2 + 12, topY + bh - 42);
+      ctx.lineTo(bx + bw / 2 - 12, topY + bh - 42);
+      ctx.stroke();
+
+      // Center geometric Nordic diamond emblem
+      const dy = topY + 80;
+      ctx.beginPath();
+      ctx.moveTo(bx, dy - 30);
+      ctx.lineTo(bx + 26, dy);
+      ctx.lineTo(bx, dy + 30);
+      ctx.lineTo(bx - 26, dy);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, dy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+
+      // Birch hanging rod & golden finials
+      ctx.fillStyle = PALETTE.woodBirch;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.roundRect(bx - bw / 2 - 14, topY - 8, bw + 28, 12, 6);
+      ctx.fill();
+      ctx.stroke();
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(bx + side * (bw / 2 + 16), topY - 2, 7, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Two cozy brass wall sconces/lanterns casting warm pools between tapestries and hearth
+    for (const lx of [324, 676]) {
+      const ly = -210;
+      const pulse = 0.28 + Math.sin(timeSec * 7 + lx) * 0.05;
+      const glow = ctx.createRadialGradient(lx, ly, 4, lx, ly, 62);
+      glow.addColorStop(0, `rgba(255, 224, 130, ${pulse.toFixed(3)})`);
+      glow.addColorStop(1, 'rgba(255, 224, 130, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 62, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Iron sconce bracket & warm lantern glass
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(lx - 11, ly - 16, 22, 32, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.roundRect(lx - 7, ly - 10, 14, 20, 4);
+      ctx.fill();
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(lx, ly + 1, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Central cozy Nordic stone hearth fireplace
+    const hx = FEAST_PLATTER_CX;
+    const hearthBaseY = wallBottomY - 6;
+
+    // Chimney stonework rising cleanly up behind mantel
+    ctx.fillStyle = '#6B7280';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(hx - 82, -395, 164, 155, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Stone fireplace surround
+    ctx.fillStyle = '#7C8594';
+    ctx.beginPath();
+    ctx.roundRect(hx - 112, -252, 224, hearthBaseY + 252, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle cobblestone masonry lines
+    ctx.strokeStyle = 'rgba(44, 34, 48, 0.35)';
+    ctx.lineWidth = 2;
+    for (const sy of [-212, -166, -120, -78]) {
+      ctx.beginPath();
+      ctx.moveTo(hx - 108, sy);
+      ctx.lineTo(hx + 108, sy);
+      ctx.stroke();
+    }
+
+    // Carved oak mantelpiece beam
+    ctx.fillStyle = PALETTE.woodPine;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(hx - 126, -264, 252, 24, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cheerful painted wooden Viking shield mounted proudly above the hearth mantel
+    art.drawWoodenShield(ctx, hx, -326, 44, '#2B6CB0', PALETTE.gold, 0.12);
+
+    // Dark recessed firebox arch
+    ctx.fillStyle = '#2B1B18';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(hx - 66, hearthBaseY);
+    ctx.lineTo(hx - 66, -148);
+    ctx.arc(hx, -148, 66, Math.PI, 0, false);
+    ctx.lineTo(hx + 66, hearthBaseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Birch firewood logs nestled in hearth
+    ctx.fillStyle = PALETTE.woodDark;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(hx - 48, hearthBaseY - 22, 96, 16, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cozy animated amber & golden flames
+    const sway1 = Math.sin(timeSec * 7.5) * 6;
+    const sway2 = Math.cos(timeSec * 9.8) * 5;
+    const flameBoost = frenzy ? 1.14 : 1;
+
+    // Outer warm orange flame
+    ctx.beginPath();
+    ctx.moveTo(hx - 42, hearthBaseY - 14);
+    ctx.quadraticCurveTo(hx - 34, hearthBaseY - 68 * flameBoost, hx + sway1, hearthBaseY - 104 * flameBoost);
+    ctx.quadraticCurveTo(hx + 34, hearthBaseY - 68 * flameBoost, hx + 42, hearthBaseY - 14);
+    ctx.closePath();
+    ctx.fillStyle = '#F97316';
+    ctx.fill();
+
+    // Inner bright golden flame tongue
+    ctx.beginPath();
+    ctx.moveTo(hx - 24, hearthBaseY - 14);
+    ctx.quadraticCurveTo(hx - 16, hearthBaseY - 52 * flameBoost, hx + sway2, hearthBaseY - 76 * flameBoost);
+    ctx.quadraticCurveTo(hx + 18, hearthBaseY - 52 * flameBoost, hx + 24, hearthBaseY - 14);
+    ctx.closePath();
+    ctx.fillStyle = '#FDE047';
+    ctx.fill();
+
+    // Gentle rising golden embers
+    for (let e = 0; e < 4; e++) {
+      const phase = ((timeSec * 0.7 + e * 0.27) % 1 + 1) % 1;
+      const ex = hx - 26 + e * 18 + Math.sin(timeSec * 4 + e * 2) * 8;
+      const ey = hearthBaseY - 38 - phase * 92;
+      ctx.globalAlpha = (1 - phase) * 0.85;
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.2 * (1 - phase * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Stone hearth apron slab in front of fireplace
+    ctx.fillStyle = '#94A3B8';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(hx - 96, hearthBaseY - 4, 192, 18, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Lower portrait hallway runner & cozy timber chests framing the hall above bottom pads
+  if (vis.bottom > 760) {
+    ctx.save();
+
+    // Woven Nordic floor runner beneath banquet area
+    ctx.fillStyle = 'rgba(28, 14, 8, 0.26)';
+    ctx.beginPath();
+    ctx.roundRect(268, 706, 464, 126, 18);
+    ctx.fill();
+
+    ctx.fillStyle = '#8F3340';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(274, 700, 452, 122, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#DEC9A6';
+    ctx.beginPath();
+    ctx.roundRect(294, 718, 412, 86, 10);
+    ctx.fill();
+
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(284, 709, 432, 104);
+    ctx.setLineDash([]);
+
+    // Cozy banded wooden Viking chests flanking the lower hall
+    for (const cx of [140, 860]) {
+      ctx.fillStyle = 'rgba(28, 14, 8, 0.28)';
+      ctx.beginPath();
+      ctx.roundRect(cx - 56, 728, 112, 74, 12);
+      ctx.fill();
+
+      ctx.fillStyle = PALETTE.woodPine;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(cx - 54, 720, 108, 70, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Iron chest straps & brass clasp
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(cx - 34, 720, 10, 70);
+      ctx.fillRect(cx + 24, 720, 10, 70);
+      ctx.fillStyle = PALETTE.gold;
+      ctx.beginPath();
+      ctx.roundRect(cx - 9, 746, 18, 16, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderFeastGrab(
   ctx: CanvasRenderingContext2D,
   state: FeastGrabState,
@@ -881,6 +1226,9 @@ export function renderFeastGrab(
 
   // Full-viewport cozy Nordic Feast Hall wooden floor & woven Scandinavian hearth rug
   drawFeastHallFloor(ctx, state.frenzy, t);
+
+  // Portrait Nordic Great Hall hearth, woven tapestries & lower hall details (zero playfield clutter)
+  drawPortraitFeastHallDiorama(ctx, art, view, state.frenzy, t);
 
   // Banquet table + platter
   drawBanquetTable(ctx, art, state.frenzy, t);
