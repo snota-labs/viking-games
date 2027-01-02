@@ -1325,10 +1325,18 @@ class VikingLoopUnitTests(unittest.TestCase):
         self._add_ticket("t2.json", age_sec=20 * 60)
         self.assertEqual(loop.tick(), "noop")
 
-        # After 4 feedback runs today, 5th is blocked by daily cap
+        # Daily cap is 10: 10th feedback run today is allowed, 11th is blocked
+        self.assertEqual(viking_loop.FEEDBACK_MAX_PER_DAY, 10)
         st = viking_loop.load_state(self.config.state_file)
         st["last_run_at"] = self.now.timestamp() - 3600
-        st["feedback_runs_today"] = 4
+        st["feedback_runs_today"] = 9
+        viking_loop.save_state(self.config.state_file, st)
+        self.assertEqual(loop.tick(), "feedback_ok")
+        st = viking_loop.load_state(self.config.state_file)
+        self.assertEqual(st["feedback_runs_today"], 10)
+
+        self._add_ticket("t3.json", age_sec=20 * 60)
+        st["last_run_at"] = self.now.timestamp() - 3600
         viking_loop.save_state(self.config.state_file, st)
         self.assertEqual(loop.tick(), "noop")
 
@@ -1382,7 +1390,8 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertEqual(st["attempts"].get("arrived_during_run.json"), 1)
         self.assertTrue(any(a["event"] == "ticket_failed" for a in alerts))
 
-    def test_improve_48h_and_every_4th_meta_15_percent_floor(self) -> None:
+    def test_improve_24h_and_every_4th_meta_15_percent_floor(self) -> None:
+        self.assertEqual(viking_loop.IMPROVE_INTERVAL_SEC, 24 * 3600)
         alerts: list[dict] = []
         usage_val = [20]
 
@@ -1403,11 +1412,16 @@ class VikingLoopUnitTests(unittest.TestCase):
         )
         loop.set_armed(True)
         st = viking_loop.load_state(self.config.state_file)
-        # Recent feedback run 1h ago (past 30m cooldown) MUST NOT starve 48h improve/meta!
+        # Under 24h since last improve -> waits (noop)
         st["last_run_at"] = self.now.timestamp() - 3600
-        st["last_improve_at"] = self.now.timestamp() - (49 * 3600)
+        st["last_improve_at"] = self.now.timestamp() - (23 * 3600)
         st["last_dream_day"] = self.now.date().isoformat()
         st["improve_runs_completed"] = 2  # Next is 3rd improve -> needs 25% floor
+        viking_loop.save_state(self.config.state_file, st)
+        self.assertEqual(loop.tick(), "noop")
+
+        # Past 24h: recent feedback run 1h ago (past 30m cooldown) MUST NOT starve 24h improve/meta!
+        st["last_improve_at"] = self.now.timestamp() - (25 * 3600)
         viking_loop.save_state(self.config.state_file, st)
 
         # At 20% quota, regular improve (25% floor) skips and alerts
