@@ -26,9 +26,10 @@ export const MAX_BODY_BYTES = 750 * 1024;
 export const FEEDBACK_QUEUE_STORAGE_KEY = 'viking_games_feedback_queue_v1';
 export const MAX_QUEUED_FEEDBACK = 20;
 const MAX_QUEUE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const SUBMIT_TIMEOUT_MS = 12_000;
+const SUBMIT_TIMEOUT_MS = 20_000;
 
 export interface QueuedFeedbackEntry {
+  id?: string;
   payload: FeedbackPayload;
   queuedAt: number;
 }
@@ -49,6 +50,12 @@ const NATIVE_FEEDBACK_ENDPOINT = 'https://snotalabs.com/viking-games/api/feedbac
 const DOWNSCALE_STEPS = [640, 480, 320] as const;
 
 let flushInFlight: Promise<number> | null = null;
+let nextQueueEntrySeq = 0;
+
+function createQueueEntryId(nowMs: number): string {
+  nextQueueEntrySeq += 1;
+  return `${nowMs}_${nextQueueEntrySeq}`;
+}
 
 export function getFeedbackEndpoint(): string {
   try {
@@ -249,7 +256,7 @@ export function readQueuedFeedback(
     const valid: QueuedFeedbackEntry[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue;
-      const rec = item as { payload?: unknown; queuedAt?: unknown };
+      const rec = item as { id?: unknown; payload?: unknown; queuedAt?: unknown };
       const queuedAt = typeof rec.queuedAt === 'number' && Number.isFinite(rec.queuedAt) ? rec.queuedAt : nowMs;
       if (nowMs - queuedAt > MAX_QUEUE_AGE_MS) continue;
       if (!rec.payload || typeof rec.payload !== 'object') continue;
@@ -260,7 +267,11 @@ export function readQueuedFeedback(
         context: p.context && typeof p.context === 'object' ? (p.context as Record<string, unknown>) : {},
         screenshotPngB64: typeof p.screenshot_png_b64 === 'string' ? p.screenshot_png_b64 : '',
       });
-      valid.push({ payload, queuedAt });
+      const entry: QueuedFeedbackEntry = { payload, queuedAt };
+      if (typeof rec.id === 'string' && rec.id.length > 0) {
+        entry.id = rec.id;
+      }
+      valid.push(entry);
     }
     return valid.slice(-MAX_QUEUED_FEEDBACK);
   } catch {
@@ -298,6 +309,7 @@ function writeQueuedFeedback(
     // Fallback on storage quota error: strip screenshots from oldest entries first
     // so recent screenshots and all queued feedback text notes are preserved.
     const working = trimmed.map((entry) => ({
+      ...(entry.id ? { id: entry.id } : {}),
       queuedAt: entry.queuedAt,
       payload: { ...entry.payload },
     }));
@@ -327,7 +339,7 @@ export function enqueueFeedback(
     screenshotPngB64: payload.screenshot_png_b64,
   });
   const current = readQueuedFeedback(storage, nowMs);
-  current.push({ payload: sanitized, queuedAt: nowMs });
+  current.push({ id: createQueueEntryId(nowMs), payload: sanitized, queuedAt: nowMs });
   return writeQueuedFeedback(current, storage);
 }
 
@@ -364,14 +376,43 @@ export async function submitFeedbackWithQueue(
   }
 }
 
+function removeQueuedEntry(
+  target: QueuedFeedbackEntry,
+  storage?: FeedbackStorageLike | null,
+  nowMs = Date.now(),
+): void {
+  const live = readQueuedFeedback(storage, nowMs);
+  if (live.length === 0) return;
+  let removeIdx = -1;
+  if (target.id) {
+    removeIdx = live.findIndex((item) => item.id === target.id);
+  }
+  if (removeIdx === -1) {
+    removeIdx = live.findIndex(
+      (item) =>
+        item.queuedAt === target.queuedAt &&
+        item.payload.category === target.payload.category &&
+        item.payload.message === target.payload.message &&
+        item.payload.screenshot_png_b64 === target.payload.screenshot_png_b64,
+    );
+  }
+  if (removeIdx === -1) return;
+  live.splice(removeIdx, 1);
+  writeQueuedFeedback(live, storage);
+}
+
 /**
  * Flushes any offline-queued feedback entries in FIFO order when online.
+ * Removes each delivered (or permanently rejected) item from storage immediately so
+ * mobile app suspension mid-flush never re-sends already-delivered tickets and any
+ * items enqueued concurrently during a flush are preserved.
  * Serialized so concurrent `online` / `visibilitychange` triggers never duplicate submissions.
  */
 export function flushFeedbackQueue(opts?: {
   fetchImpl?: typeof fetch;
   storage?: FeedbackStorageLike | null;
   nowMs?: number;
+  onProgress?: () => void;
 }): Promise<number> {
   if (flushInFlight && !opts?.storage && !opts?.fetchImpl) {
     return flushInFlight;
@@ -381,40 +422,35 @@ export function flushFeedbackQueue(opts?: {
     if (isBrowserOffline()) return 0;
     const fetchImpl = opts?.fetchImpl ?? fetch;
     const nowMs = opts?.nowMs ?? Date.now();
-    const queue = readQueuedFeedback(opts?.storage, nowMs);
-    if (queue.length === 0) return 0;
+    const snapshot = readQueuedFeedback(opts?.storage, nowMs);
+    if (snapshot.length === 0) return 0;
 
     let sentCount = 0;
-    const remaining: QueuedFeedbackEntry[] = [];
-    let stopSending = false;
 
-    for (const entry of queue) {
-      if (stopSending) {
-        remaining.push(entry);
-        continue;
-      }
+    for (const entry of snapshot) {
       try {
         const res = await submitFeedback(entry.payload, fetchImpl);
         if (res.ok) {
           sentCount += 1;
+          removeQueuedEntry(entry, opts?.storage, nowMs);
+          opts?.onProgress?.();
         } else if (
           res.status >= 400 &&
           res.status < 500 &&
           res.status !== 408 &&
           res.status !== 429
         ) {
-          // Drop permanently rejected payloads so they never retry forever.
+          // Drop permanently rejected payloads immediately so they never retry forever.
+          removeQueuedEntry(entry, opts?.storage, nowMs);
+          opts?.onProgress?.();
         } else {
-          remaining.push(entry);
-          stopSending = true;
+          break;
         }
       } catch {
-        remaining.push(entry);
-        stopSending = true;
+        break;
       }
     }
 
-    writeQueuedFeedback(remaining, opts?.storage);
     return sentCount;
   };
 

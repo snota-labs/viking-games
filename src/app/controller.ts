@@ -305,7 +305,11 @@ export class AppController {
   }
 
   private async tryFlushQueuedFeedback(notifyUser: boolean): Promise<void> {
-    const sentCount = await flushFeedbackQueue();
+    const sentCount = await flushFeedbackQueue({
+      onProgress: () => {
+        this.syncFeedbackPendingIndicator();
+      },
+    });
     this.syncFeedbackPendingIndicator();
     if (notifyUser && sentCount > 0 && this.screen !== 'playing' && this.screen !== 'hint') {
       this.showToast(`✓ ${this.i18n.t('feedbackQueuedSent')}`);
@@ -763,6 +767,9 @@ export class AppController {
       onQueued: () => {
         this.syncFeedbackPendingIndicator();
         this.showToast(`✓ ${this.i18n.t('feedbackQueued')}`);
+      },
+      onQueueChanged: () => {
+        this.syncFeedbackPendingIndicator();
       },
       onAfterError: () => {
         this.viewportGuard.resetViewport({ settle: true });
