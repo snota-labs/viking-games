@@ -10,6 +10,7 @@ export interface HubViewState {
   muted: boolean;
   canStartCup: boolean;
   queuedFeedbackCount: number;
+  soloHighScores?: Partial<Record<GameId, number>>;
 }
 
 export interface HubHandlers {
@@ -205,6 +206,15 @@ export function renderHubView(
       soonBadge.className = 'vg-soon-badge';
       soonBadge.textContent = i18n.t('comingSoon');
       thumbWrap.appendChild(soonBadge);
+    } else if (state.selectedHumans === 1) {
+      const best = state.soloHighScores?.[game.id];
+      if (typeof best === 'number' && best > 0) {
+        const bestBadge = document.createElement('span');
+        bestBadge.className = 'vg-best-badge';
+        bestBadge.dataset.role = 'solo-best-badge';
+        bestBadge.textContent = `★ ${best}`;
+        thumbWrap.appendChild(bestBadge);
+      }
     }
 
     const body = document.createElement('div');

@@ -15,6 +15,8 @@ import {
 } from '../types.ts';
 import { renderSledDash, renderSledDashCardArt } from './render.ts';
 import {
+  getSlopeAngle,
+  projectTrackPoint,
   SLED_BASE_SCREEN_X,
   SLED_CATCHUP_SPEED_MAX,
   SLED_COYOTE_SEC,
@@ -33,10 +35,12 @@ import {
   SLED_RAMP_AUTO_VY,
   SLED_RAMP_BOOST_SPEED,
   SLED_RAMP_TRICK_VY,
+  SLED_SOLO_PROGRESSIVE_SPEED_MAX,
+  SLED_SOLO_SCREEN_X,
   SLED_STREAK_SPEED_MAX,
   SLED_STREAK_SPEED_STEP,
   SLED_STUMBLE_PENALTY_SPEED,
-  SLED_TRACK_Y,
+  toArenaPoint,
   type CourseBerry,
   type CourseObstacle,
   type SledDashState,
@@ -63,34 +67,46 @@ export function getTrackRowForSeat(seatIndex: number, humanCount: number): numbe
 }
 
 /**
- * Generates a deterministic, varied, rhythmically fair alpine course shared identically
- * across all 4 sled tracks so every seat faces the exact same set-pieces.
+ * Generates a deterministic, varied, rhythmically fair downhill alpine course.
+ * Every point comes strictly from collecting Golden Cloudberries (+1 normal, +2 Frenzy),
+ * with rich berry arcs rewarding clean hops, high holds, and wooden ski-jump ramp tricks!
  */
 function generateAlpineCourse(
   rng: SeededRng,
   totalLengthPx: number,
+  isSolo: boolean,
 ): { obstacles: CourseObstacle[]; berries: CourseBerry[] } {
   const obstacles: CourseObstacle[] = [];
   const berries: CourseBerry[] = [];
   let obsId = 1;
   let berryId = 1;
 
-  // Welcoming opening ground berry pair so even a 6yo scores within the first 1.5 seconds
+  // Welcoming opening ground berry trio so even a 6yo hears cheerful chimes within 1.5s!
   berries.push(
-    { id: berryId++, kind: 'berry', worldX: 350, altitude: 14, radius: 13 },
-    { id: berryId++, kind: 'berry', worldX: 425, altitude: 14, radius: 13 },
+    { id: berryId++, worldX: 335, altitude: 15, radius: 13 },
+    { id: berryId++, worldX: 405, altitude: 15, radius: 13 },
+    { id: berryId++, worldX: 475, altitude: 15, radius: 13 },
   );
 
-  let cursor = 680;
+  let cursor = 710;
   let patternIndex = 0;
 
   while (cursor < totalLengthPx) {
-    // Pick varied set-piece templates with comfortable spacing so even 6yos have a calm sightline
-    const roll = patternIndex === 0 ? 0 : rng.int(0, 4);
+    // Gentle onboarding on first two set-pieces (sheep hop -> wooden ramp) before full variety
+    let roll: number;
+    if (patternIndex === 0) {
+      roll = 0;
+    } else if (patternIndex === 1) {
+      roll = 1;
+    } else if (isSolo) {
+      roll = rng.int(0, 6);
+    } else {
+      roll = rng.int(0, 5);
+    }
     patternIndex += 1;
 
     if (roll === 0) {
-      // Pattern A: Cozy napping sheep with a berry hop-arc overhead
+      // Pattern A: Cozy napping sheep with a joyful 2-berry hop arc + welcoming ground follow-up
       obstacles.push({
         id: obsId++,
         kind: 'sheep',
@@ -99,12 +115,13 @@ function generateAlpineCourse(
         height: 25,
       });
       berries.push(
-        { id: berryId++, kind: 'berry', worldX: cursor - 34, altitude: 38, radius: 13 },
-        { id: berryId++, kind: 'berry', worldX: cursor + 20, altitude: 48, radius: 13 },
+        { id: berryId++, worldX: cursor - 30, altitude: 50, radius: 13 },
+        { id: berryId++, worldX: cursor + 24, altitude: 54, radius: 13 },
+        { id: berryId++, worldX: cursor + 155, altitude: 15, radius: 13 },
       );
-      cursor += rng.range(430, 505);
+      cursor += rng.range(435, 505);
     } else if (roll === 1) {
-      // Pattern B: Wooden ski-jump ramp leading into a soaring golden star-berry apex!
+      // Pattern B: Wooden ski-jump ramp launching into a sweeping 4-berry sky rainbow!
       obstacles.push({
         id: obsId++,
         kind: 'ramp',
@@ -113,14 +130,16 @@ function generateAlpineCourse(
         height: 22,
       });
       berries.push(
-        { id: berryId++, kind: 'golden', worldX: cursor + 140, altitude: 76, radius: 15 },
-        { id: berryId++, kind: 'berry', worldX: cursor + 205, altitude: 42, radius: 13 },
+        { id: berryId++, worldX: cursor + 78, altitude: 48, radius: 13 },
+        { id: berryId++, worldX: cursor + 128, altitude: 72, radius: 13 },
+        { id: berryId++, worldX: cursor + 180, altitude: 70, radius: 13 },
+        { id: berryId++, worldX: cursor + 230, altitude: 44, radius: 13 },
       );
-      cursor += rng.range(490, 560);
+      cursor += rng.range(515, 580);
     } else if (roll === 2) {
-      // Pattern C: Snowdrift mound with a low ground berry lead-in + high golden reward for long hold
+      // Pattern C: Snowdrift mound with low lead-in berry + high 3-berry crown for full hold
       berries.push(
-        { id: berryId++, kind: 'berry', worldX: cursor - 115, altitude: 14, radius: 13 },
+        { id: berryId++, worldX: cursor - 115, altitude: 15, radius: 13 },
       );
       obstacles.push({
         id: obsId++,
@@ -130,9 +149,11 @@ function generateAlpineCourse(
         height: 24,
       });
       berries.push(
-        { id: berryId++, kind: 'golden', worldX: cursor + 14, altitude: 72, radius: 15 },
+        { id: berryId++, worldX: cursor - 28, altitude: 58, radius: 13 },
+        { id: berryId++, worldX: cursor + 16, altitude: 72, radius: 13 },
+        { id: berryId++, worldX: cursor + 60, altitude: 56, radius: 13 },
       );
-      cursor += rng.range(435, 505);
+      cursor += rng.range(455, 520);
     } else if (roll === 3) {
       // Pattern D: Rhythm double-hop! Short hop over sheep -> land cleanly -> hop snowdrift
       obstacles.push({
@@ -143,23 +164,44 @@ function generateAlpineCourse(
         height: 25,
       });
       berries.push(
-        { id: berryId++, kind: 'berry', worldX: cursor, altitude: 44, radius: 13 },
+        { id: berryId++, worldX: cursor - 14, altitude: 50, radius: 13 },
+        { id: berryId++, worldX: cursor + 30, altitude: 50, radius: 13 },
       );
       obstacles.push({
         id: obsId++,
         kind: 'snowdrift',
-        worldX: cursor + 255,
+        worldX: cursor + 265,
         halfWidth: 20,
         height: 24,
       });
       berries.push(
-        { id: berryId++, kind: 'berry', worldX: cursor + 255, altitude: 46, radius: 13 },
+        { id: berryId++, worldX: cursor + 250, altitude: 52, radius: 13 },
+        { id: berryId++, worldX: cursor + 294, altitude: 52, radius: 13 },
       );
-      cursor += rng.range(615, 690);
-    } else {
-      // Pattern E: Joyful ground berry sprint into a wooden ramp + soaring golden star-berry
+      cursor += rng.range(625, 700);
+    } else if (roll === 4) {
+      // Pattern E: Snowy baby spruce hazard with high 3-berry soaring arc + ground lead-in
       berries.push(
-        { id: berryId++, kind: 'berry', worldX: cursor - 86, altitude: 14, radius: 13 },
+        { id: berryId++, worldX: cursor - 110, altitude: 15, radius: 13 },
+      );
+      obstacles.push({
+        id: obsId++,
+        kind: 'pine',
+        worldX: cursor,
+        halfWidth: 17,
+        height: 27,
+      });
+      berries.push(
+        { id: berryId++, worldX: cursor - 26, altitude: 58, radius: 13 },
+        { id: berryId++, worldX: cursor + 18, altitude: 72, radius: 13 },
+        { id: berryId++, worldX: cursor + 62, altitude: 54, radius: 13 },
+      );
+      cursor += rng.range(465, 535);
+    } else if (roll === 5) {
+      // Pattern F: Ground berry sprint directly into wooden ramp + 4-berry sky arc!
+      berries.push(
+        { id: berryId++, worldX: cursor - 108, altitude: 15, radius: 13 },
+        { id: berryId++, worldX: cursor - 54, altitude: 15, radius: 13 },
       );
       obstacles.push({
         id: obsId++,
@@ -169,9 +211,30 @@ function generateAlpineCourse(
         height: 22,
       });
       berries.push(
-        { id: berryId++, kind: 'golden', worldX: cursor + 162, altitude: 76, radius: 15 },
+        { id: berryId++, worldX: cursor + 112, altitude: 50, radius: 13 },
+        { id: berryId++, worldX: cursor + 162, altitude: 74, radius: 13 },
+        { id: berryId++, worldX: cursor + 214, altitude: 70, radius: 13 },
+        { id: berryId++, worldX: cursor + 264, altitude: 44, radius: 13 },
       );
-      cursor += rng.range(515, 585);
+      cursor += rng.range(540, 610);
+    } else {
+      // Pattern G (Solo alpine highlight): Glistening icy crevasse gap with 3-berry leap arc!
+      berries.push(
+        { id: berryId++, worldX: cursor - 110, altitude: 15, radius: 13 },
+      );
+      obstacles.push({
+        id: obsId++,
+        kind: 'crevasse',
+        worldX: cursor,
+        halfWidth: 28,
+        height: 16,
+      });
+      berries.push(
+        { id: berryId++, worldX: cursor - 34, altitude: 52, radius: 13 },
+        { id: berryId++, worldX: cursor + 8, altitude: 64, radius: 13 },
+        { id: berryId++, worldX: cursor + 50, altitude: 52, radius: 13 },
+      );
+      cursor += rng.range(475, 545);
     }
   }
 
@@ -186,12 +249,19 @@ function spawnSnowSpray(
   color: string,
   rng: SeededRng,
 ): void {
+  const slope = getSlopeAngle(state.isSolo);
+  const cosS = Math.cos(slope);
+  const sinS = Math.sin(slope);
+
   for (let i = 0; i < count; i++) {
+    const backSpeed = rng.range(60, 155);
+    const upSpeed = rng.range(20, 75);
     state.puffs.push({
       x: x + rng.range(-10, 8),
       y: y + rng.range(-5, 3),
-      vx: rng.range(-145, -45),
-      vy: rng.range(-70, -15),
+      // Spray flies up-and-back along the downhill mountain grade!
+      vx: -backSpeed * cosS + upSpeed * sinS,
+      vy: -backSpeed * sinS - upSpeed * cosS,
       size: rng.range(3.5, 7.5),
       age: 0,
       maxAge: rng.range(0.28, 0.52),
@@ -226,7 +296,7 @@ function hasHighBerryNear(
     const dx = b.worldX - worldX;
     if (dx < minOffset) continue;
     if (dx > maxOffset) break;
-    if (b.altitude >= 48) return true;
+    if (b.altitude >= 52) return true;
   }
   return false;
 }
@@ -265,7 +335,7 @@ function computeSledBotInput(
     return createIdleSeatInput(seatIndex);
   }
 
-  const nextObs = findNextObstacle(state.obstacles, racer.distance, 240);
+  const nextObs = findNextObstacle(state.obstacles, racer.distance, 255);
   if (!nextObs) {
     return createIdleSeatInput(seatIndex);
   }
@@ -275,7 +345,7 @@ function computeSledBotInput(
     racer.botDecidedObstacleId = nextObs.id;
     if (nextObs.kind === 'ramp') {
       const trickChance =
-        profile === 'expert' ? 0.94 : profile === 'casual' ? 0.56 : 0.2;
+        profile === 'expert' ? 0.94 : profile === 'casual' ? 0.58 : 0.22;
       racer.botWillJump = rng.chance(trickChance);
       racer.botPlannedLeadSec =
         profile === 'expert'
@@ -285,13 +355,13 @@ function computeSledBotInput(
             : rng.range(-0.02, 0.07);
       racer.botHoldTargetSec =
         profile === 'expert'
-          ? rng.range(0.28, 0.35)
+          ? rng.range(0.28, 0.36)
           : profile === 'casual'
-            ? rng.range(0.16, 0.27)
+            ? rng.range(0.16, 0.28)
             : rng.range(0.05, 0.14);
     } else {
       const clearChance =
-        profile === 'expert' ? 0.94 : profile === 'casual' ? 0.68 : 0.38;
+        profile === 'expert' ? 0.95 : profile === 'casual' ? 0.68 : 0.38;
       racer.botWillJump = rng.chance(clearChance);
       racer.botPlannedLeadSec =
         profile === 'expert'
@@ -299,17 +369,17 @@ function computeSledBotInput(
           : profile === 'casual'
             ? rng.range(0.16, 0.25)
             : rng.range(0.12, 0.27);
-      const wantsHighArc = hasHighBerryNear(state.berries, nextObs.worldX, -15, 70);
-      const secondObs = findNextObstacle(state.obstacles, nextObs.worldX + 45, 290);
-      const tightFollowUp = secondObs !== null && secondObs.worldX - nextObs.worldX < 285;
+      const wantsHighArc = hasHighBerryNear(state.berries, nextObs.worldX, -20, 75);
+      const secondObs = findNextObstacle(state.obstacles, nextObs.worldX + 45, 295);
+      const tightFollowUp = secondObs !== null && secondObs.worldX - nextObs.worldX < 290;
       if (profile === 'expert') {
         racer.botHoldTargetSec = tightFollowUp
           ? rng.range(0.05, 0.09)
           : wantsHighArc
-            ? rng.range(0.27, 0.34)
-            : rng.range(0.1, 0.16);
+            ? rng.range(0.28, 0.35)
+            : rng.range(0.11, 0.17);
       } else if (profile === 'casual') {
-        racer.botHoldTargetSec = wantsHighArc ? rng.range(0.15, 0.25) : rng.range(0.08, 0.17);
+        racer.botHoldTargetSec = wantsHighArc ? rng.range(0.16, 0.26) : rng.range(0.08, 0.17);
       } else {
         racer.botHoldTargetSec = rng.range(0.04, 0.15);
       }
@@ -345,11 +415,13 @@ export const sledDashGame = defineMiniGame<SledDashState>({
   descKey: 'game_sled_dash_desc',
   minHumanPlayers: 1,
   maxHumanPlayers: 4,
-  seatCount: () => 4,
+  seatCount: (humanCount, mode) => (humanCount === 1 && mode === 'quick' ? 1 : 4),
   inputMode: 'one-button',
   defaultDurationSec: SLED_DURATION_SEC,
   implemented: true,
   accentColor: '#38BDF8',
+  soloHighScore: true,
+  scoreBalanceVersion: 2,
   controlHint: {
     gesture: 'tap',
     hintKey: 'hintJump',
@@ -361,14 +433,15 @@ export const sledDashGame = defineMiniGame<SledDashState>({
       1,
       config.seats.filter((s) => !s.isBot).length,
     );
+    const isSolo = config.seats.length === 1;
 
-    // Pre-generate enough alpine slope length for even max-speed streaks over 60s
-    const courseLengthPx = Math.ceil((durationSec + 10) * 520);
-    const { obstacles, berries } = generateAlpineCourse(rng, courseLengthPx);
+    // Pre-generate ample alpine slope length for peak progressive-speed runs over 60s
+    const courseLengthPx = Math.ceil((durationSec + 12) * 620);
+    const { obstacles, berries } = generateAlpineCourse(rng, courseLengthPx, isSolo);
 
     const racers: SledRacerState[] = config.seats.map((seat) => ({
       seatIndex: seat.seatIndex,
-      trackRow: getTrackRowForSeat(seat.seatIndex, humanCount),
+      trackRow: isSolo ? 0 : getTrackRowForSeat(seat.seatIndex, humanCount),
       distance: 0,
       speed: SLED_CRUISE_SPEED,
       z: 0,
@@ -397,12 +470,13 @@ export const sledDashGame = defineMiniGame<SledDashState>({
       botHoldElapsedSec: 0,
       botHolding: false,
       trailTimer: 0,
-      visualX: SLED_BASE_SCREEN_X,
+      visualX: isSolo ? SLED_SOLO_SCREEN_X : SLED_BASE_SCREEN_X,
     }));
 
     return {
       seats: config.seats,
       humanCount,
+      isSolo,
       durationSec,
       timeLeftSec: durationSec,
       elapsedSec: 0,
@@ -449,6 +523,10 @@ export const sledDashGame = defineMiniGame<SledDashState>({
     }
 
     const pointMult = state.frenzy ? 2 : 1;
+    const progressRatio = clamp(state.elapsedSec / Math.max(1, state.durationSec), 0, 1);
+    const soloProgressiveBonus = state.isSolo
+      ? progressRatio * SLED_SOLO_PROGRESSIVE_SPEED_MAX
+      : 0;
 
     // Leader score & mean distance for subtle diegetic catch-up breeze and visual pack positioning
     let maxScore = 0;
@@ -462,7 +540,6 @@ export const sledDashGame = defineMiniGame<SledDashState>({
 
     for (const racer of state.racers) {
       const inp = inputs[racer.seatIndex] ?? createIdleSeatInput(racer.seatIndex);
-      const trackY = SLED_TRACK_Y[racer.trackRow] ?? 304;
 
       // Update bot hold clock
       if (racer.botHolding) {
@@ -484,42 +561,57 @@ export const sledDashGame = defineMiniGame<SledDashState>({
         racer.jumpBufferTimer = SLED_JUMP_BUFFER_SEC;
       }
 
-      // Target forward speed
+      // Target forward speed down the mountain slope
       const streakBonus = Math.min(SLED_STREAK_SPEED_MAX, racer.streak * SLED_STREAK_SPEED_STEP);
       const frenzyBonus = state.frenzy ? SLED_FRENZY_SPEED_BONUS : 0;
       const rampBonus = racer.rampBoostTimer > 0 ? SLED_RAMP_BOOST_SPEED : 0;
-      const scoreGap = maxScore - racer.score;
+      const scoreGap = state.isSolo ? 0 : maxScore - racer.score;
       const catchupBonus =
-        scoreGap >= 6
-          ? Math.min(SLED_CATCHUP_SPEED_MAX, (scoreGap - 5) * 2.4)
+        scoreGap >= 5
+          ? Math.min(SLED_CATCHUP_SPEED_MAX, (scoreGap - 4) * 2.5)
           : 0;
       const stumblePenalty = racer.stumbleTimer > 0 ? SLED_STUMBLE_PENALTY_SPEED : 0;
       const targetSpeed = Math.max(
-        180,
-        SLED_CRUISE_SPEED + streakBonus + frenzyBonus + rampBonus + catchupBonus - stumblePenalty,
+        175,
+        SLED_CRUISE_SPEED +
+          soloProgressiveBonus +
+          streakBonus +
+          frenzyBonus +
+          rampBonus +
+          catchupBonus -
+          stumblePenalty,
       );
 
       // Smooth forward acceleration / deceleration
-      const accelRate = targetSpeed < racer.speed ? 10 : 6.5;
+      const accelRate = targetSpeed < racer.speed ? 11 : 6.5;
       racer.speed += (targetSpeed - racer.speed) * Math.min(1, dt * accelRate);
 
       const prevDist = racer.distance;
       racer.distance += racer.speed * dt;
 
-      // Smooth visual screen X offset so leading sleds surge visibly forward
-      const desiredVisualX = clamp(
-        SLED_BASE_SCREEN_X + (racer.distance - avgDistance) * 0.085,
-        SLED_MIN_SCREEN_X,
-        SLED_MAX_SCREEN_X,
-      );
-      racer.visualX += (desiredVisualX - racer.visualX) * Math.min(1, dt * 6);
+      // Smooth visual screen X offset (heroic centered downhill position in solo; pack surge in 4-seat)
+      if (state.isSolo) {
+        const speedSurge = clamp((racer.speed - SLED_CRUISE_SPEED) * 0.14, -18, 28);
+        const desiredSoloX = SLED_SOLO_SCREEN_X + speedSurge;
+        racer.visualX += (desiredSoloX - racer.visualX) * Math.min(1, dt * 5);
+      } else {
+        const desiredVisualX = clamp(
+          SLED_BASE_SCREEN_X + (racer.distance - avgDistance) * 0.085,
+          SLED_MIN_SCREEN_X,
+          SLED_MAX_SCREEN_X,
+        );
+        racer.visualX += (desiredVisualX - racer.visualX) * Math.min(1, dt * 6);
+      }
 
-      // Detect if the sled is currently climbing an unresolved wooden ski-jump ramp
+      const groundPt = projectTrackPoint(racer.trackRow, racer.visualX, 0, state.isSolo);
+
+      // Detect if the sled is climbing an unresolved wooden ski-jump ramp (or within early-press approach distance)
       let activeRamp: CourseObstacle | null = null;
+      let approachingRamp: CourseObstacle | null = null;
       for (let i = 0; i < state.obstacles.length; i++) {
         const obs = state.obstacles[i]!;
         if (obs.worldX + obs.halfWidth + 12 < prevDist) continue;
-        if (obs.worldX - obs.halfWidth > racer.distance + 4) break;
+        if (obs.worldX - obs.halfWidth - 55 > racer.distance + 4) break;
         if (obs.kind !== 'ramp' || racer.resolvedObstacles.has(obs.id)) continue;
         if (
           racer.distance >= obs.worldX - obs.halfWidth &&
@@ -527,6 +619,12 @@ export const sledDashGame = defineMiniGame<SledDashState>({
         ) {
           activeRamp = obs;
           break;
+        }
+        if (
+          racer.distance >= obs.worldX - obs.halfWidth - 55 &&
+          racer.distance < obs.worldX - obs.halfWidth
+        ) {
+          approachingRamp = obs;
         }
       }
 
@@ -536,7 +634,7 @@ export const sledDashGame = defineMiniGame<SledDashState>({
         racer.coyoteTimer = SLED_COYOTE_SEC;
       }
 
-      // When climbing a wooden ramp, latch trick intent & smoothly ride up the slope to launch at the lip
+      // When climbing (or right at the approach toe of) a wooden ramp, latch trick intent & ride the planks smoothly
       if (activeRamp) {
         if (inp.justPressed || inp.pressed || racer.jumpBufferTimer > 0) {
           racer.rampTrickArmed = true;
@@ -552,12 +650,21 @@ export const sledDashGame = defineMiniGame<SledDashState>({
           racer.z = Math.max(racer.z, rampSurfaceZ);
           if (racer.vz < 0) racer.vz = 0;
         }
-      } else {
+      } else if (approachingRamp && (inp.justPressed || racer.jumpBufferTimer > 0)) {
+        // Early human tap right before the ramp toe smoothly arms the ramp trick instead of hopping over the planks!
+        racer.rampTrickArmed = true;
+        racer.jumpBufferTimer = 0;
+      } else if (!approachingRamp) {
         racer.rampTrickArmed = false;
       }
 
-      // Check active jump initiation from flat snow (suppressed while climbing a ramp so launch happens cleanly at lip)
-      if (!activeRamp && racer.jumpBufferTimer > 0 && (isGrounded || racer.coyoteTimer > 0)) {
+      // Check active jump initiation from flat snow (suppressed while climbing or entering a ramp so launch happens cleanly at lip)
+      if (
+        !activeRamp &&
+        !approachingRamp &&
+        racer.jumpBufferTimer > 0 &&
+        (isGrounded || racer.coyoteTimer > 0)
+      ) {
         racer.vz = SLED_JUMP_VY;
         racer.z = Math.max(racer.z, 0.5);
         racer.jumpBufferTimer = 0;
@@ -567,7 +674,7 @@ export const sledDashGame = defineMiniGame<SledDashState>({
         racer.squashTimer = 0.16;
         racer.squashKind = 'jump';
 
-        spawnSnowSpray(state, racer.visualX - 18, trackY - 2, 5, '#FFFFFF', rng);
+        spawnSnowSpray(state, groundPt.x - 18, groundPt.y - 2, 5, '#FFFFFF', rng);
         if (!state.seats[racer.seatIndex]?.isBot && racer.whooshCooldown <= 0) {
           racer.whooshCooldown = 0.24;
           events.push({ type: 'whoosh', pitch: 1.04 + racer.seatIndex * 0.05 });
@@ -602,22 +709,27 @@ export const sledDashGame = defineMiniGame<SledDashState>({
           racer.holdingJump = false;
           racer.squashTimer = 0.14;
           racer.squashKind = 'land';
-          spawnSnowSpray(state, racer.visualX - 10, trackY - 2, 4, '#E8F6FC', rng);
+          spawnSnowSpray(state, groundPt.x - 10, groundPt.y - 2, 4, '#E8F6FC', rng);
         }
       }
 
-      // Ambient powdery snow spray while gliding along ground
+      // Ambient powdery snow spray while carving downhill along snow
       if (racer.z <= 1) {
         racer.trailTimer += dt;
-        const interval = racer.rampBoostTimer > 0 ? 0.04 : 0.085;
+        const interval = racer.rampBoostTimer > 0 ? 0.038 : 0.075;
         if (racer.trailTimer >= interval) {
           racer.trailTimer = 0;
+          const slope = getSlopeAngle(state.isSolo);
+          const cosS = Math.cos(slope);
+          const sinS = Math.sin(slope);
+          const back = racer.speed * 0.34;
+          const lift = rng.range(10, 30);
           state.puffs.push({
-            x: racer.visualX - 24,
-            y: trackY - 2,
-            vx: -racer.speed * 0.35 + rng.range(-15, 15),
-            vy: rng.range(-26, -6),
-            size: racer.rampBoostTimer > 0 ? rng.range(4.5, 7) : rng.range(2.8, 5),
+            x: groundPt.x - 22,
+            y: groundPt.y - 3,
+            vx: -back * cosS + lift * sinS + rng.range(-10, 10),
+            vy: -back * sinS - lift * cosS,
+            size: racer.rampBoostTimer > 0 ? rng.range(4.5, 7) : rng.range(2.8, 5.2),
             age: 0,
             maxAge: 0.32,
             color: racer.rampBoostTimer > 0 ? '#FFE89E' : '#FFFFFF',
@@ -633,13 +745,13 @@ export const sledDashGame = defineMiniGame<SledDashState>({
         if (racer.resolvedObstacles.has(obs.id)) continue;
 
         if (obs.kind === 'ramp') {
-          // Launch cleanly at the ramp lip! Also catch normal human early jump approaches (~95px before ramp)
-          // so pressing jump slightly early never flies over and whiffs the ramp & golden berry arc.
+          // Launch cleanly at the ramp lip (only when the sled is actually near the plank height — never mid-air double-jumping!)
           const atRampLip =
             racer.distance >= obs.worldX + obs.halfWidth * 0.4 &&
             racer.distance <= obs.worldX + obs.halfWidth + 24;
           const jumpedOnApproach =
             racer.z > 0 &&
+            racer.z <= obs.height + 16 &&
             obs.worldX - racer.lastJumpDist >= -obs.halfWidth &&
             obs.worldX - racer.lastJumpDist <= 95;
           if (atRampLip && (racer.z <= obs.height + 16 || jumpedOnApproach)) {
@@ -661,32 +773,25 @@ export const sledDashGame = defineMiniGame<SledDashState>({
             racer.squashTimer = 0.18;
             racer.squashKind = 'jump';
 
-            const pts = (isTrick ? 3 : 1) * pointMult;
-            racer.score += pts;
+            // Ramps grant joyful air, 360° flip & turbo speed straight through the 4-berry sky arc
+            // (zero phantom invisible points — every score popup comes visibly from berries!)
             racer.streak += 1;
             if (isTrick) {
               racer.flipTimer = 0.56;
-              racer.rampBoostTimer = 1.65;
-              racer.cheerTimer = 0.8;
+              racer.rampBoostTimer = 1.75;
+              racer.cheerTimer = 0.85;
             } else {
-              racer.rampBoostTimer = 0.85;
+              racer.rampBoostTimer = 0.9;
             }
 
-            const fxY = trackY - racer.z - 22;
-            spawnSnowSpray(state, racer.visualX - 12, trackY - obs.height, 7, '#FFE89E', rng);
-            events.push({
-              type: 'score',
-              seatIndex: racer.seatIndex,
-              delta: pts,
-              x: racer.visualX,
-              y: fxY,
-              streak: racer.streak,
-            });
+            const lipPt = projectTrackPoint(racer.trackRow, racer.visualX, obs.height, state.isSolo);
+            const arenaFx = toArenaPoint(lipPt.x, lipPt.y - 18, state.isSolo);
+            spawnSnowSpray(state, lipPt.x - 10, lipPt.y, 7, '#FFE89E', rng);
             if (isTrick) {
               events.push({
                 type: 'sparkle',
-                x: racer.visualX,
-                y: fxY,
+                x: arenaFx.x,
+                y: arenaFx.y,
                 color: '#F6C343',
                 count: 10,
               });
@@ -699,86 +804,99 @@ export const sledDashGame = defineMiniGame<SledDashState>({
           continue;
         }
 
-        // Sheep or Snowdrift obstacle
+        // Sheep, Snowdrift, Pine, or Icy Crevasse hazard
+        // Recessed crevasse uses an inset trench window matching its painted blue lips;
+        // raised obstacles use the sled's ±16px nose/tail body span.
         const inZone =
-          racer.distance + 16 >= obs.worldX - obs.halfWidth &&
-          racer.distance - 16 <= obs.worldX + obs.halfWidth;
-        const passed = racer.distance - 16 > obs.worldX + obs.halfWidth;
+          obs.kind === 'crevasse'
+            ? racer.distance >= obs.worldX - obs.halfWidth + 4 &&
+              racer.distance <= obs.worldX + obs.halfWidth - 4
+            : racer.distance + 16 >= obs.worldX - obs.halfWidth &&
+              racer.distance - 16 <= obs.worldX + obs.halfWidth;
+        const passed =
+          obs.kind === 'crevasse'
+            ? racer.distance > obs.worldX + obs.halfWidth - 4
+            : racer.distance - 16 > obs.worldX + obs.halfWidth;
 
         if (inZone) {
-          // Generous vertical clearance so kids feel awesome hopping over sheep!
-          if (racer.z < obs.height - 5 && racer.graceTimer <= 0) {
+          // Generous clearance for sheep/snowdrift/pine; crevasse requires being airborne (> 7px)
+          const minClearZ = obs.kind === 'crevasse' ? 7 : obs.height - 5;
+          if (racer.z < minClearZ && racer.graceTimer <= 0) {
             racer.resolvedObstacles.add(obs.id);
-            racer.stumbleTimer = 0.55;
-            racer.graceTimer = 0.78;
+            racer.stumbleTimer = 0.62;
+            racer.graceTimer = 0.82;
             racer.streak = 0;
-            // Playful little snow-poof hop (zero score lost, zero harm!)
-            racer.vz = Math.max(racer.vz, 125);
+            // Playful tactile snow-bump bounce (zero negative score, zero instant death!)
+            racer.vz = Math.max(racer.vz, 138);
             racer.z = Math.max(racer.z, 2);
 
-            const fxY = trackY - 22;
-            spawnSnowSpray(state, racer.visualX + 8, trackY - 6, 10, '#FFFFFF', rng);
-            events.push({ type: 'snow', x: racer.visualX + 8, y: fxY, count: 9 });
+            const bumpPt = projectTrackPoint(racer.trackRow, racer.visualX + 8, 18, state.isSolo);
+            const arenaFx = toArenaPoint(bumpPt.x, bumpPt.y, state.isSolo);
+            spawnSnowSpray(
+              state,
+              groundPt.x + 8,
+              groundPt.y - 4,
+              11,
+              obs.kind === 'crevasse' ? '#BAE6FD' : '#FFFFFF',
+              rng,
+            );
+            events.push({ type: 'snow', x: arenaFx.x, y: arenaFx.y, count: 10 });
             if (!state.seats[racer.seatIndex]?.isBot) {
-              events.push({ type: 'bonk', x: racer.visualX, y: fxY, intensity: 0.75 });
+              events.push({ type: 'bonk', x: arenaFx.x, y: arenaFx.y, intensity: 0.78 });
             }
           }
         } else if (passed) {
-          // Cleanly hopped over the sheep / snowdrift!
+          // Cleanly cleared the hazard! Builds downhill momentum streak (zero phantom score popups!)
           racer.resolvedObstacles.add(obs.id);
-          const pts = 1 * pointMult;
-          racer.score += pts;
           racer.streak += 1;
-          const fxY = trackY - racer.z - 26;
-          events.push({
-            type: 'score',
-            seatIndex: racer.seatIndex,
-            delta: pts,
-            x: racer.visualX,
-            y: fxY,
-            streak: racer.streak,
-          });
         }
       }
 
-      // Resolve berry pickups (visual center of seated Viking kid is z + 16)
+      // Resolve Golden Cloudberry pickups (ONE unmistakable scoring value: +1 normal, +2 Frenzy!)
+      // Suppress pickups during the initial snow-poof tumble so crashing into a hazard never rewards overhead berries.
       const sledCenterZ = racer.z + 16;
-      for (let i = 0; i < state.berries.length; i++) {
-        const berry = state.berries[i]!;
-        if (berry.worldX < prevDist - 50) continue;
-        if (berry.worldX > racer.distance + 50) break;
-        if (racer.collectedBerries.has(berry.id)) continue;
+      if (racer.stumbleTimer <= 0.35) {
+        for (let i = 0; i < state.berries.length; i++) {
+          const berry = state.berries[i]!;
+          if (berry.worldX < prevDist - 52) continue;
+          if (berry.worldX > racer.distance + 52) break;
+          if (racer.collectedBerries.has(berry.id)) continue;
 
-        const dx = berry.worldX - racer.distance;
-        const dz = berry.altitude - sledCenterZ;
-        // Forgiving horizontal scoop, honest vertical reach so high golden berries truly reward soaring jumps
-        const hitX = 32 + berry.radius;
-        const hitZ = berry.kind === 'golden' ? 18 : 22;
-        if (Math.abs(dx) <= hitX && Math.abs(dz) <= hitZ) {
-          racer.collectedBerries.add(berry.id);
-          const basePts = berry.kind === 'golden' ? 3 : 1;
-          const pts = basePts * pointMult;
-          racer.score += pts;
-          if (berry.kind === 'golden') {
-            racer.cheerTimer = 0.7;
-          }
-          const fxY = trackY - berry.altitude - 14;
-          events.push({
-            type: 'score',
-            seatIndex: racer.seatIndex,
-            delta: pts,
-            x: racer.visualX,
-            y: fxY,
-            streak: racer.streak,
-          });
-          if (berry.kind === 'golden') {
+          const dx = berry.worldX - racer.distance;
+          const dz = berry.altitude - sledCenterZ;
+          const hitX = 33 + berry.radius;
+          const hitZ = 18;
+          if (Math.abs(dx) <= hitX && Math.abs(dz) <= hitZ) {
+            racer.collectedBerries.add(berry.id);
+            const pts = 1 * pointMult;
+            racer.score += pts;
+            if (berry.altitude >= 60) {
+              racer.cheerTimer = 0.55;
+            }
+            const berryPt = projectTrackPoint(
+              racer.trackRow,
+              racer.visualX,
+              berry.altitude + 12,
+              state.isSolo,
+            );
+            const arenaFx = toArenaPoint(berryPt.x, berryPt.y, state.isSolo);
             events.push({
-              type: 'sparkle',
-              x: racer.visualX,
-              y: fxY,
-              color: '#F6C343',
-              count: 10,
+              type: 'score',
+              seatIndex: racer.seatIndex,
+              delta: pts,
+              x: arenaFx.x,
+              y: arenaFx.y,
+              streak: racer.streak,
             });
+            if (berry.altitude >= 64) {
+              events.push({
+                type: 'sparkle',
+                x: arenaFx.x,
+                y: arenaFx.y,
+                color: '#F6C343',
+                count: 6,
+              });
+            }
           }
         }
       }
@@ -790,7 +908,7 @@ export const sledDashGame = defineMiniGame<SledDashState>({
       pf.age += dt;
       pf.x += pf.vx * dt;
       pf.y += pf.vy * dt;
-      pf.vy += 120 * dt;
+      pf.vy += 125 * dt;
       if (pf.age >= pf.maxAge) {
         state.puffs.splice(i, 1);
       }
@@ -833,6 +951,7 @@ export const sledDashGame = defineMiniGame<SledDashState>({
       durationSec: state.elapsedSec,
       stats: {
         topDistance: Math.round(Math.max(...state.racers.map((r) => r.distance))),
+        soloMode: state.isSolo,
       },
     };
   },

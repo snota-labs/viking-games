@@ -1,8 +1,14 @@
 import { PALETTE, getVikingSpec, type NorseArt } from '../../art/index.ts';
 import { ARENA_WIDTH, type RenderView } from '../types.ts';
 import {
+  getSlopeAngle,
+  getSlopeTan,
+  getTrackSurfaceY,
+  projectTrackPoint,
   SLED_MAX_ALTITUDE,
-  SLED_TRACK_Y,
+  SLED_SOLO_ANCHOR_X,
+  SLED_SOLO_ANCHOR_Y,
+  SLED_SOLO_ZOOM,
   type CourseBerry,
   type SledDashState,
   type SledRacerState,
@@ -63,35 +69,38 @@ function drawAlpineBackdrop(
     state.racers.length > 0
       ? state.racers.reduce((sum, r) => sum + r.distance, 0) / state.racers.length
       : timeSec * 220;
+  const slopeTan = getSlopeTan(state.isSolo);
+  const horizonBaseY = state.isSolo ? 215 : 104;
+  const horizonY = (x: number): number => horizonBaseY + (x - 500) * slopeTan;
 
   ctx.save();
 
-  // 1. Full-viewport Nordic sky extending far above canonical arena (for tall portrait screens)
-  const skyGrad = ctx.createLinearGradient(0, -900, 0, 145);
+  // 1. Full-viewport Nordic alpine sky extending far above canonical arena
+  const skyGrad = ctx.createLinearGradient(0, -900, 0, horizonBaseY + 140);
   if (state.frenzy) {
     skyGrad.addColorStop(0, '#1B4B7A');
-    skyGrad.addColorStop(0.58, '#2C7BA8');
-    skyGrad.addColorStop(0.85, '#59B7CE');
+    skyGrad.addColorStop(0.55, '#2C7BA8');
+    skyGrad.addColorStop(0.84, '#59B7CE');
     skyGrad.addColorStop(1, '#BCE9F7');
   } else {
     skyGrad.addColorStop(0, '#276FAF');
-    skyGrad.addColorStop(0.58, '#4CA2D4');
+    skyGrad.addColorStop(0.56, '#4CA2D4');
     skyGrad.addColorStop(0.86, '#84CCF0');
     skyGrad.addColorStop(1, '#CBEAF9');
   }
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(-2400, -2400, 6000, 2560);
+  ctx.fillRect(-2400, -2400, 6000, 4200);
 
   // 2. Warm Nordic winter sun (or Northern Lights Aurora ribbons during Fjord Frenzy)
   if (state.frenzy) {
     ctx.save();
     for (let band = 0; band < 2; band++) {
-      const baseY = -130 + band * 85;
+      const baseY = (state.isSolo ? -65 : -130) + band * 85;
       const grad = ctx.createLinearGradient(0, baseY - 55, 0, baseY + 55);
       grad.addColorStop(0, 'rgba(246, 195, 67, 0)');
       grad.addColorStop(
         0.5,
-        band === 0 ? 'rgba(94, 234, 212, 0.36)' : 'rgba(246, 195, 67, 0.38)',
+        band === 0 ? 'rgba(94, 234, 212, 0.38)' : 'rgba(246, 195, 67, 0.4)',
       );
       grad.addColorStop(1, 'rgba(246, 195, 67, 0)');
       ctx.fillStyle = grad;
@@ -108,30 +117,29 @@ function drawAlpineBackdrop(
     }
     ctx.restore();
   } else {
-    // Soft glowing winter sun perched above the distant alpine peaks
-    const sunX = 710;
-    const sunY = -105;
-    const sunHalo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 130);
-    sunHalo.addColorStop(0, 'rgba(255, 245, 196, 0.92)');
-    sunHalo.addColorStop(0.38, 'rgba(255, 232, 158, 0.34)');
+    const sunX = 720;
+    const sunY = state.isSolo ? -40 : -105;
+    const sunHalo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 136);
+    sunHalo.addColorStop(0, 'rgba(255, 245, 196, 0.94)');
+    sunHalo.addColorStop(0.38, 'rgba(255, 232, 158, 0.36)');
     sunHalo.addColorStop(1, 'rgba(255, 232, 158, 0)');
     ctx.fillStyle = sunHalo;
     ctx.beginPath();
-    ctx.arc(sunX, sunY, 130, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 136, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(sunX, sunY, 32, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
     ctx.fillStyle = '#FFF3C4';
     ctx.fill();
   }
 
-  // Cheerful winter clouds drifting lazily across upper sky
+  // Cheerful winter clouds drifting across upper sky
   const cloudScroll = (avgDist * 0.035) % 1400;
   ctx.fillStyle = 'rgba(255, 252, 245, 0.80)';
   for (let i = -1; i <= 5; i++) {
     const cx = i * 260 - (cloudScroll % 260) + 70;
-    const cy = (i & 1) === 0 ? -155 : -42;
+    const cy = (i & 1) === 0 ? -135 : -24;
     ctx.beginPath();
     ctx.arc(cx, cy, 24, 0, Math.PI * 2);
     ctx.arc(cx + 22, cy - 8, 28, 0, Math.PI * 2);
@@ -139,129 +147,151 @@ function drawAlpineBackdrop(
     ctx.fill();
   }
 
-  // 3. Layered parallax snow-capped Nordic fjord mountains (back range + sunlit front range)
+  // 3. Layered parallax snow-capped Nordic fjord mountains (gently echoing the downhill vista)
   const backScroll = (avgDist * 0.035) % 520;
+  const mtBaseOffset = state.isSolo ? 86 : 0;
   ctx.beginPath();
-  ctx.moveTo(-600, 128);
+  ctx.moveTo(-600, 420);
   for (let i = -2; i <= 5; i++) {
     const mx = i * 520 - backScroll;
-    ctx.lineTo(mx + 145, -82);
-    ctx.lineTo(mx + 295, 24);
-    ctx.lineTo(mx + 415, -56);
-    ctx.lineTo(mx + 520, 90);
+    ctx.lineTo(mx + 145, -78 + mtBaseOffset);
+    ctx.lineTo(mx + 295, 28 + mtBaseOffset);
+    ctx.lineTo(mx + 415, -52 + mtBaseOffset);
+    ctx.lineTo(mx + 520, 96 + mtBaseOffset);
   }
-  ctx.lineTo(2000, 128);
+  ctx.lineTo(2000, 420);
   ctx.closePath();
   ctx.fillStyle = state.frenzy ? '#4A7CA8' : '#6D9DC2';
   ctx.fill();
 
   const farScroll = (avgDist * 0.07) % 420;
   ctx.beginPath();
-  ctx.moveTo(-600, 128);
+  ctx.moveTo(-600, 440);
   for (let i = -2; i <= 6; i++) {
     const mx = i * 420 - farScroll;
-    ctx.lineTo(mx + 110, 4);
-    ctx.lineTo(mx + 220, 72);
-    ctx.lineTo(mx + 315, -18);
-    ctx.lineTo(mx + 420, 108);
+    ctx.lineTo(mx + 110, 8 + mtBaseOffset);
+    ctx.lineTo(mx + 220, 78 + mtBaseOffset);
+    ctx.lineTo(mx + 315, -14 + mtBaseOffset);
+    ctx.lineTo(mx + 420, 114 + mtBaseOffset);
   }
-  ctx.lineTo(2000, 128);
+  ctx.lineTo(2000, 440);
   ctx.closePath();
   ctx.fillStyle = state.frenzy ? '#5D8FB8' : '#86B6D4';
   ctx.fill();
 
-  // Snow caps on peaks
+  // Snow caps on distant peaks
   ctx.fillStyle = 'rgba(244, 250, 253, 0.88)';
   for (let i = -2; i <= 6; i++) {
     const mx = i * 420 - farScroll;
     ctx.beginPath();
-    ctx.moveTo(mx + 110, 4);
-    ctx.lineTo(mx + 146, 42);
-    ctx.lineTo(mx + 122, 36);
-    ctx.lineTo(mx + 110, 46);
-    ctx.lineTo(mx + 96, 36);
-    ctx.lineTo(mx + 74, 42);
+    ctx.moveTo(mx + 110, 8 + mtBaseOffset);
+    ctx.lineTo(mx + 146, 46 + mtBaseOffset);
+    ctx.lineTo(mx + 122, 40 + mtBaseOffset);
+    ctx.lineTo(mx + 110, 50 + mtBaseOffset);
+    ctx.lineTo(mx + 96, 40 + mtBaseOffset);
+    ctx.lineTo(mx + 74, 46 + mtBaseOffset);
     ctx.closePath();
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(mx + 315, -18);
-    ctx.lineTo(mx + 356, 26);
-    ctx.lineTo(mx + 330, 19);
-    ctx.lineTo(mx + 315, 30);
-    ctx.lineTo(mx + 298, 20);
-    ctx.lineTo(mx + 276, 26);
+    ctx.moveTo(mx + 315, -14 + mtBaseOffset);
+    ctx.lineTo(mx + 356, 30 + mtBaseOffset);
+    ctx.lineTo(mx + 330, 23 + mtBaseOffset);
+    ctx.lineTo(mx + 315, 34 + mtBaseOffset);
+    ctx.lineTo(mx + 298, 24 + mtBaseOffset);
+    ctx.lineTo(mx + 276, 30 + mtBaseOffset);
     ctx.closePath();
     ctx.fill();
   }
 
-  // 4. Full-viewport sunlit snowy mountainside hillside (y >= 104 extending deep into portrait bottom)
-  const snowGrad = ctx.createLinearGradient(0, 104, 0, 960);
-  snowGrad.addColorStop(0, '#F5FBFE');
-  snowGrad.addColorStop(0.55, '#E3F2FA');
-  snowGrad.addColorStop(0.85, '#C8E4F4');
-  snowGrad.addColorStop(1, '#A7D2EC');
+  // 4. Full-viewport diagonally-tilted sunlit snowy mountainside!
+  const snowGrad = ctx.createLinearGradient(0, horizonBaseY - 120, 0, 1080);
+  snowGrad.addColorStop(0, '#F6FCFF');
+  snowGrad.addColorStop(0.52, '#E3F2FA');
+  snowGrad.addColorStop(0.84, '#C5E2F3');
+  snowGrad.addColorStop(1, '#A4D0EB');
   ctx.fillStyle = snowGrad;
-  ctx.fillRect(-2400, 104, 6000, 2600);
-
-  // Subtle sunlit alpine horizon ridge stroke
-  ctx.strokeStyle = '#9BC7E0';
-  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-600, 104);
-  ctx.lineTo(2000, 104);
+  ctx.moveTo(-1200, horizonY(-1200));
+  ctx.lineTo(2400, horizonY(2400));
+  ctx.lineTo(2400, 2200);
+  ctx.lineTo(-1200, 2200);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp tilted alpine horizon ridge line
+  ctx.strokeStyle = '#9BC7E0';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-1200, horizonY(-1200));
+  ctx.lineTo(2400, horizonY(2400));
   ctx.stroke();
 
-  // 5. Parallax snow-dusted Nordic pines lining the upper slope crest (y = 110)
+  // 5. Parallax snow-dusted Nordic pines lining the tilted upper mountainside crest
   const treeScroll = (avgDist * 0.28) % 210;
-  for (let i = -2; i <= 9; i++) {
+  for (let i = -3; i <= 10; i++) {
     const tx = i * 210 - treeScroll;
-    drawPineTree(ctx, tx, 112, 0.72 + ((i & 1) * 0.16), '#2E7D52');
-    drawPineTree(ctx, tx + 96, 114, 0.56, '#3B8F5E');
+    drawPineTree(ctx, tx, horizonY(tx) + 8, 0.78 + ((i & 1) * 0.16), '#2E7D52');
+    drawPineTree(ctx, tx + 98, horizonY(tx + 98) + 10, 0.62, '#3B8F5E');
   }
 
-  // 6. Cozy lower portrait valley snowbanks, Nordic pine groves & cheerful valley hill silhouettes
+  // Subtle downhill ski-slope contour shading lines sweeping across the snowy hillside
+  ctx.strokeStyle = 'rgba(155, 200, 228, 0.24)';
+  ctx.lineWidth = 2;
+  for (const offsetY of state.isSolo ? [68, 220, 320] : [55, 240, 460]) {
+    ctx.beginPath();
+    ctx.moveTo(-900, horizonY(-900) + offsetY);
+    ctx.lineTo(2200, horizonY(2200) + offsetY);
+    ctx.stroke();
+  }
+
+  // 6. Tilted lower foreground snowbanks & pine groves for tall portrait screens
+  const lowerRidgeBase = state.isSolo ? 530 : 624;
+  const lowerY = (x: number): number => lowerRidgeBase + (x - 500) * slopeTan;
+
   ctx.fillStyle = '#C4E3F5';
   ctx.beginPath();
-  ctx.moveTo(-600, 620);
-  for (let x = -600; x <= 1800; x += 180) {
-    ctx.quadraticCurveTo(x + 90, 594, x + 180, 620);
+  ctx.moveTo(-900, lowerY(-900));
+  for (let x = -900; x <= 2100; x += 200) {
+    ctx.quadraticCurveTo(x + 100, lowerY(x + 100) - 22, x + 200, lowerY(x + 200));
   }
-  ctx.lineTo(1800, 1600);
-  ctx.lineTo(-600, 1600);
+  ctx.lineTo(2100, 2000);
+  ctx.lineTo(-900, 2000);
   ctx.closePath();
   ctx.fill();
 
   const fgTreeScroll = (avgDist * 0.48) % 260;
-  for (let i = -2; i <= 8; i++) {
+  for (let i = -3; i <= 9; i++) {
     const tx = i * 260 - fgTreeScroll;
-    drawPineTree(ctx, tx + 40, 672, 1.05, '#256B45');
-    drawPineTree(ctx, tx + 135, 694, 0.85, '#2E7D52');
+    drawPineTree(ctx, tx + 40, lowerY(tx + 40) + 52, 1.05, '#256B45');
+    drawPineTree(ctx, tx + 138, lowerY(tx + 138) + 74, 0.88, '#2E7D52');
   }
 
-  // Deeper snowy foreground drift with cozy birch fence posts for tall portrait screens
+  // Deeper foreground snowbank
+  const deepBase = lowerRidgeBase + 124;
+  const deepY = (x: number): number => deepBase + (x - 500) * slopeTan;
   ctx.fillStyle = '#ABD3EC';
   ctx.beginPath();
-  ctx.moveTo(-600, 742);
-  for (let x = -600; x <= 1800; x += 240) {
-    ctx.quadraticCurveTo(x + 120, 710, x + 240, 742);
+  ctx.moveTo(-900, deepY(-900));
+  for (let x = -900; x <= 2100; x += 240) {
+    ctx.quadraticCurveTo(x + 120, deepY(x + 120) - 26, x + 240, deepY(x + 240));
   }
-  ctx.lineTo(1800, 1600);
-  ctx.lineTo(-600, 1600);
+  ctx.lineTo(2100, 2000);
+  ctx.lineTo(-900, 2000);
   ctx.closePath();
   ctx.fill();
 
   const deepTreeScroll = (avgDist * 0.72) % 340;
-  for (let i = -2; i <= 7; i++) {
+  for (let i = -2; i <= 8; i++) {
     const tx = i * 340 - deepTreeScroll;
-    drawPineTree(ctx, tx + 90, 810, 1.25, '#1F5C3B');
+    drawPineTree(ctx, tx + 90, deepY(tx + 90) + 64, 1.25, '#1F5C3B');
   }
 
-  // 7. Gentle drifting winter snowflakes across the alpine air
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-  for (let i = 0; i < 24; i++) {
-    const sx = ((i * 173 - timeSec * (48 + (i % 4) * 14)) % 1280 + 1280) % 1280 - 140;
-    const sy = ((i * 97 + timeSec * (24 + (i % 3) * 10)) % 920 + 920) % 920 - 220;
+  // 7. Crisp drifting winter snowflakes angled subtly with downhill breeze
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.74)';
+  for (let i = 0; i < 26; i++) {
+    const sx = ((i * 173 - timeSec * (58 + (i % 4) * 16)) % 1360 + 1360) % 1360 - 180;
+    const sy = ((i * 97 + timeSec * (26 + (i % 3) * 10)) % 980 + 980) % 980 - 220;
     const r = 2 + (i % 3) * 1.1;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
@@ -274,84 +304,105 @@ function drawAlpineBackdrop(
 function drawSledTrackLane(
   ctx: CanvasRenderingContext2D,
   racer: SledRacerState,
-  frenzy: boolean,
+  state: SledDashState,
   badgeX: number,
   visLeft: number,
   visRight: number,
   art: NorseArt,
 ): void {
-  const trackY = SLED_TRACK_Y[racer.trackRow] ?? 304;
   const spec = getVikingSpec(racer.seatIndex);
-  const trackW = visRight - visLeft;
+  const yL = getTrackSurfaceY(racer.trackRow, visLeft, state.isSolo);
+  const yR = getTrackSurfaceY(racer.trackRow, visRight, state.isSolo);
+  const laneTopOffset = state.isSolo ? -14 : -11;
+  const laneHeight = state.isSolo ? 32 : 26;
 
   ctx.save();
 
-  // Groomed snow track bed ribbon spanning the full visible viewport width (including 16:9 monitors)
-  const laneTop = trackY - 12;
-  const laneHeight = 28;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
-  ctx.fillRect(visLeft, laneTop, trackW, laneHeight);
+  // Groomed snow track bed ribbon sloping diagonally downhill across the full visible viewport!
+  ctx.beginPath();
+  ctx.moveTo(visLeft, yL + laneTopOffset);
+  ctx.lineTo(visRight, yR + laneTopOffset);
+  ctx.lineTo(visRight, yR + laneTopOffset + laneHeight);
+  ctx.lineTo(visLeft, yL + laneTopOffset + laneHeight);
+  ctx.closePath();
+  ctx.fillStyle = state.isSolo ? 'rgba(255, 255, 255, 0.86)' : 'rgba(255, 255, 255, 0.78)';
+  ctx.fill();
 
-  // Subtle lower snow lip shadow for crisp 2.5D terrace readability
-  ctx.fillStyle = 'rgba(130, 178, 212, 0.36)';
-  ctx.fillRect(visLeft, laneTop + laneHeight, trackW, 7);
+  // Lower snowbank terrace shadow for crisp 2.5D depth
+  ctx.beginPath();
+  ctx.moveTo(visLeft, yL + laneTopOffset + laneHeight);
+  ctx.lineTo(visRight, yR + laneTopOffset + laneHeight);
+  ctx.lineTo(visRight, yR + laneTopOffset + laneHeight + (state.isSolo ? 10 : 7));
+  ctx.lineTo(visLeft, yL + laneTopOffset + laneHeight + (state.isSolo ? 10 : 7));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(122, 174, 210, 0.42)';
+  ctx.fill();
 
-  // Subtle seat-colored trail trim line along bottom snowbank edge
+  // Seat-colored racing trim stripe along bottom snowbank edge
+  ctx.beginPath();
+  ctx.moveTo(visLeft, yL + laneTopOffset + laneHeight - 4);
+  ctx.lineTo(visRight, yR + laneTopOffset + laneHeight - 4);
+  ctx.lineTo(visRight, yR + laneTopOffset + laneHeight);
+  ctx.lineTo(visLeft, yL + laneTopOffset + laneHeight);
+  ctx.closePath();
   ctx.fillStyle = spec.color;
-  ctx.globalAlpha = 0.24;
-  ctx.fillRect(visLeft, laneTop + laneHeight - 4, trackW, 4);
+  ctx.globalAlpha = state.isSolo ? 0.3 : 0.25;
+  ctx.fill();
   ctx.globalAlpha = 1;
 
-  // Scrolling carved sled-runner snow grooves & distance snow markers
-  const dashOffset = -(racer.distance % 90);
-  ctx.strokeStyle = 'rgba(155, 200, 228, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([28, 62]);
+  // Scrolling carved sled-runner snow grooves along the downhill slope
+  const dashOffset = -(racer.distance % 92);
+  ctx.strokeStyle = 'rgba(150, 198, 228, 0.58)';
+  ctx.lineWidth = state.isSolo ? 2.4 : 2;
+  ctx.setLineDash([30, 62]);
   ctx.lineDashOffset = -dashOffset;
   ctx.beginPath();
-  ctx.moveTo(visLeft, trackY - 2);
-  ctx.lineTo(visRight, trackY - 2);
-  ctx.moveTo(visLeft, trackY + 6);
-  ctx.lineTo(visRight, trackY + 6);
+  ctx.moveTo(visLeft, yL - 2);
+  ctx.lineTo(visRight, yR - 2);
+  ctx.moveTo(visLeft, yL + 6);
+  ctx.lineTo(visRight, yR + 6);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Small Nordic slalom pine-bough post markers scrolling smoothly on upper track edge
-  const postStep = 260;
+  // Small Nordic slalom pine-bough pennant markers scrolling smoothly along upper track edge
+  const postStep = 250;
   const firstPost = Math.floor((racer.distance + visLeft - racer.visualX) / postStep) * postStep;
   const lastPost = racer.distance + visRight - racer.visualX + postStep;
   for (let wx = firstPost; wx <= lastPost; wx += postStep) {
     const sx = wx - racer.distance + racer.visualX;
     if (sx < visLeft - 40 || sx > visRight + 40) continue;
+    const py = getTrackSurfaceY(racer.trackRow, sx, state.isSolo) + laneTopOffset + 3;
     ctx.strokeStyle = PALETTE.woodPine;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(sx, laneTop + 3);
-    ctx.lineTo(sx, laneTop - 16);
+    ctx.moveTo(sx, py);
+    ctx.lineTo(sx, py - 18);
     ctx.stroke();
 
-    ctx.fillStyle = frenzy ? PALETTE.gold : spec.color;
+    ctx.fillStyle = state.frenzy ? PALETTE.gold : spec.color;
     ctx.strokeStyle = PALETTE.outline;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(sx, laneTop - 16);
-    ctx.lineTo(sx + 13, laneTop - 11);
-    ctx.lineTo(sx, laneTop - 6);
+    ctx.moveTo(sx, py - 18);
+    ctx.lineTo(sx + 14, py - 12);
+    ctx.lineTo(sx, py - 7);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
   }
 
-  // Colorblind-safe lane badge on far-left visible margin (identifies each Viking's track instantly!)
-  const badgeY = trackY - 10;
-  ctx.beginPath();
-  ctx.arc(badgeX, badgeY, 15, 0, Math.PI * 2);
-  ctx.fillStyle = spec.color;
-  ctx.fill();
-  ctx.lineWidth = 2.6;
-  ctx.strokeStyle = PALETTE.outline;
-  ctx.stroke();
-  art.drawEmblem(ctx, spec.emblem, badgeX, badgeY, 7.5, spec.textOnColor, PALETTE.outline);
+  // Colorblind-safe lane badge on far-left visible margin in multi-track party/Cup mode
+  if (!state.isSolo) {
+    const badgeY = getTrackSurfaceY(racer.trackRow, badgeX, false) - 10;
+    ctx.beginPath();
+    ctx.arc(badgeX, badgeY, 14.5, 0, Math.PI * 2);
+    ctx.fillStyle = spec.color;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+    art.drawEmblem(ctx, spec.emblem, badgeX, badgeY, 7.2, spec.textOnColor, PALETTE.outline);
+  }
 
   ctx.restore();
 }
@@ -360,6 +411,7 @@ function drawWoollySheep(
   ctx: CanvasRenderingContext2D,
   x: number,
   trackY: number,
+  slopeAngle: number,
   timeSec: number,
   cleared: boolean,
   id: number,
@@ -367,6 +419,7 @@ function drawWoollySheep(
   const hop = cleared ? Math.abs(Math.sin(timeSec * 12 + id)) * 8 : Math.sin(timeSec * 3.5 + id) * 1.4;
   ctx.save();
   ctx.translate(x, trackY - hop);
+  ctx.rotate(slopeAngle * 0.55);
 
   // Soft snow shadow
   ctx.beginPath();
@@ -403,7 +456,7 @@ function drawWoollySheep(
   ctx.ellipse(0, -13, 14, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Cute espresso sheep face on left side (facing incoming sled!)
+  // Cute espresso sheep face facing uphill toward incoming sled
   ctx.beginPath();
   ctx.ellipse(-15, -14, 8, 6.5, -0.15, 0, Math.PI * 2);
   ctx.fillStyle = '#4B3E4D';
@@ -419,7 +472,6 @@ function drawWoollySheep(
   ctx.fill();
   ctx.stroke();
 
-  // Expressive eyes (happy wide eyes when hopped over, cozy sleepy eyes while waiting)
   if (cleared) {
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
@@ -437,7 +489,7 @@ function drawWoollySheep(
     ctx.stroke();
   }
 
-  // Little wool tuft on top of head
+  // Wool tuft
   ctx.beginPath();
   ctx.arc(-14, -20, 4, 0, Math.PI * 2);
   ctx.fillStyle = '#FFF9EE';
@@ -450,11 +502,13 @@ function drawSnowdriftObstacle(
   ctx: CanvasRenderingContext2D,
   x: number,
   trackY: number,
+  slopeAngle: number,
   timeSec: number,
   id: number,
 ): void {
   ctx.save();
   ctx.translate(x, trackY);
+  ctx.rotate(slopeAngle);
 
   // Soft snow shadow
   ctx.beginPath();
@@ -478,7 +532,7 @@ function drawSnowdriftObstacle(
   ctx.strokeStyle = PALETTE.outline;
   ctx.stroke();
 
-  // Highlight facet curve
+  // Highlight curve
   ctx.beginPath();
   ctx.moveTo(-12, -14);
   ctx.quadraticCurveTo(-2, -20, 8, -14);
@@ -487,7 +541,7 @@ function drawSnowdriftObstacle(
   ctx.lineCap = 'round';
   ctx.stroke();
 
-  // Cheerful tiny wooden warning stick & fluttering Nordic pennant
+  // Cheerful wooden warning stick & fluttering pennant
   const flutter = Math.sin(timeSec * 9 + id) * 2.5;
   ctx.strokeStyle = PALETTE.woodDark;
   ctx.lineWidth = 2.6;
@@ -510,17 +564,109 @@ function drawSnowdriftObstacle(
   ctx.restore();
 }
 
+function drawPineHazard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  trackY: number,
+  slopeAngle: number,
+): void {
+  ctx.save();
+  ctx.translate(x, trackY);
+
+  // Ground shadow aligned with slope
+  ctx.save();
+  ctx.rotate(slopeAngle);
+  ctx.beginPath();
+  ctx.ellipse(0, 3, 21, 5.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.shadow;
+  ctx.fill();
+  ctx.restore();
+
+  // Upright chunky snowy alpine spruce obstacle (clearly taller & greener than snowdrifts!)
+  drawPineTree(ctx, 0, 1, 0.72, '#1F7A4D');
+
+  // Subtle crimson Nordic ribbon wrap around trunk so it reads unmistakably as a jump hazard
+  ctx.fillStyle = '#E5484D';
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(-5.5, -9, 11, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawCrevasseHazard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  trackY: number,
+  halfWidth: number,
+  slopeAngle: number,
+  timeSec: number,
+): void {
+  ctx.save();
+  ctx.translate(x, trackY);
+  ctx.rotate(slopeAngle);
+
+  // Recessed icy-blue glacier trench carved into the snow track
+  ctx.beginPath();
+  ctx.moveTo(-halfWidth, -6);
+  ctx.lineTo(halfWidth, -6);
+  ctx.lineTo(halfWidth - 6, 15);
+  ctx.lineTo(-halfWidth + 6, 15);
+  ctx.closePath();
+  const trenchGrad = ctx.createLinearGradient(0, -6, 0, 15);
+  trenchGrad.addColorStop(0, '#1D5E96');
+  trenchGrad.addColorStop(0.55, '#133C66');
+  trenchGrad.addColorStop(1, '#0C2847');
+  ctx.fillStyle = trenchGrad;
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Glistening ice-blue jagged snow lips on both edges
+  ctx.fillStyle = '#9CDCF4';
+  ctx.beginPath();
+  ctx.moveTo(-halfWidth, -6);
+  ctx.lineTo(-halfWidth + 10, -2);
+  ctx.lineTo(-halfWidth + 6, 5);
+  ctx.lineTo(-halfWidth + 2, 1);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(halfWidth, -6);
+  ctx.lineTo(halfWidth - 10, -2);
+  ctx.lineTo(halfWidth - 6, 5);
+  ctx.lineTo(halfWidth - 2, 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle shimmering frost sparkle inside the crevasse
+  const shimmer = 0.4 + Math.sin(timeSec * 6 + x * 0.03) * 0.25;
+  ctx.fillStyle = `rgba(186, 230, 253, ${shimmer.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(0, 4, halfWidth * 0.55, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawWoodenJumpRamp(
   ctx: CanvasRenderingContext2D,
   x: number,
   trackY: number,
   halfWidth: number,
   height: number,
+  slopeAngle: number,
   frenzy: boolean,
   timeSec: number,
 ): void {
   ctx.save();
   ctx.translate(x, trackY);
+  ctx.rotate(slopeAngle);
 
   // Ground shadow
   ctx.beginPath();
@@ -528,12 +674,12 @@ function drawWoodenJumpRamp(
   ctx.fillStyle = PALETTE.shadow;
   ctx.fill();
 
-  // Subtle golden launch halo at lip
-  const glow = 0.25 + Math.sin(timeSec * 7) * 0.12;
+  // Golden launch halo at lip
+  const glow = 0.26 + Math.sin(timeSec * 7) * 0.12;
   ctx.beginPath();
-  ctx.arc(halfWidth - 2, -height - 2, 16, 0, Math.PI * 2);
+  ctx.arc(halfWidth - 2, -height - 4, 17, 0, Math.PI * 2);
   ctx.fillStyle = frenzy
-    ? `rgba(246, 195, 67, ${(glow + 0.22).toFixed(3)})`
+    ? `rgba(246, 195, 67, ${(glow + 0.24).toFixed(3)})`
     : `rgba(255, 232, 158, ${glow.toFixed(3)})`;
   ctx.fill();
 
@@ -543,31 +689,31 @@ function drawWoodenJumpRamp(
   ctx.lineWidth = 2.4;
   ctx.beginPath();
   ctx.moveTo(-halfWidth, 2);
-  ctx.quadraticCurveTo(0, -height * 0.35, halfWidth, -height);
+  ctx.quadraticCurveTo(0, -height * 0.35, halfWidth, -height - 4);
   ctx.lineTo(halfWidth, 2);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Bright birch plank top deck
+  // Bright birch plank top deck angled upward off the downhill grade!
   ctx.beginPath();
   ctx.moveTo(-halfWidth, 2);
-  ctx.quadraticCurveTo(0, -height * 0.35, halfWidth, -height);
-  ctx.lineTo(halfWidth, -height + 7);
+  ctx.quadraticCurveTo(0, -height * 0.35, halfWidth, -height - 4);
+  ctx.lineTo(halfWidth, -height + 3);
   ctx.quadraticCurveTo(0, -height * 0.35 + 6, -halfWidth + 8, 2);
   ctx.closePath();
   ctx.fillStyle = frenzy ? PALETTE.gold : PALETTE.woodBirch;
   ctx.fill();
   ctx.stroke();
 
-  // Painted golden chevron stripes indicating "LAUNCH UP!"
+  // Painted golden launch chevrons
   ctx.strokeStyle = frenzy ? PALETTE.parchment : PALETTE.goldLight;
   ctx.lineWidth = 2.4;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const offset of [-4, 12]) {
     const cx = offset;
-    const cy = -height * ((cx + halfWidth) / (halfWidth * 2)) * 0.65 - 2;
+    const cy = -height * ((cx + halfWidth) / (halfWidth * 2)) * 0.7 - 3;
     ctx.beginPath();
     ctx.moveTo(cx - 5, cy + 4);
     ctx.lineTo(cx + 3, cy - 2);
@@ -578,87 +724,56 @@ function drawWoodenJumpRamp(
   ctx.restore();
 }
 
-function drawCourseBerry(
+function drawGoldenCloudberry(
   ctx: CanvasRenderingContext2D,
   berry: CourseBerry,
   x: number,
   trackY: number,
+  frenzy: boolean,
   timeSec: number,
 ): void {
-  const bob = Math.sin(timeSec * 5.2 + berry.id * 1.1) * 3.2;
+  const bob = Math.sin(timeSec * 5.2 + berry.id * 1.1) * 3;
   const y = trackY - berry.altitude + bob;
   const r = berry.radius;
 
   ctx.save();
   ctx.translate(x, y);
 
-  if (berry.kind === 'golden') {
-    // Radiant golden star-berry halo
-    const pulse = 1 + Math.sin(timeSec * 9 + berry.id) * 0.14;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.48 * pulse, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(246, 195, 67, 0.38)';
-    ctx.fill();
+  // Soft golden sunlight halo (warmer & pulsing brighter during 2x Fjord Frenzy!)
+  const pulse = 1 + Math.sin(timeSec * 7.5 + berry.id) * 0.1;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * (frenzy ? 1.55 : 1.32) * pulse, 0, Math.PI * 2);
+  ctx.fillStyle = frenzy ? 'rgba(246, 195, 67, 0.48)' : 'rgba(255, 226, 122, 0.42)';
+  ctx.fill();
 
-    // 5-point golden star-berry silhouette (unmistakable high-value target!)
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI) / 5 + Math.sin(timeSec * 3 + berry.id) * 0.08;
-      const rad = i % 2 === 0 ? r * 1.05 : r * 0.52;
-      const px = Math.cos(a) * rad;
-      const py = Math.sin(a) * rad;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fillStyle = PALETTE.gold;
-    ctx.fill();
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
+  // Emerald Nordic leaf crown
+  ctx.fillStyle = PALETTE.leafGreen;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineWidth = 1.9;
+  ctx.beginPath();
+  ctx.ellipse(-4.5, -r * 0.76, 5.5, 3, -0.45, 0, Math.PI * 2);
+  ctx.ellipse(4.5, -r * 0.76, 5.5, 3, 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
 
-    // Glint center
-    ctx.beginPath();
-    ctx.arc(-2, -2, r * 0.28, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFDF0';
-    ctx.fill();
-  } else {
-    // Plump ruby Nordic cloudberry cluster
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 224, 232, 0.42)';
-    ctx.fill();
+  // Plump scalloped Golden Cloudberry body (unmistakable single collectible silhouette!)
+  const grad = ctx.createRadialGradient(-3, -3, 2, 0, 1, r);
+  grad.addColorStop(0, '#FFF6B8');
+  grad.addColorStop(0.5, '#F6C343');
+  grad.addColorStop(1, '#D97706');
+  ctx.beginPath();
+  ctx.arc(0, 1, r * 0.86, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 2.3;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
 
-    // Little green Nordic leaf crown
-    ctx.fillStyle = PALETTE.leafGreen;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(-4, -r * 0.72, 5.5, 3, -0.45, 0, Math.PI * 2);
-    ctx.ellipse(4, -r * 0.72, 5.5, 3, 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Cluster drupelets
-    const grad = ctx.createRadialGradient(-3, -3, 2, 0, 0, r);
-    grad.addColorStop(0, '#FF8FA3');
-    grad.addColorStop(0.55, PALETTE.berryRed);
-    grad.addColorStop(1, '#A61E4D');
-    ctx.beginPath();
-    ctx.arc(0, 1, r * 0.82, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = PALETTE.outline;
-    ctx.stroke();
-
-    // Gloss dot
-    ctx.beginPath();
-    ctx.arc(-3.5, -2.5, 2.8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-    ctx.fill();
-  }
+  // Crisp glossy highlight dot
+  ctx.beginPath();
+  ctx.arc(-3.5, -2.5, 3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.fill();
 
   ctx.restore();
 }
@@ -666,19 +781,23 @@ function drawCourseBerry(
 function drawVikingSled(
   ctx: CanvasRenderingContext2D,
   racer: SledRacerState,
+  state: SledDashState,
   timeSec: number,
   art: NorseArt,
 ): void {
-  const trackY = SLED_TRACK_Y[racer.trackRow] ?? 304;
+  const slopeAngle = getSlopeAngle(state.isSolo);
+  const trackY = getTrackSurfaceY(racer.trackRow, racer.visualX, state.isSolo);
   const spec = getVikingSpec(racer.seatIndex);
   const altRatio = Math.min(1, racer.z / SLED_MAX_ALTITUDE);
 
-  // Ground shadow shrinks and softens cleanly with altitude
+  // Ground shadow hugs the tilted snow slope and softens cleanly with altitude
   ctx.save();
+  ctx.translate(racer.visualX, trackY + 3);
+  ctx.rotate(slopeAngle);
   ctx.beginPath();
   ctx.ellipse(
-    racer.visualX,
-    trackY + 3,
+    0,
+    0,
     Math.max(12, 28 * (1 - altRatio * 0.42)),
     Math.max(3, 6.5 * (1 - altRatio * 0.45)),
     0,
@@ -689,22 +808,24 @@ function drawVikingSled(
   ctx.fill();
   ctx.restore();
 
-  // Speed streaks behind sled when on a ramp boost or hot streak
-  if (racer.rampBoostTimer > 0 || racer.streak >= 3) {
+  // Speed streaks aligned with the downhill mountain grade when boosted or on a hot streak!
+  if (racer.rampBoostTimer > 0 || racer.streak >= 3 || (state.isSolo && racer.speed >= 390)) {
     ctx.save();
+    const pos = projectTrackPoint(racer.trackRow, racer.visualX, racer.z + 12, state.isSolo);
+    ctx.translate(pos.x, pos.y);
+    ctx.rotate(slopeAngle);
     ctx.strokeStyle =
       racer.rampBoostTimer > 0
-        ? 'rgba(246, 195, 67, 0.78)'
-        : 'rgba(255, 255, 255, 0.75)';
+        ? 'rgba(246, 195, 67, 0.82)'
+        : 'rgba(255, 255, 255, 0.78)';
     ctx.lineWidth = racer.rampBoostTimer > 0 ? 3.2 : 2.2;
     ctx.lineCap = 'round';
-    const baseY = trackY - racer.z - 12;
     for (let i = 0; i < 3; i++) {
-      const len = 18 + ((i * 11 + Math.floor(timeSec * 40)) % 22);
-      const sy = baseY + (i - 1) * 9;
+      const len = 20 + ((i * 11 + Math.floor(timeSec * 44)) % 24);
+      const sy = (i - 1) * 9;
       ctx.beginPath();
-      ctx.moveTo(racer.visualX - 28, sy);
-      ctx.lineTo(racer.visualX - 28 - len, sy);
+      ctx.moveTo(-28, sy);
+      ctx.lineTo(-28 - len, sy);
       ctx.stroke();
     }
     ctx.restore();
@@ -713,15 +834,16 @@ function drawVikingSled(
   ctx.save();
   ctx.translate(racer.visualX, trackY - racer.z);
 
-  // Compute pitch & joyful trick flip rotation
-  let rotation = 0;
+  // Sled pitches naturally nose-down along the mountain grade when gliding,
+  // tilts nose-up on takeoff/climb, and performs joyful 360° flips off wooden ramps!
+  let rotation = slopeAngle;
   if (racer.flipTimer > 0) {
     const progress = 1 - racer.flipTimer / 0.56;
-    rotation = -progress * Math.PI * 2;
+    rotation = slopeAngle - progress * Math.PI * 2;
   } else if (racer.z > 0.5) {
-    rotation = Math.max(-0.34, Math.min(0.24, -racer.vz * 0.00078));
+    rotation = slopeAngle + Math.max(-0.42, Math.min(0.22, -racer.vz * 0.00086));
   } else if (racer.stumbleTimer > 0) {
-    rotation = Math.sin(timeSec * 36) * 0.14;
+    rotation = slopeAngle + Math.sin(timeSec * 36) * 0.16;
   }
 
   // Subtle squash & stretch on takeoff and landing
@@ -741,12 +863,12 @@ function drawVikingSled(
   ctx.rotate(rotation);
   ctx.scale(sx, sy);
 
-  // Fluttering winter scarf trailing behind the Viking kid!
+  // Fluttering winter scarf trailing uphill behind the Viking kid!
   const scarfWave = Math.sin(timeSec * 16 + racer.seatIndex * 1.3) * 4;
   ctx.beginPath();
   ctx.moveTo(-8, -24);
-  ctx.quadraticCurveTo(-22, -26 + scarfWave, -34, -20 - scarfWave * 0.7);
-  ctx.lineTo(-32, -14 - scarfWave * 0.7);
+  ctx.quadraticCurveTo(-22, -26 + scarfWave, -35, -20 - scarfWave * 0.7);
+  ctx.lineTo(-33, -14 - scarfWave * 0.7);
   ctx.quadraticCurveTo(-20, -20 + scarfWave, -8, -19);
   ctx.closePath();
   ctx.fillStyle = spec.accent;
@@ -833,24 +955,39 @@ export function renderSledDash(
 ): void {
   drawAlpineBackdrop(ctx, state, view.timeSec);
 
-  // Render tracks top-to-bottom (row 0 -> row 3) for natural 2.5D painter's order
-  const sortedRacers = [...state.racers].sort((a, b) => a.trackRow - b.trackRow);
+  const slopeAngle = getSlopeAngle(state.isSolo);
   const visibleLeft = view.visibleArena?.left ?? 0;
   const visibleRight = view.visibleArena?.right ?? ARENA_WIDTH;
-  const visLeft = Math.min(-120, visibleLeft - 90);
-  const visRight = Math.max(ARENA_WIDTH + 120, visibleRight + 90);
+
+  ctx.save();
+  if (state.isSolo) {
+    // Heroic solo downhill camera zoom centered cleanly on the mountain track
+    ctx.translate(SLED_SOLO_ANCHOR_X, SLED_SOLO_ANCHOR_Y);
+    ctx.scale(SLED_SOLO_ZOOM, SLED_SOLO_ZOOM);
+    ctx.translate(-SLED_SOLO_ANCHOR_X, -SLED_SOLO_ANCHOR_Y);
+  }
+
+  const visLeft = state.isSolo
+    ? Math.min(-120, SLED_SOLO_ANCHOR_X + (visibleLeft - SLED_SOLO_ANCHOR_X) / SLED_SOLO_ZOOM - 90)
+    : Math.min(-120, visibleLeft - 90);
+  const visRight = state.isSolo
+    ? Math.max(ARENA_WIDTH + 120, SLED_SOLO_ANCHOR_X + (visibleRight - SLED_SOLO_ANCHOR_X) / SLED_SOLO_ZOOM + 90)
+    : Math.max(ARENA_WIDTH + 120, visibleRight + 90);
   const badgeX = Math.max(32, Math.min(206, visibleLeft + 26));
 
-  for (const racer of sortedRacers) {
-    const trackY = SLED_TRACK_Y[racer.trackRow] ?? 304;
-    drawSledTrackLane(ctx, racer, state.frenzy, badgeX, visLeft, visRight, art);
+  // Render tracks top-to-bottom (row 0 -> row 3) for natural 2.5D painter's order
+  const sortedRacers = [...state.racers].sort((a, b) => a.trackRow - b.trackRow);
 
-    // Draw visible obstacles on this racer's track
+  for (const racer of sortedRacers) {
+    drawSledTrackLane(ctx, racer, state, badgeX, visLeft, visRight, art);
+
+    // Draw visible obstacles along this racer's tilted downhill track
     for (let i = 0; i < state.obstacles.length; i++) {
       const obs = state.obstacles[i]!;
       const sx = obs.worldX - racer.distance + racer.visualX;
-      if (sx < visLeft - 80) continue;
-      if (sx > visRight + 90) break;
+      if (sx < visLeft - 90) continue;
+      if (sx > visRight + 100) break;
+      const trackY = getTrackSurfaceY(racer.trackRow, sx, state.isSolo);
 
       if (obs.kind === 'ramp') {
         drawWoodenJumpRamp(
@@ -859,6 +996,7 @@ export function renderSledDash(
           trackY,
           obs.halfWidth,
           obs.height,
+          slopeAngle,
           state.frenzy,
           view.timeSec,
         );
@@ -867,27 +1005,33 @@ export function renderSledDash(
           ctx,
           sx,
           trackY,
+          slopeAngle,
           view.timeSec,
           racer.resolvedObstacles.has(obs.id),
           obs.id,
         );
+      } else if (obs.kind === 'pine') {
+        drawPineHazard(ctx, sx, trackY, slopeAngle);
+      } else if (obs.kind === 'crevasse') {
+        drawCrevasseHazard(ctx, sx, trackY, obs.halfWidth, slopeAngle, view.timeSec);
       } else {
-        drawSnowdriftObstacle(ctx, sx, trackY, view.timeSec, obs.id);
+        drawSnowdriftObstacle(ctx, sx, trackY, slopeAngle, view.timeSec, obs.id);
       }
     }
 
-    // Draw visible uncollected berries on this racer's track
+    // Draw visible uncollected Golden Cloudberries along this racer's tilted downhill track
     for (let i = 0; i < state.berries.length; i++) {
       const berry = state.berries[i]!;
       if (racer.collectedBerries.has(berry.id)) continue;
       const sx = berry.worldX - racer.distance + racer.visualX;
       if (sx < visLeft - 50) continue;
       if (sx > visRight + 60) break;
-      drawCourseBerry(ctx, berry, sx, trackY, view.timeSec);
+      const trackY = getTrackSurfaceY(racer.trackRow, sx, state.isSolo);
+      drawGoldenCloudberry(ctx, berry, sx, trackY, state.frenzy, view.timeSec);
     }
 
     // Draw the Viking kid sled racer
-    drawVikingSled(ctx, racer, view.timeSec, art);
+    drawVikingSled(ctx, racer, state, view.timeSec, art);
   }
 
   // Draw transient powdery snow puffs
@@ -901,6 +1045,8 @@ export function renderSledDash(
     ctx.fill();
     ctx.restore();
   }
+
+  ctx.restore();
 }
 
 export function renderSledDashCardArt(
@@ -911,22 +1057,29 @@ export function renderSledDashCardArt(
 ): void {
   ctx.save();
 
-  // Sunny alpine sky + snowy hill fallback
+  // Sunny alpine sky + diagonally sloping snowy hill fallback
   const sky = ctx.createLinearGradient(0, 0, 0, height);
   sky.addColorStop(0, '#4CA2D4');
   sky.addColorStop(0.55, '#BFE6FA');
-  sky.addColorStop(0.56, '#F4FAFD');
-  sky.addColorStop(1, '#CFE7F6');
+  sky.addColorStop(1, '#E8F6FC');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
-  // Cute snow jump ramp & soaring P1 Viking on sled
-  drawWoodenJumpRamp(ctx, width * 0.36, height * 0.82, 26, 16, false, 0);
-  drawWoollySheep(ctx, width * 0.68, height * 0.84, 0, false, 1);
+  ctx.fillStyle = '#F4FAFD';
+  ctx.beginPath();
+  ctx.moveTo(0, height * 0.52);
+  ctx.lineTo(width, height * 0.72);
+  ctx.lineTo(width, height);
+  ctx.lineTo(0, height);
+  ctx.closePath();
+  ctx.fill();
+
+  drawWoodenJumpRamp(ctx, width * 0.36, height * 0.72, 26, 16, 0.2, false, 0);
+  drawWoollySheep(ctx, width * 0.72, height * 0.84, 0.2, 0, false, 1);
 
   ctx.save();
-  ctx.translate(width * 0.44, height * 0.56);
-  ctx.rotate(-0.22);
+  ctx.translate(width * 0.44, height * 0.5);
+  ctx.rotate(-0.18);
   art.drawVikingAvatar(ctx, {
     x: 0,
     y: -12,

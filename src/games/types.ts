@@ -178,12 +178,16 @@ export interface MiniGameDefinition<TState> {
   readonly descKey: I18nKey;
   readonly minHumanPlayers: 1;
   readonly maxHumanPlayers: 1 | 2 | 4;
-  readonly seatCount: (humanCount: number) => number;
+  readonly seatCount: (humanCount: number, mode?: 'quick' | 'cup') => number;
   readonly inputMode: InputMode;
   readonly defaultDurationSec: number;
   readonly implemented: boolean;
   readonly accentColor: string;
   readonly scoreUnit?: 'points' | 'wins' | 'goals';
+  /** Enables versioned 1P Quick Play personal-best tracking (for uncapped score games). */
+  readonly soloHighScore?: boolean;
+  /** Version tag for solo personal-best persistence; bump whenever scoring/pacing changes. */
+  readonly scoreBalanceVersion?: number;
   readonly controlHint: ControlHintSpec;
   readonly strings?: Readonly<Partial<Record<Locale, Readonly<Record<string, string>>>>>;
   createInitialState(config: RoundConfig, rng: SeededRng): TState;
@@ -235,6 +239,8 @@ export function defineMiniGame<TState>(
     implemented: def.implemented,
     accentColor: def.accentColor,
     scoreUnit: def.scoreUnit,
+    soloHighScore: def.soloHighScore ?? false,
+    scoreBalanceVersion: def.scoreBalanceVersion ?? 1,
     controlHint: def.controlHint,
     strings: def.strings,
     createInitialState: (config, rng) => def.createInitialState(config, rng),

@@ -36,7 +36,8 @@ function simulateSoloMatchWithHumanProxy(
 ): { result: RoundResult; finished: boolean; ticks: number } {
   const rng = createRng(seed);
   const humanRng = rng.fork(9973);
-  const totalSeats = game.seatCount(1);
+  const mode: 'quick' | 'cup' = game.seatCount(1, 'quick') === 1 ? 'cup' : 'quick';
+  const totalSeats = game.seatCount(1, mode);
   const seats = buildMatchSeats(totalSeats, 1);
 
   let state = game.createInitialState(
@@ -45,7 +46,7 @@ function simulateSoloMatchWithHumanProxy(
       seed,
       durationSec: game.defaultDurationSec,
       arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-      mode: 'quick',
+      mode,
     },
     rng,
   );
@@ -121,7 +122,10 @@ describe('Cross-game playability, invariants, and shipped 1P solo balance', () =
       expect(VALID_GESTURES.has(game.controlHint.gesture), `${game.id} gesture`).toBe(true);
       expect(typeof game.renderCardArt, `${game.id} renderCardArt`).toBe('function');
       for (let humans = 1; humans <= game.maxHumanPlayers; humans++) {
-        expect(game.seatCount(humans), `${game.id} seatCount(${humans})`).toBeGreaterThanOrEqual(
+        expect(game.seatCount(humans, 'quick'), `${game.id} quick seatCount(${humans})`).toBeGreaterThanOrEqual(
+          humans,
+        );
+        expect(game.seatCount(humans, 'cup'), `${game.id} cup seatCount(${humans})`).toBeGreaterThanOrEqual(
           humans,
         );
       }
@@ -130,90 +134,97 @@ describe('Cross-game playability, invariants, and shipped 1P solo balance', () =
 
   it('finishes cleanly with zero NaN/soft-locks when all seats are idle or spamming multi-frame touches', () => {
     for (const game of CORE_GAMES) {
-      const totalSeats = game.seatCount(1);
-      const seats = buildMatchSeats(totalSeats, totalSeats);
+      const modesToTest: readonly ('quick' | 'cup')[] =
+        game.seatCount(1, 'quick') !== game.seatCount(1, 'cup')
+          ? ['quick', 'cup']
+          : ['quick'];
 
-      // 1) Completely idle seats must still terminate cleanly within duration budget
-      const idleRng = createRng(4100 + game.id.length);
-      let idleState = game.createInitialState(
-        {
-          seats,
-          seed: 4100 + game.id.length,
-          durationSec: game.defaultDurationSec,
-          arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-          mode: 'quick',
-        },
-        idleRng,
-      );
-      let idleFinished = false;
-      const maxTicks = Math.ceil((game.defaultDurationSec + 10) / FIXED_DT);
-      for (let t = 0; t < maxTicks && !idleFinished; t++) {
-        const res = game.step(
-          idleState,
-          FIXED_DT,
-          seats.map((s) => createIdleSeatInput(s.seatIndex)),
+      for (const mode of modesToTest) {
+        const totalSeats = game.seatCount(1, mode);
+        const seats = buildMatchSeats(totalSeats, totalSeats);
+
+        // 1) Completely idle seats must still terminate cleanly within duration budget
+        const idleRng = createRng(4100 + game.id.length + (mode === 'cup' ? 17 : 0));
+        let idleState = game.createInitialState(
+          {
+            seats,
+            seed: 4100 + game.id.length + (mode === 'cup' ? 17 : 0),
+            durationSec: game.defaultDurationSec,
+            arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+            mode,
+          },
           idleRng,
         );
-        idleState = res.state;
-        idleFinished = res.finished;
-      }
-      expect(idleFinished, `${game.id} idle finish`).toBe(true);
-      const idleResult = game.getResults(idleState);
-      for (const score of idleResult.scores) {
-        expect(Number.isFinite(score), `${game.id} idle finite score`).toBe(true);
-        expect(score, `${game.id} idle non-negative score`).toBeGreaterThanOrEqual(0);
-      }
+        let idleFinished = false;
+        const maxTicks = Math.ceil((game.defaultDurationSec + 10) / FIXED_DT);
+        for (let t = 0; t < maxTicks && !idleFinished; t++) {
+          const res = game.step(
+            idleState,
+            FIXED_DT,
+            seats.map((s) => createIdleSeatInput(s.seatIndex)),
+            idleRng,
+          );
+          idleState = res.state;
+          idleFinished = res.finished;
+        }
+        expect(idleFinished, `${game.id} (${mode}) idle finish`).toBe(true);
+        const idleResult = game.getResults(idleState);
+        for (const score of idleResult.scores) {
+          expect(Number.isFinite(score), `${game.id} (${mode}) idle finite score`).toBe(true);
+          expect(score, `${game.id} (${mode}) idle non-negative score`).toBeGreaterThanOrEqual(0);
+        }
 
-      // 2) Rapid 5-tick press/release & swirling touch drag stress test
-      const spamRng = createRng(5200 + game.id.length);
-      let spamState = game.createInitialState(
-        {
-          seats,
-          seed: 5200 + game.id.length,
-          durationSec: game.defaultDurationSec,
-          arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-          mode: 'quick',
-        },
-        spamRng,
-      );
-      let spamFinished = false;
-      for (let t = 0; t < maxTicks && !spamFinished; t++) {
-        const phase = t % 10;
-        const pressed = phase < 5;
-        const justPressed = phase === 0;
-        const justReleased = phase === 5;
-        const angle = t * 0.25;
-        const spamInputs: SeatInput[] = seats.map((s) => {
-          const cx = s.seatIndex % 2 === 0 ? 250 : 750;
-          const cy = 310;
-          const x = cx + Math.cos(angle + s.seatIndex) * 90;
-          const y = cy + Math.sin(angle + s.seatIndex) * 90;
-          return {
-            seatIndex: s.seatIndex,
-            pressed,
-            justPressed,
-            justReleased,
-            bufferedPress: justPressed,
-            holdSec: pressed ? phase * FIXED_DT : 0,
-            pointerActive: true,
-            x,
-            y,
-            originX: cx,
-            originY: cy,
-            dx: Math.cos(angle) * 6,
-            dy: Math.sin(angle) * 6,
-            relativeDrag: game.inputMode === 'drag-halves',
-          };
-        });
-        const res = game.step(spamState, FIXED_DT, spamInputs, spamRng);
-        spamState = res.state;
-        spamFinished = res.finished;
-      }
-      expect(spamFinished, `${game.id} stress finish`).toBe(true);
-      const spamResult = game.getResults(spamState);
-      for (const score of spamResult.scores) {
-        expect(Number.isFinite(score), `${game.id} stress finite score`).toBe(true);
-        expect(score, `${game.id} stress non-negative score`).toBeGreaterThanOrEqual(0);
+        // 2) Rapid 5-tick press/release & swirling touch drag stress test
+        const spamRng = createRng(5200 + game.id.length + (mode === 'cup' ? 17 : 0));
+        let spamState = game.createInitialState(
+          {
+            seats,
+            seed: 5200 + game.id.length + (mode === 'cup' ? 17 : 0),
+            durationSec: game.defaultDurationSec,
+            arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+            mode,
+          },
+          spamRng,
+        );
+        let spamFinished = false;
+        for (let t = 0; t < maxTicks && !spamFinished; t++) {
+          const phase = t % 10;
+          const pressed = phase < 5;
+          const justPressed = phase === 0;
+          const justReleased = phase === 5;
+          const angle = t * 0.25;
+          const spamInputs: SeatInput[] = seats.map((s) => {
+            const cx = s.seatIndex % 2 === 0 ? 250 : 750;
+            const cy = 310;
+            const x = cx + Math.cos(angle + s.seatIndex) * 90;
+            const y = cy + Math.sin(angle + s.seatIndex) * 90;
+            return {
+              seatIndex: s.seatIndex,
+              pressed,
+              justPressed,
+              justReleased,
+              bufferedPress: justPressed,
+              holdSec: pressed ? phase * FIXED_DT : 0,
+              pointerActive: true,
+              x,
+              y,
+              originX: cx,
+              originY: cy,
+              dx: Math.cos(angle) * 6,
+              dy: Math.sin(angle) * 6,
+              relativeDrag: game.inputMode === 'drag-halves',
+            };
+          });
+          const res = game.step(spamState, FIXED_DT, spamInputs, spamRng);
+          spamState = res.state;
+          spamFinished = res.finished;
+        }
+        expect(spamFinished, `${game.id} (${mode}) stress finish`).toBe(true);
+        const spamResult = game.getResults(spamState);
+        for (const score of spamResult.scores) {
+          expect(Number.isFinite(score), `${game.id} (${mode}) stress finite score`).toBe(true);
+          expect(score, `${game.id} (${mode}) stress non-negative score`).toBeGreaterThanOrEqual(0);
+        }
       }
     }
   }, 15_000);

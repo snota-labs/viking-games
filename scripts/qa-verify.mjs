@@ -902,9 +902,53 @@ async function run() {
         `${gameId} resume failed`,
       );
 
-      await page.locator('[data-action="pause"]').click();
-      await page.locator('[data-action="home"]').click();
-      await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
+      if (gameId === 'sled-dash') {
+        // Verify 1P Quick Play Solo Downhill finishes cleanly, records a versioned Personal Best,
+        // displays the solo Podium + New Best badge, and surfaces ★ best badge on the 1P Hub card!
+        const snapSolo = await page.evaluate(() => window.__VIKING_TEST__?.getState());
+        assert(
+          snapSolo?.scores?.length === 1,
+          `1P Quick Play sled-dash expected 1 solo seat, got ${snapSolo?.scores?.length}`,
+        );
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(3200));
+        await page.locator('[data-screen="podium"]').waitFor({ state: 'visible', timeout: 3000 });
+        await page
+          .locator('[data-role="solo-best-pill"].is-new-best')
+          .waitFor({ state: 'visible', timeout: 2000 });
+        await checkNoButtonOverlaps(
+          page,
+          '.vg-podium-modal .vg-modal-actions',
+          'button',
+          'Sled Dash solo Podium actions',
+        );
+        if (opts.screenshots) {
+          await page.screenshot({
+            path: path.join(opts.outDir, 'podium-sled-dash-solo-portrait.png'),
+          });
+        }
+        await page.locator('[data-action="home"]').click();
+        await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
+        await page
+          .locator('[data-game-id="sled-dash"] [data-role="solo-best-badge"]')
+          .waitFor({ state: 'visible', timeout: 2000 });
+        if (opts.screenshots) {
+          await page.locator('[data-game-id="sled-dash"]').scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: path.join(opts.outDir, 'hub-with-solo-best-portrait.png'),
+          });
+        }
+        // Personal best badge hides cleanly in 2P party mode
+        await page.locator('[data-players="2"]').click();
+        assert(
+          (await page.locator('[data-role="solo-best-badge"]').count()) === 0,
+          'Solo best badge must hide when 2P party mode is selected',
+        );
+        await page.locator('[data-players="1"]').click();
+      } else {
+        await page.locator('[data-action="pause"]').click();
+        await page.locator('[data-action="home"]').click();
+        await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
+      }
     }
 
     // ------------------------------------------------------------------

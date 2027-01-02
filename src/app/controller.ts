@@ -49,6 +49,11 @@ import {
   flushFeedbackQueue,
   getQueuedFeedbackCount,
 } from './feedback.ts';
+import {
+  getAllSoloHighScores,
+  recordSoloScore,
+  type SoloHighScoreResult,
+} from './highScores.ts';
 import { buildMatchSeats } from './seats.ts';
 import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
 
@@ -100,6 +105,7 @@ export class AppController {
   private cup: CupSession | null = null;
   private lastCupRoundAwarded: number[] = [];
   private lastResult: RoundResult | null = null;
+  private lastSoloBest: SoloHighScoreResult | null = null;
   private lastHudState: GameHudState = {
     scores: [],
     timeLeftSec: 0,
@@ -404,6 +410,8 @@ export class AppController {
     const games = getCompatiblePlayableGames(this.selectedHumans);
     const canStartCup = games.length > 0;
     const queuedFeedbackCount = getQueuedFeedbackCount();
+    const soloHighScores =
+      this.selectedHumans === 1 ? getAllSoloHighScores(games) : undefined;
 
     renderHubView(
       this.uiLayer,
@@ -413,6 +421,7 @@ export class AppController {
         muted: this.audio.isMuted(),
         canStartCup,
         queuedFeedbackCount,
+        soloHighScores,
       },
       this.i18n,
       {
@@ -477,7 +486,7 @@ export class AppController {
 
     // Clamp active humans for this match WITHOUT mutating the user's Hub selectedHumans
     const clampedHumans = Math.max(1, Math.min(requestedHumans, game.maxHumanPlayers));
-    const totalSeats = game.seatCount(clampedHumans);
+    const totalSeats = game.seatCount(clampedHumans, mode);
     const seats = this.buildSeats(totalSeats, clampedHumans);
 
     const seed = this.allocateSeed();
@@ -487,6 +496,7 @@ export class AppController {
     this.activeHumans = clampedHumans;
     this.activeSeats = seats;
     this.lastResult = null;
+    this.lastSoloBest = null;
     this.fx.clear();
 
     this.stage.configureLayout(game.inputMode, clampedHumans, game.id);
@@ -639,8 +649,17 @@ export class AppController {
     // unseated Vikings in 2-seat games receive neutral +2 so mixed 2-seat/4-seat Cups stay fair).
     if (this.cup) {
       this.lastCupRoundAwarded = awardCupRoundPoints(this.cup, this.activeGame.id, result);
+      this.lastSoloBest = null;
     } else {
       this.lastCupRoundAwarded = [];
+      this.lastSoloBest =
+        this.activeHumans === 1 && this.activeGame.soloHighScore
+          ? recordSoloScore(
+              this.activeGame.id,
+              result.scores[0] ?? 0,
+              this.activeGame.scoreBalanceVersion ?? 1,
+            )
+          : null;
     }
 
     const isCupFinal = Boolean(this.cup && this.cup.currentRound >= this.cup.totalRounds);
@@ -677,6 +696,7 @@ export class AppController {
       gameTitle: this.i18n.t(this.activeGame.titleKey),
       scoreUnit: this.activeGame.scoreUnit,
       queuedFeedbackCount: getQueuedFeedbackCount(),
+      soloBest: this.lastSoloBest,
       seats: cupInfo?.isFinalRound && this.cup ? this.cup.cupSeats : this.activeSeats,
       result: this.lastResult,
       cup: cupInfo,

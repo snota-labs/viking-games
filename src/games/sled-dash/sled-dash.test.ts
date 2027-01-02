@@ -12,7 +12,12 @@ import {
   type SeatInput,
 } from '../types.ts';
 import { getTrackRowForSeat, sledDashGame } from './index.ts';
-import { SLED_DURATION_SEC, SLED_MAX_ALTITUDE, type SledDashState } from './types.ts';
+import {
+  getTrackSurfaceY,
+  SLED_DURATION_SEC,
+  SLED_MAX_ALTITUDE,
+  type SledDashState,
+} from './types.ts';
 
 function makeSeats(profiles: readonly BotProfile[]): SeatConfig[] {
   return profiles.map((botProfile, seatIndex) => {
@@ -32,6 +37,7 @@ function makeSeats(profiles: readonly BotProfile[]): SeatConfig[] {
 function makeConfig(
   seed: number,
   profiles: readonly BotProfile[] = ['casual', 'casual', 'casual', 'casual'],
+  mode: 'quick' | 'cup' = 'cup',
   durationSec = SLED_DURATION_SEC,
 ): RoundConfig {
   return {
@@ -39,13 +45,17 @@ function makeConfig(
     seed,
     durationSec,
     arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-    mode: 'quick',
+    mode,
   };
 }
 
-function simulateBotMatch(seed: number, profiles: readonly BotProfile[]) {
+function simulateBotMatch(
+  seed: number,
+  profiles: readonly BotProfile[],
+  mode: 'quick' | 'cup' = 'cup',
+) {
   const rng = createRng(seed);
-  let state = sledDashGame.createInitialState(makeConfig(seed, profiles), rng);
+  let state = sledDashGame.createInitialState(makeConfig(seed, profiles, mode), rng);
   let finished = false;
   let sawFrenzy = false;
   let sawFinishHorn = false;
@@ -75,6 +85,21 @@ function simulateBotMatch(seed: number, profiles: readonly BotProfile[]) {
 }
 
 describe('Sled Dash mini-game', () => {
+  it('uses 1 heroic solo seat in 1P Quick Play and 4 seats in Cup / multiplayer', () => {
+    expect(sledDashGame.seatCount(1, 'quick')).toBe(1);
+    expect(sledDashGame.seatCount(1, 'cup')).toBe(4);
+    expect(sledDashGame.seatCount(1)).toBe(4);
+    expect(sledDashGame.seatCount(2, 'quick')).toBe(4);
+    expect(sledDashGame.seatCount(4, 'quick')).toBe(4);
+    expect(sledDashGame.scoreBalanceVersion).toBe(2);
+  });
+
+  it('tilts tracks diagonally downhill from left to right in both solo and party modes', () => {
+    expect(getTrackSurfaceY(0, 800, false)).toBeGreaterThan(getTrackSurfaceY(0, 200, false) + 80);
+    expect(getTrackSurfaceY(3, 800, false)).toBeGreaterThan(getTrackSurfaceY(3, 200, false) + 80);
+    expect(getTrackSurfaceY(0, 800, true)).toBeGreaterThan(getTrackSurfaceY(0, 200, true) + 100);
+  });
+
   it('is 100% deterministic for the same seed and bot lineup', () => {
     const profiles: BotProfile[] = ['expert', 'casual', 'clumsy', 'casual'];
     const a = simulateBotMatch(9042, profiles);
@@ -86,6 +111,32 @@ describe('Sled Dash mini-game', () => {
     expect(a.result.scores).toEqual(b.result.scores);
     expect(a.result.rankings).toEqual(b.result.rankings);
     expect(a.result.durationSec).toBeCloseTo(SLED_DURATION_SEC, 1);
+  });
+
+  it('awards score strictly from Golden Cloudberries (+1 normal, +2 Frenzy) with zero phantom obstacle points', () => {
+    const rng = createRng(707);
+    let state = sledDashGame.createInitialState(makeConfig(707, ['expert']), rng) as SledDashState;
+    let totalScoreDeltaFromEvents = 0;
+
+    for (let t = 0; t < 2100; t++) {
+      const inp = sledDashGame.computeBotInput(state, 0, 'expert', rng);
+      const res = sledDashGame.step(state, FIXED_DT, [inp], rng);
+      state = res.state as SledDashState;
+      for (const ev of res.events) {
+        if (ev.type === 'score') {
+          expect(ev.delta).toBe(state.frenzy ? 2 : 1);
+          totalScoreDeltaFromEvents += ev.delta;
+        }
+      }
+      if (res.finished) break;
+    }
+
+    const racer = state.racers[0]!;
+    expect(racer.score).toBe(totalScoreDeltaFromEvents);
+    expect(racer.collectedBerries.size).toBeGreaterThan(0);
+    // Every normal berry is +1, Frenzy berries are +2, so total score lies in [berries, 2*berries]
+    expect(racer.score).toBeGreaterThanOrEqual(racer.collectedBerries.size);
+    expect(racer.score).toBeLessThanOrEqual(racer.collectedBerries.size * 2);
   });
 
   it('produces distinct variable jump heights for short taps vs full holds within lane ceiling', () => {
@@ -131,13 +182,13 @@ describe('Sled Dash mini-game', () => {
     }
 
     expect(shortPeak).toBeGreaterThanOrEqual(32);
-    expect(shortPeak).toBeLessThanOrEqual(52);
-    expect(holdPeak).toBeGreaterThanOrEqual(58);
+    expect(shortPeak).toBeLessThanOrEqual(54);
+    expect(holdPeak).toBeGreaterThanOrEqual(60);
     expect(holdPeak).toBeLessThanOrEqual(SLED_MAX_ALTITUDE);
     expect(holdPeak - shortPeak).toBeGreaterThanOrEqual(15);
   });
 
-  it('rewards wooden ramp trick launches with flip, speed boost, and bonus points while passive ramp rides still launch safely', () => {
+  it('launches trick flips through the 4-berry sky arc while passive ramp rides still launch safely', () => {
     const rng = createRng(5150);
     let state = sledDashGame.createInitialState(makeConfig(5150), rng) as SledDashState;
 
@@ -145,18 +196,18 @@ describe('Sled Dash mini-game', () => {
     expect(firstRamp).toBeDefined();
     const rampX = firstRamp!.worldX;
 
-    // Position Seat 0 (trick jump) and Seat 1 (passive auto-launch) just before the ramp
+    // Position Seat 0 (trick jump + hold) and Seat 1 (passive auto-launch) just before the ramp
     state.racers[0]!.distance = rampX - 24;
     state.racers[1]!.distance = rampX - 24;
 
     let seat0SawFlip = false;
     let seat1Launched = false;
 
-    for (let t = 0; t < 24; t++) {
+    for (let t = 0; t < 60; t++) {
       const inputs: SeatInput[] = [
         {
           ...createIdleSeatInput(0),
-          pressed: t >= 1 && t <= 12,
+          pressed: t >= 1 && t <= 24,
           justPressed: t === 1,
           bufferedPress: t === 1,
         },
@@ -172,11 +223,11 @@ describe('Sled Dash mini-game', () => {
 
     expect(seat0SawFlip).toBe(true);
     expect(seat1Launched).toBe(true);
+    expect(state.racers[0]!.score).toBeGreaterThanOrEqual(3);
     expect(state.racers[0]!.score).toBeGreaterThan(state.racers[1]!.score);
-    expect(state.racers[1]!.score).toBeGreaterThanOrEqual(1);
   });
 
-  it('catches normal human early ramp jump-holds and quick 60ms ramp taps without double-whoosh and collects the golden berry', () => {
+  it('catches normal human early ramp jump-holds and quick 60ms ramp taps without double-whoosh', () => {
     const rng = createRng(5150);
     const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) =>
       idx <= 1 ? { ...s, isBot: false } : s,
@@ -187,7 +238,7 @@ describe('Sled Dash mini-game', () => {
         seed: 5150,
         durationSec: SLED_DURATION_SEC,
         arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-        mode: 'quick',
+        mode: 'cup',
       },
       rng,
     ) as SledDashState;
@@ -195,10 +246,6 @@ describe('Sled Dash mini-game', () => {
     const firstRamp = state.obstacles.find((o) => o.kind === 'ramp');
     expect(firstRamp).toBeDefined();
     const rampX = firstRamp!.worldX;
-    const postRampGolden = state.berries.find(
-      (b) => b.kind === 'golden' && b.worldX > rampX && b.worldX < rampX + 220,
-    );
-    expect(postRampGolden).toBeDefined();
 
     // Seat 0: presses & holds ~65px BEFORE ramp (normal human reaction timing)
     state.racers[0]!.distance = rampX - 65;
@@ -207,15 +254,16 @@ describe('Sled Dash mini-game', () => {
 
     let seat0Flip = false;
     let seat1Flip = false;
+    let seat0PeakZ = 0;
     let totalWhooshes = 0;
 
-    for (let t = 0; t < 45; t++) {
+    for (let t = 0; t < 65; t++) {
       const inputs: SeatInput[] = [
         {
           ...createIdleSeatInput(0),
-          pressed: t >= 1 && t <= 24,
+          pressed: t >= 1 && t <= 30,
           justPressed: t === 1,
-          justReleased: t === 25,
+          justReleased: t === 31,
           bufferedPress: t >= 1 && t <= 7,
         },
         {
@@ -232,6 +280,7 @@ describe('Sled Dash mini-game', () => {
       state = res.state as SledDashState;
       if (state.racers[0]!.flipTimer > 0) seat0Flip = true;
       if (state.racers[1]!.flipTimer > 0) seat1Flip = true;
+      seat0PeakZ = Math.max(seat0PeakZ, state.racers[0]!.z);
       for (const ev of res.events) {
         if (ev.type === 'whoosh') totalWhooshes += 1;
       }
@@ -239,15 +288,20 @@ describe('Sled Dash mini-game', () => {
 
     expect(seat0Flip).toBe(true);
     expect(seat1Flip).toBe(true);
+    // Smooth parabolic ramp crest strictly below hard SLED_MAX_ALTITUDE ceiling (no ceiling slam!)
+    expect(seat0PeakZ).toBeLessThan(SLED_MAX_ALTITUDE);
     // At most 1 whoosh per human seat launch (zero double-whoosh!)
     expect(totalWhooshes).toBeLessThanOrEqual(2);
-    expect(state.racers[0]!.collectedBerries.has(postRampGolden!.id)).toBe(true);
-    expect(state.racers[1]!.collectedBerries.has(postRampGolden!.id)).toBe(true);
+    expect(state.racers[0]!.score).toBeGreaterThanOrEqual(3);
+    expect(state.racers[1]!.score).toBeGreaterThanOrEqual(2);
   });
 
-  it('handles sheep bumps gently without subtracting points or double-stumbling', () => {
+  it('handles sheep & crevasse bumps gently without subtracting points or double-stumbling', () => {
     const rng = createRng(333);
-    let state = sledDashGame.createInitialState(makeConfig(333), rng) as SledDashState;
+    let state = sledDashGame.createInitialState(
+      makeConfig(333, ['casual'], 'quick'),
+      rng,
+    ) as SledDashState;
     const firstSheep = state.obstacles.find((o) => o.kind === 'sheep');
     expect(firstSheep).toBeDefined();
 
@@ -255,24 +309,83 @@ describe('Sled Dash mini-game', () => {
     state.racers[0]!.streak = 4;
     state.racers[0]!.distance = firstSheep!.worldX - 24;
 
-    let bonkCount = 0;
+    let snowCount = 0;
     for (let t = 0; t < 30; t++) {
-      const res = sledDashGame.step(
-        state,
-        FIXED_DT,
-        [0, 1, 2, 3].map((i) => createIdleSeatInput(i)),
-        rng,
-      );
+      const res = sledDashGame.step(state, FIXED_DT, [createIdleSeatInput(0)], rng);
       state = res.state as SledDashState;
       for (const ev of res.events) {
-        if (ev.type === 'snow') bonkCount += 1;
+        if (ev.type === 'snow') snowCount += 1;
       }
     }
 
     expect(state.racers[0]!.score).toBeGreaterThanOrEqual(10);
     expect(state.racers[0]!.streak).toBe(0);
     expect(state.racers[0]!.resolvedObstacles.has(firstSheep!.id)).toBe(true);
-    expect(bonkCount).toBeGreaterThanOrEqual(1);
+    expect(snowCount).toBe(1);
+
+    // Crevasse recessed-trench fidelity: late tap 8px BEFORE painted lip must jump cleanly without stumbling
+    const firstCrevasse = state.obstacles.find((o) => o.kind === 'crevasse');
+    expect(firstCrevasse).toBeDefined();
+    state.racers[0]!.stumbleTimer = 0;
+    state.racers[0]!.graceTimer = 0;
+    state.racers[0]!.z = 0;
+    state.racers[0]!.vz = 0;
+    state.racers[0]!.distance = firstCrevasse!.worldX - firstCrevasse!.halfWidth - 8;
+    const jumpRes = sledDashGame.step(
+      state,
+      FIXED_DT,
+      [{ ...createIdleSeatInput(0), pressed: true, justPressed: true, bufferedPress: true }],
+      rng,
+    );
+    state = jumpRes.state as SledDashState;
+    expect(state.racers[0]!.stumbleTimer).toBe(0);
+    expect(state.racers[0]!.vz).toBeGreaterThan(300);
+  });
+
+  it('escalates downhill speed progressively in 1P Solo Quick Play and separates skill cleanly', () => {
+    const rng = createRng(9901);
+    let state = sledDashGame.createInitialState(
+      makeConfig(9901, ['expert'], 'quick'),
+      rng,
+    ) as SledDashState;
+    expect(state.isSolo).toBe(true);
+    expect(state.obstacles.some((o) => o.kind === 'crevasse')).toBe(true);
+    expect(state.obstacles.some((o) => o.kind === 'pine')).toBe(true);
+
+    let earlySpeedSum = 0;
+    let earlySamples = 0;
+    let lateSpeedSum = 0;
+    let lateSamples = 0;
+
+    for (let t = 0; t < 3200; t++) {
+      const inp = sledDashGame.computeBotInput(state, 0, 'expert', rng);
+      const res = sledDashGame.step(state, FIXED_DT, [inp], rng);
+      state = res.state as SledDashState;
+      if (state.elapsedSec >= 3 && state.elapsedSec <= 8) {
+        earlySpeedSum += state.racers[0]!.speed;
+        earlySamples += 1;
+      } else if (state.elapsedSec >= 32 && state.elapsedSec <= 38) {
+        lateSpeedSum += state.racers[0]!.speed;
+        lateSamples += 1;
+      }
+      if (res.finished) break;
+    }
+
+    expect(lateSpeedSum / lateSamples).toBeGreaterThan(earlySpeedSum / earlySamples + 45);
+
+    // Skill hierarchy across solo runs
+    let expertSum = 0;
+    let casualSum = 0;
+    let clumsySum = 0;
+    for (let i = 0; i < 14; i++) {
+      const seed = 6100 + i * 23;
+      expertSum += simulateBotMatch(seed, ['expert'], 'quick').result.scores[0] ?? 0;
+      casualSum += simulateBotMatch(seed, ['casual'], 'quick').result.scores[0] ?? 0;
+      clumsySum += simulateBotMatch(seed, ['clumsy'], 'quick').result.scores[0] ?? 0;
+    }
+    expect(clumsySum / 14).toBeGreaterThanOrEqual(14);
+    expect(casualSum / 14).toBeGreaterThan((clumsySum / 14) * 1.15);
+    expect(expertSum / 14).toBeGreaterThan((casualSum / 14) * 1.15);
   });
 
   it('maps human seats to control-adjacent track rows across 1P-4P', () => {
@@ -287,14 +400,14 @@ describe('Sled Dash mini-game', () => {
     expect(getTrackRowForSeat(3, 4)).toBe(1);
   });
 
-  it('Monte Carlo balance: expert > casual > clumsy, clumsy scores warmly, and 4 identical seats are fair', () => {
+  it('Monte Carlo 4-seat party balance: expert > casual > clumsy, clumsy scores warmly, and 4 identical seats are fair', () => {
     const trials = 24;
     let expertSum = 0;
     let casualSum = 0;
     let clumsySum = 0;
 
     for (let i = 0; i < trials; i++) {
-      const sim = simulateBotMatch(7000 + i * 29, ['expert', 'casual', 'clumsy', 'casual']);
+      const sim = simulateBotMatch(7000 + i * 29, ['expert', 'casual', 'clumsy', 'casual'], 'cup');
       expect(sim.finished).toBe(true);
       expertSum += sim.result.scores[0] ?? 0;
       casualSum += ((sim.result.scores[1] ?? 0) + (sim.result.scores[3] ?? 0)) / 2;
@@ -312,7 +425,7 @@ describe('Sled Dash mini-game', () => {
     // 4-seat symmetry check
     const seatSums = [0, 0, 0, 0];
     for (let i = 0; i < 20; i++) {
-      const sim = simulateBotMatch(8500 + i * 41, ['casual', 'casual', 'casual', 'casual']);
+      const sim = simulateBotMatch(8500 + i * 41, ['casual', 'casual', 'casual', 'casual'], 'cup');
       for (let s = 0; s < 4; s++) {
         seatSums[s]! += sim.result.scores[s] ?? 0;
       }
