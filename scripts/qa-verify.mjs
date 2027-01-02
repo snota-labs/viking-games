@@ -33,6 +33,7 @@ const ALL_GAMES = [
   'feast-grab',
   'axe-toss',
   'sled-dash',
+  'rune-run',
 ];
 const ALL_LOCALES = ['en', 'nb', 'de'];
 
@@ -65,7 +66,7 @@ function parseArgs(argv) {
     if (arg === '--screenshots') {
       opts.screenshots = true;
     } else if (arg === '--filmstrip') {
-      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash'];
+      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash', 'rune-run'];
     } else if (arg.startsWith('--filmstrip=')) {
       opts.filmstripGames = arg
         .slice('--filmstrip='.length)
@@ -341,7 +342,7 @@ async function checkHudControlGeometry(page, { expectPortrait2P, label }) {
       ),
     );
     const controlNodes = Array.from(
-      document.querySelectorAll('.vg-corner-pad, .vg-joy-pad'),
+      document.querySelectorAll('.vg-corner-pad, .vg-joy-pad, .vg-lane-btn'),
     );
 
     const hudRects = hudNodes
@@ -437,7 +438,8 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
   // Warm up into lively gameplay (bots moving, oars rowing / shields charging)
   await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(90));
 
-  const frameStep = gameId === 'longboat-drums' ? 8 : gameId === 'sled-dash' ? 10 : 16;
+  const frameStep =
+    gameId === 'longboat-drums' ? 8 : gameId === 'sled-dash' || gameId === 'rune-run' ? 10 : 16;
   const frameB64s = [];
   const sledPad = gameId === 'sled-dash' ? page.locator('[data-seat-pad="0"]') : null;
   const sledPadBox = sledPad ? await sledPad.boundingBox() : null;
@@ -451,6 +453,14 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
         await page.mouse.down();
       } else if (i === 3) {
         await page.mouse.up();
+      }
+    } else if (gameId === 'rune-run') {
+      if (i === 1) {
+        await page.locator('[data-lane-action="right"]').click();
+      } else if (i === 2) {
+        await page.locator('[data-lane-action="jump"]').click();
+      } else if (i === 4) {
+        await page.locator('[data-lane-action="left"]').click();
       }
     }
     if (i > 0) {
@@ -636,8 +646,8 @@ async function run() {
       });
     });
     assert(
-      cardArtStatus.length === 7,
-      `Expected 7 illustrated Hub card images, got ${cardArtStatus.length}`,
+      cardArtStatus.length === 8,
+      `Expected 8 illustrated Hub card images, got ${cardArtStatus.length}`,
     );
     for (const [idx, st] of cardArtStatus.entries()) {
       assert(
@@ -646,13 +656,13 @@ async function run() {
       );
     }
 
-    // Verify player-count filtering on Hub: 1P/2P => 7 cards, 3P/4P => 6 cards
+    // Verify player-count filtering on Hub: 1P => 8 cards, 2P => 7 cards, 3P/4P => 6 cards
     for (const [players, expectedCards] of [
-      [1, 7],
+      [1, 8],
       [2, 7],
       [3, 6],
       [4, 6],
-      [1, 7],
+      [1, 8],
     ]) {
       await page.locator(`[data-players="${players}"]`).click();
       const count = await page.locator('.vg-game-card').count();
@@ -737,7 +747,7 @@ async function run() {
     validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
 
     // ------------------------------------------------------------------
-    // 2. All 6 Mini-Games in 1P Portrait (390x844): Controls, Pause, Feedback
+    // 2. All 8 Mini-Games in 1P Portrait (390x844): Controls, Pause, Feedback
     // ------------------------------------------------------------------
     for (const gameId of ALL_GAMES) {
       await page.evaluate(() => window.__VIKING_TEST__?.setSeed(1337));
@@ -758,7 +768,17 @@ async function run() {
 
       const pad = page.locator('[data-seat-pad="0"]');
       const joy = page.locator('[data-seat-joystick="0"]');
-      if ((await pad.count()) > 0) {
+      if (gameId === 'rune-run') {
+        // Exercise both canvas swipes and dedicated lane buttons
+        await page.mouse.move(195, 420);
+        await page.mouse.down();
+        await page.mouse.move(260, 420, { steps: 4 });
+        await page.mouse.up();
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(12));
+        await page.locator('[data-lane-action="left"]').click();
+        await page.locator('[data-lane-action="jump"]').click();
+        await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(18));
+      } else if ((await pad.count()) > 0) {
         const box = await pad.boundingBox();
         if (box) {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -902,13 +922,13 @@ async function run() {
         `${gameId} resume failed`,
       );
 
-      if (gameId === 'sled-dash') {
-        // Verify 1P Quick Play Solo Downhill finishes cleanly, records a versioned Personal Best,
+      if (gameId === 'sled-dash' || gameId === 'rune-run') {
+        // Verify 1P Quick Play Solo finishes cleanly, records a versioned Personal Best,
         // displays the solo Podium + New Best badge, and surfaces ★ best badge on the 1P Hub card!
         const snapSolo = await page.evaluate(() => window.__VIKING_TEST__?.getState());
         assert(
           snapSolo?.scores?.length === 1,
-          `1P Quick Play sled-dash expected 1 solo seat, got ${snapSolo?.scores?.length}`,
+          `1P Quick Play ${gameId} expected 1 solo seat, got ${snapSolo?.scores?.length}`,
         );
         await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(3200));
         await page.locator('[data-screen="podium"]').waitFor({ state: 'visible', timeout: 3000 });
@@ -919,19 +939,19 @@ async function run() {
           page,
           '.vg-podium-modal .vg-modal-actions',
           'button',
-          'Sled Dash solo Podium actions',
+          `${gameId} solo Podium actions`,
         );
         if (opts.screenshots) {
           await page.screenshot({
-            path: path.join(opts.outDir, 'podium-sled-dash-solo-portrait.png'),
+            path: path.join(opts.outDir, `podium-${gameId}-solo-portrait.png`),
           });
         }
         await page.locator('[data-action="home"]').click();
         await page.locator('[data-screen="hub"]').waitFor({ state: 'visible', timeout: 2000 });
         await page
-          .locator('[data-game-id="sled-dash"] [data-role="solo-best-badge"]')
+          .locator(`[data-game-id="${gameId}"] [data-role="solo-best-badge"]`)
           .waitFor({ state: 'visible', timeout: 2000 });
-        if (opts.screenshots) {
+        if (opts.screenshots && gameId === 'sled-dash') {
           await page.locator('[data-game-id="sled-dash"]').scrollIntoViewIfNeeded();
           await page.screenshot({
             path: path.join(opts.outDir, 'hub-with-solo-best-portrait.png'),
@@ -1057,7 +1077,7 @@ async function run() {
     await p2Page.goto(`${baseUrl}?lang=nb`, { waitUntil: 'networkidle' });
     await p2Page.locator('[data-players="2"]').click();
 
-    for (const gameId of ALL_GAMES) {
+    for (const gameId of ALL_GAMES.filter((id) => id !== 'rune-run')) {
       await p2Page.evaluate(() => window.__VIKING_TEST__?.setSeed(7777));
       await p2Page.locator(`[data-game-id="${gameId}"]`).click();
       await p2Page.evaluate(() => window.__VIKING_TEST__?.skipHint());
@@ -1163,6 +1183,24 @@ async function run() {
     if (opts.screenshots) {
       await ipadPage.screenshot({ path: path.join(opts.outDir, 'hub-landscape-de.png') });
     }
+
+    // 1P iPad landscape check on dedicated 1P Rune Run
+    await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8877));
+    await ipadPage.locator('[data-game-id="rune-run"]').click();
+    await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
+    await ipadPage.evaluate(() => window.__VIKING_TEST__?.stepFrames(60));
+    await checkViewportIntegrity(ipadPage, 'rune-run 1P iPad landscape');
+    await checkHudControlGeometry(ipadPage, {
+      expectPortrait2P: false,
+      label: 'rune-run 1P iPad landscape',
+    });
+    if (opts.screenshots) {
+      await ipadPage.screenshot({
+        path: path.join(opts.outDir, 'game-rune-run-1p-landscape.png'),
+      });
+    }
+    await ipadPage.locator('[data-action="pause"]').click();
+    await ipadPage.locator('[data-action="home"]').click();
 
     // 4P iPad check on Sea Serpent, Longboat Drums & Sled Dash
     await ipadPage.locator('[data-players="4"]').click();

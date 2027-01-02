@@ -172,6 +172,13 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       const mSled2 = stage390.getMetrics();
       expect(mSled2.visibleArena.left).toBeCloseTo(170, 0);
       expect(mSled2.visibleArena.right).toBeCloseTo(830, 0);
+
+      // Rune Run (swipe-lanes) fits portrait phones upright with tight 540px road zoom
+      stage390.configureLayout('swipe-lanes', 1, 'rune-run');
+      const mRune = stage390.getMetrics();
+      expect(mRune.rotatedArena).toBe(false);
+      expect(mRune.visibleArena.left).toBeCloseTo(230, 0);
+      expect(mRune.visibleArena.right).toBeCloseTo(770, 0);
     } finally {
       g.window = prevWin;
       g.document = prevDoc;

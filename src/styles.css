@@ -1119,6 +1119,57 @@ body {
   font-size: 1.02rem;
 }
 
+/* ================= 3-LANE RUNNER CONTROLS (Rune Run 1P) ================= */
+.vg-lane-controls {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + var(--vg-safe-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.vg-lane-btn {
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 20px;
+  border: 3.5px solid var(--vg-outline);
+  box-shadow: 0 5px 0 var(--vg-outline), 0 8px 18px var(--vg-shadow);
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.06s ease, box-shadow 0.06s ease;
+}
+
+.vg-lane-btn-side {
+  width: 74px;
+  height: 60px;
+  background: linear-gradient(180deg, #fff8ea 0%, #f1dfc0 100%);
+  color: var(--vg-outline);
+  font-size: 1.45rem;
+}
+
+.vg-lane-btn-jump {
+  width: 86px;
+  height: 66px;
+  background: var(--seat-color);
+  color: var(--seat-text);
+  font-size: 1.6rem;
+}
+
+.vg-lane-btn.is-pressed,
+.vg-lane-btn:active {
+  transform: translateY(3px) scale(0.95);
+  box-shadow: 0 2px 0 var(--vg-outline), 0 4px 10px var(--vg-shadow);
+}
+
 /* ================= PHONE LANDSCAPE ROTATE PROMPT ================= */
 .vg-rotate-prompt {
   display: none;
@@ -1350,6 +1401,22 @@ body {
 .vg-gesture-hand {
   font-size: 2.5rem;
   animation: vg-bob 0.85s ease-in-out infinite;
+}
+
+.vg-gesture-swipe-lanes .vg-gesture-hand {
+  animation: vg-swipe-demo 1.25s ease-in-out infinite;
+}
+
+@keyframes vg-swipe-demo {
+  0%, 100% {
+    transform: translate3d(-16px, 4px, 0);
+  }
+  35% {
+    transform: translate3d(16px, 4px, 0);
+  }
+  65% {
+    transform: translate3d(0, -14px, 0);
+  }
 }
 
 @keyframes vg-pulse {
