@@ -1651,7 +1651,7 @@ function drawGlacierViking(
   ] as const;
   for (const boot of bootOffsets) {
     const bx = bodyX + perpX * (boot.side * stanceWide) + cosA * boot.fwd;
-    const by = bodyY + perpY * (boot.side * stanceWide) + sinA * boot.fwd + 7;
+    const by = bodyY + perpY * (boot.side * stanceWide) + sinA * boot.fwd + 4;
     ctx.save();
     ctx.translate(bx, by);
     ctx.rotate(v.aimAngle + boot.side * 0.25);
@@ -1673,11 +1673,11 @@ function drawGlacierViking(
 
   // 9. Outstretched hammer-thrower arms gripping the wooden shield!
   ctx.save();
-  const shoulderSpan = 12.5;
+  const shoulderSpan = 13;
   const gripSpan = 9.5;
   for (const side of [-1, 1] as const) {
-    const shX = bodyX + perpX * (side * shoulderSpan) + cosA * 3;
-    const shY = bodyY + perpY * (side * shoulderSpan) + sinA * 3 + 2;
+    const shX = bodyX + perpX * (side * shoulderSpan) + cosA * 2;
+    const shY = bodyY + perpY * (side * shoulderSpan) + sinA * 2;
     const handX = shieldX + perpX * (side * gripSpan) - cosA * 4;
     const handY = shieldY + perpY * (side * gripSpan) - sinA * 4;
     const midX = (shX + handX) * 0.5 + perpX * (side * 3.5);
@@ -1711,7 +1711,7 @@ function drawGlacierViking(
   }
   ctx.restore();
 
-  // 10. Cheerful gender-neutral Viking kid avatar (head, tunic, helmet silhouette & colorblind emblem)
+  // 10. Top-down rotating Viking kid head, shoulders, helmet silhouette & emblem (turns with body!)
   const mood =
     v.moodTimer > 0
       ? v.moodKind
@@ -1722,16 +1722,17 @@ function drawGlacierViking(
   const sx = 1 + v.squash * 0.18 - chargeRatio * 0.08;
   const sy = 1 - v.squash * 0.14 + chargeRatio * 0.07;
 
-  art.drawVikingAvatar(ctx, {
+  drawTopDownGlacierVikingHead(ctx, {
     x: bodyX,
-    y: bodyY - 2,
+    y: bodyY,
     radius: VIKING_RADIUS * 0.86,
     seatIndex: v.seatIndex,
+    aimAngle: v.aimAngle,
     mood,
     squashX: sx,
     squashY: sy,
-    showShadow: false,
     glow: frenzy || v.streak >= 2 || chargeRatio > 0.8,
+    art,
   });
 
   // 11. Quartered wooden Nordic shield gripped cleanly out front (with golden charge sheen when coiled!)
@@ -1762,11 +1763,252 @@ function drawGlacierViking(
     for (let k = 0; k < 3; k++) {
       const a = timeSec * 7.5 + (k * Math.PI * 2) / 3;
       const sxStar = bodyX + Math.cos(a) * 16;
-      const syStar = bodyY - 22 + Math.sin(a) * 5;
+      const syStar = bodyY - 19 + Math.sin(a) * 5;
       art.drawEmblem(ctx, 'star', sxStar, syStar, 5.5, PALETTE.goldLight, PALETTE.outline);
     }
     ctx.restore();
   }
+}
+
+interface TopDownVikingHeadOptions {
+  x: number;
+  y: number;
+  radius: number;
+  seatIndex: number;
+  aimAngle: number;
+  mood: 'happy' | 'focused' | 'dizzy' | 'cheer';
+  squashX: number;
+  squashY: number;
+  glow: boolean;
+  art: Parameters<NonNullable<typeof shieldBashGame.render>>[3];
+}
+
+function drawTopDownGlacierVikingHead(
+  ctx: CanvasRenderingContext2D,
+  opts: TopDownVikingHeadOptions,
+): void {
+  const { x, y, radius: r, seatIndex, aimAngle, mood, squashX, squashY, glow, art } = opts;
+  const spec = getVikingSpec(seatIndex);
+  const lineW = Math.max(2.2, r * 0.092);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(aimAngle);
+
+  // Optional streak / frenzy / full-charge aura
+  if (glow) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.24, 0, Math.PI * 2);
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = Math.max(3, r * 0.14);
+    ctx.globalAlpha = 0.72;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.scale(squashX, squashY);
+
+  // Overhead cozy Norse tunic shoulders (connects arms seamlessly across ±Y)
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.1, 0, r * 0.54, r * 0.86, 0, 0, Math.PI * 2);
+  ctx.fillStyle = spec.color;
+  ctx.fill();
+  ctx.lineWidth = lineW;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Warm cream fur shoulder trim collar
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.04, 0, r * 0.42, r * 0.72, 0, Math.PI * 0.35, Math.PI * 1.65);
+  ctx.strokeStyle = PALETTE.parchment;
+  ctx.lineWidth = Math.max(3.2, r * 0.16);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Round head base shifted slightly forward (+X) so face peeks out beneath the helmet brow
+  ctx.beginPath();
+  ctx.arc(r * 0.14, 0, r * 0.66, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.skinWarm;
+  ctx.fill();
+  ctx.lineWidth = lineW;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Rosy cheeks facing forward (+X)
+  ctx.fillStyle = PALETTE.skinBlush;
+  ctx.globalAlpha = 0.58;
+  ctx.beginPath();
+  ctx.ellipse(r * 0.48, -r * 0.38, r * 0.09, r * 0.13, 0, 0, Math.PI * 2);
+  ctx.ellipse(r * 0.48, r * 0.38, r * 0.09, r * 0.13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Expressive forward-looking eyes (+X) rotating in lockstep with the Viking's aim!
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.fillStyle = PALETTE.outline;
+  ctx.lineWidth = Math.max(2, r * 0.085);
+  ctx.lineCap = 'round';
+  const eyeX = r * 0.49;
+  const eyeSpread = r * 0.23;
+
+  if (mood === 'dizzy') {
+    for (const side of [-1, 1] as const) {
+      const cy = side * eyeSpread;
+      ctx.beginPath();
+      ctx.moveTo(eyeX - r * 0.08, cy - r * 0.08);
+      ctx.lineTo(eyeX + r * 0.08, cy + r * 0.08);
+      ctx.moveTo(eyeX + r * 0.08, cy - r * 0.08);
+      ctx.lineTo(eyeX - r * 0.08, cy + r * 0.08);
+      ctx.stroke();
+    }
+  } else if (mood === 'cheer') {
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.arc(eyeX - r * 0.02, side * eyeSpread, r * 0.1, -Math.PI * 0.4, Math.PI * 0.4);
+      ctx.stroke();
+    }
+  } else {
+    for (const side of [-1, 1] as const) {
+      const cy = side * eyeSpread;
+      ctx.beginPath();
+      ctx.arc(eyeX, cy, r * 0.095, 0, Math.PI * 2);
+      ctx.fill();
+      // Catchlight oriented toward the shield/forward gaze
+      ctx.beginPath();
+      ctx.arc(eyeX + r * 0.03, cy - r * 0.025, r * 0.035, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.fillStyle = PALETTE.outline;
+    }
+    if (mood === 'focused') {
+      // Determined brows angled forward toward the shield
+      ctx.beginPath();
+      ctx.moveTo(eyeX - r * 0.11, -eyeSpread - r * 0.11);
+      ctx.lineTo(eyeX + r * 0.06, -eyeSpread + r * 0.05);
+      ctx.moveTo(eyeX - r * 0.11, eyeSpread + r * 0.11);
+      ctx.lineTo(eyeX + r * 0.06, eyeSpread - r * 0.05);
+      ctx.stroke();
+    }
+  }
+
+  // Tiny cheerful nose nub at very front (+X) for instant directional readability
+  ctx.beginPath();
+  ctx.arc(r * 0.74, 0, r * 0.075, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.skinBlush;
+  ctx.fill();
+
+  // Seat-distinct helmet crests rotating 360° with the head (colorblind silhouette!)
+  ctx.save();
+  ctx.lineWidth = lineW;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const drawHelmetDome = (fillColor: string): void => {
+    ctx.beginPath();
+    ctx.arc(-r * 0.08, 0, r * 0.7, Math.PI * 0.34, Math.PI * 1.66);
+    ctx.quadraticCurveTo(r * 0.42, 0, -r * 0.08 + Math.cos(Math.PI * 0.34) * r * 0.7, Math.sin(Math.PI * 0.34) * r * 0.7);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  if (spec.helmet === 'horns') {
+    // Curved cream Viking horns sweeping out from ±Y and curving forward (+X)
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.14, side * r * 0.56);
+      ctx.quadraticCurveTo(-r * 0.18, side * r * 1.18, r * 0.44, side * r * 0.98);
+      ctx.quadraticCurveTo(r * 0.14, side * r * 0.78, r * 0.16, side * r * 0.56);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+      ctx.stroke();
+    }
+    drawHelmetDome(spec.color);
+  } else if (spec.helmet === 'wings') {
+    // Feathered white Valkyrie wings fanning outward (±Y) and sweeping back (-X)
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(r * 0.12, side * r * 0.58);
+      ctx.lineTo(-r * 0.52, side * r * 1.18);
+      ctx.lineTo(-r * 0.34, side * r * 0.84);
+      ctx.lineTo(-r * 0.66, side * r * 0.82);
+      ctx.lineTo(-r * 0.28, side * r * 0.52);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.snow;
+      ctx.fill();
+      ctx.stroke();
+    }
+    drawHelmetDome(spec.color);
+  } else if (spec.helmet === 'beanie') {
+    // Cozy amber wool beanie with cream cuffed front brow and fluffy back pom-pom
+    drawHelmetDome(spec.color);
+    // Knit brow cuff curving across front (+X)
+    ctx.beginPath();
+    ctx.moveTo(r * 0.22, -r * 0.64);
+    ctx.quadraticCurveTo(r * 0.48, 0, r * 0.22, r * 0.64);
+    ctx.lineTo(r * 0.06, r * 0.62);
+    ctx.quadraticCurveTo(r * 0.28, 0, r * 0.06, -r * 0.62);
+    ctx.closePath();
+    ctx.fillStyle = PALETTE.parchment;
+    ctx.fill();
+    ctx.stroke();
+    // Big fluffy cream pom-pom at back crown (-X)
+    ctx.beginPath();
+    ctx.arc(-r * 0.72, 0, r * 0.24, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.parchment;
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Seat 3: wooden reindeer antlers branching symmetrically outward (±Y)
+    for (const side of [-1, 1] as const) {
+      const traceAntler = (): void => {
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.14, side * r * 0.54);
+        ctx.lineTo(-r * 0.42, side * r * 1.12);
+        ctx.moveTo(-r * 0.28, side * r * 0.84);
+        ctx.lineTo(r * 0.08, side * r * 1.04);
+        ctx.moveTo(-r * 0.34, side * r * 0.94);
+        ctx.lineTo(-r * 0.64, side * r * 0.92);
+      };
+      // Crisp dark contour beneath warm pine wood fill
+      traceAntler();
+      ctx.lineWidth = lineW * 2.2;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+      traceAntler();
+      ctx.lineWidth = lineW * 1.15;
+      ctx.strokeStyle = PALETTE.woodPine;
+      ctx.stroke();
+    }
+    ctx.lineWidth = lineW;
+    ctx.strokeStyle = PALETTE.outline;
+    drawHelmetDome(spec.color);
+  }
+
+  // Helmet crown specular highlight arc
+  ctx.beginPath();
+  ctx.arc(-r * 0.2, -r * 0.16, r * 0.26, Math.PI * 0.95, Math.PI * 1.55);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
+  ctx.lineWidth = Math.max(1.6, r * 0.09);
+  ctx.stroke();
+  ctx.restore();
+
+  // Geometric colorblind emblem on the helmet crown
+  art.drawEmblem(
+    ctx,
+    spec.emblem,
+    -r * 0.18,
+    0,
+    r * 0.22,
+    spec.textOnColor,
+    PALETTE.outline,
+  );
+
+  ctx.restore();
 }
 
 function drawDuckySwimmer(

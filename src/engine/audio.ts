@@ -563,20 +563,23 @@ export class NorseAudioEngine {
       const now = ctx.currentTime;
       const src = ctx.createBufferSource();
       src.buffer = this.sfxBuffers.bonk;
-      src.playbackRate.setValueAtTime(1.04 * this.nextHumanizeRate(), now);
+      src.playbackRate.setValueAtTime(1.02 * this.nextHumanizeRate(), now);
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(2800, now);
+      filter.frequency.setValueAtTime(3200, now);
       filter.Q.setValueAtTime(0.7, now);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(Math.min(0.72, 0.54 * power), now);
+      gain.gain.setValueAtTime(Math.min(0.84, 0.68 * power), now);
 
       src.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
       src.start(now);
+
+      // Warm tactile low-end thud so obstacle/bumper bonks feel crisp and unmistakable
+      this.tone(ctx, 155, 76, 0.072, 'sine', Math.min(0.16, 0.11 * power));
       return;
     }
 
