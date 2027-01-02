@@ -5,6 +5,7 @@ import {
   FEEDBACK_QUEUE_STORAGE_KEY,
   flushFeedbackQueue,
   getFeedbackEndpoint,
+  getQueuedFeedbackCount,
   MAX_CONTEXT_BYTES,
   MAX_MESSAGE_CHARS,
   MAX_QUEUED_FEEDBACK,
@@ -197,6 +198,7 @@ describe('Feedback API contract (ops/collector.py)', () => {
     expect(queued[0]!.payload.screenshot_png_b64).toBe('');
 
     const fullStore = createMemoryStorage();
+    expect(MAX_QUEUED_FEEDBACK).toBe(20);
     for (let i = 0; i < MAX_QUEUED_FEEDBACK + 3; i++) {
       enqueueFeedback(
         buildFeedbackPayload({
@@ -211,6 +213,58 @@ describe('Feedback API contract (ops/collector.py)', () => {
     }
     const capped = readQueuedFeedback(fullStore, 20_000);
     expect(capped).toHaveLength(MAX_QUEUED_FEEDBACK);
+    expect(getQueuedFeedbackCount(fullStore, 20_000)).toBe(MAX_QUEUED_FEEDBACK);
     expect(capped[0]!.payload.message).toBe('Note 3');
+  });
+
+  it('strips oldest screenshots first on quota pressure and retains queued items on HTTP 429', async () => {
+    const partialQuotaStore = createMemoryStorage({ quotaOnBytes: 950 });
+    const shot = 'B'.repeat(420);
+    expect(
+      enqueueFeedback(
+        buildFeedbackPayload({
+          category: 'other',
+          message: 'Older entry',
+          context: { screen: 'paused' },
+          screenshotPngB64: shot,
+        }),
+        partialQuotaStore,
+        10_000,
+      ),
+    ).toBe(true);
+    expect(
+      enqueueFeedback(
+        buildFeedbackPayload({
+          category: 'other',
+          message: 'Newer entry',
+          context: { screen: 'podium' },
+          screenshotPngB64: shot,
+        }),
+        partialQuotaStore,
+        11_000,
+      ),
+    ).toBe(true);
+
+    const stored = readQueuedFeedback(partialQuotaStore, 12_000);
+    expect(stored).toHaveLength(2);
+    expect(stored[0]!.payload.message).toBe('Older entry');
+    expect(stored[0]!.payload.screenshot_png_b64).toBe('');
+    expect(stored[1]!.payload.message).toBe('Newer entry');
+    expect(stored[1]!.payload.screenshot_png_b64).toBe(shot);
+
+    // Rate-limit (429) during flush must keep remaining entries queued for later retry
+    const rateLimitFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('rate limited', { status: 429 }));
+
+    const sent = await flushFeedbackQueue({
+      fetchImpl: rateLimitFetch as unknown as typeof fetch,
+      storage: partialQuotaStore,
+      nowMs: 13_000,
+    });
+    expect(sent).toBe(1);
+    expect(getQueuedFeedbackCount(partialQuotaStore, 13_000)).toBe(1);
+    expect(readQueuedFeedback(partialQuotaStore, 13_000)[0]!.payload.message).toBe('Newer entry');
   });
 });

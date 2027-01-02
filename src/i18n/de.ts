@@ -58,6 +58,7 @@ export const de: Record<I18nKey, string> = {
   game_sled_dash_name: 'Schlitten-Sprint',
   game_sled_dash_desc: 'Spring über Schafe & fang Beeren',
   feedbackButton: 'Feedback',
+  feedbackPendingAria: 'Feedback (noch nicht gesendet)',
   feedbackTitle: 'Feedback senden',
   feedbackSubtitle: 'Teile eine Idee, einen Fehler oder dein Feedback (keine persönlichen Daten).',
   feedbackPlaceholder: 'Schreib dein Feedback hier...',

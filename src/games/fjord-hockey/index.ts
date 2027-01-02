@@ -38,10 +38,11 @@ import {
 import { renderFjordHockey, renderFjordHockeyCardArt } from './render.ts';
 
 const FRENZY_WINDOW_SEC = 10;
-const PHYSICS_SUBSTEPS = 4;
+const PHYSICS_SUBSTEPS = 6;
 const OPENING_KICKOFF_SEC = 0.45;
 const GOAL_KICKOFF_SEC = 1.05;
 const MAX_TRAIL_LEN = 12;
+const PADDLE_HIT_COOLDOWN_SEC = 0.085;
 
 const GOAL_POSTS = [
   { x: RINK_LEFT, y: GOAL_TOP },
@@ -73,6 +74,7 @@ function createPaddle(seatIndex: number): PaddleEntity {
     saves: 0,
     spin: 0,
     hitFlash: 0,
+    hitCooldown: 0,
   };
 }
 
@@ -146,6 +148,91 @@ function resolveCircleObstacle(
   return true;
 }
 
+function puckBoardClearance(x: number, y: number): number {
+  let clearance = Math.min(
+    x - (RINK_LEFT + PUCK_R),
+    RINK_RIGHT - PUCK_R - x,
+    y - (RINK_TOP + PUCK_R),
+    RINK_BOTTOM - PUCK_R - y,
+  );
+  const maxCornerDist = RINK_CORNER_R - PUCK_R;
+  for (const c of RINK_CORNERS) {
+    const inX = c.left ? x < c.cx : x > c.cx;
+    const inY = c.top ? y < c.cy : y > c.cy;
+    if (inX && inY) {
+      clearance = Math.min(clearance, maxCornerDist - Math.hypot(x - c.cx, y - c.cy));
+    }
+  }
+  return clearance;
+}
+
+/**
+ * If a fast shield slams the puck into a board or corner so the wall pushes the puck back
+ * inside the shield radius, pop the puck cleanly out along the best open escape vector
+ * (parallel to the rail or toward center ice) so it never traps or jitters.
+ */
+function resolveWallPinchEscape(puck: PuckEntity, pad: PaddleEntity): void {
+  const dx = puck.x - pad.x;
+  const dy = puck.y - pad.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = PADDLE_R + PUCK_R;
+  if (dist >= minDist - 0.25) {
+    return;
+  }
+
+  const nx = dist > 1e-4 ? dx / dist : pad.seatIndex === 0 ? 1 : -1;
+  const ny = dist > 1e-4 ? dy / dist : 0;
+  const toCenterX = ARENA_WIDTH / 2 - pad.x;
+  const toCenterY = ARENA_HEIGHT / 2 - pad.y;
+  const toCenterLen = Math.hypot(toCenterX, toCenterY) || 1;
+  const cx = toCenterX / toCenterLen;
+  const cy = toCenterY / toCenterLen;
+
+  const candidates: Array<{ x: number; y: number }> = [
+    { x: -ny, y: nx },
+    { x: ny, y: -nx },
+    { x: cx, y: cy },
+  ];
+  for (let k = 0; k < 8; k++) {
+    const ang = (k * Math.PI) / 4;
+    candidates.push({ x: Math.cos(ang), y: Math.sin(ang) });
+  }
+
+  const spd = Math.hypot(puck.vx, puck.vy);
+  const vxDir = spd > 1e-4 ? puck.vx / spd : cx;
+  const vyDir = spd > 1e-4 ? puck.vy / spd : cy;
+
+  let bestDir = { x: cx, y: cy };
+  let bestScore = -Infinity;
+  const placeR = minDist + 1.5;
+
+  for (const cand of candidates) {
+    const px = pad.x + cand.x * placeR;
+    const py = pad.y + cand.y * placeR;
+    const clearance = puckBoardClearance(px, py);
+    const velAlign = cand.x * vxDir + cand.y * vyDir;
+    const centerAlign = cand.x * cx + cand.y * cy;
+    // Strongly prefer valid in-bounds placement; break ties by natural glide & open center ice
+    const score =
+      (clearance >= 0 ? 1000 : clearance * 40) +
+      Math.min(clearance, 60) +
+      velAlign * 14 +
+      centerAlign * 18;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = cand;
+    }
+  }
+
+  puck.x = pad.x + bestDir.x * placeR;
+  puck.y = pad.y + bestDir.y * placeR;
+  const padAlongEscape = Math.max(0, pad.vx * bestDir.x + pad.vy * bestDir.y);
+  const escapeSpeed = Math.min(MAX_PUCK_SPEED, Math.max(380, spd, padAlongEscape + 180));
+  puck.vx = bestDir.x * escapeSpeed;
+  puck.vy = bestDir.y * escapeSpeed;
+  puck.stuckTimer = 0;
+}
+
 function predictPuckYAtX(puck: PuckEntity, targetX: number): number {
   if (Math.abs(puck.vx) < 25) return puck.y;
   const time = (targetX - puck.x) / puck.vx;
@@ -190,15 +277,16 @@ function computeHockeyBotInput(
   // Mirror-symmetric low-frequency human-like drift (zero left/right seat bias!)
   const driftWave = Math.sin(state.elapsedSec * 1.85) * (isLeft ? 1 : -1);
   const driftMag = profile === 'expert' ? 26 : profile === 'casual' ? 60 : 78;
-  // Cap per-tick step distance to simulate natural human hand speed per profile
-  const maxStepPx =
+  // Cap per-tick relative drag velocity to match natural human hand speed per profile
+  // (using relativeDrag avoids artificial speed collapse under 2-tick reaction delay).
+  const botStepPx =
     profile === 'expert'
       ? puckOnMyHalf
-        ? 27
-        : 20
+        ? 9.4
+        : 7.0
       : profile === 'casual'
-        ? 12.5
-        : 11;
+        ? 4.4
+        : 3.85;
 
   const defendX = ownGoalX + dir * (profile === 'expert' ? 92 : 106);
   let targetX: number;
@@ -254,21 +342,24 @@ function computeHockeyBotInput(
     targetY = clampedCreaseY + driftWave * driftMag + rng.range(-8, 8);
   }
 
-  const dx = targetX - paddle.x;
-  const dy = targetY - paddle.y;
+  const clampedGoal = clampPaddlePosition(seatIndex, targetX, targetY);
+  const dx = clampedGoal.x - paddle.targetX;
+  const dy = clampedGoal.y - paddle.targetY;
   const dist = Math.hypot(dx, dy);
-  const stepDist = Math.min(dist, maxStepPx);
-  const nextX = dist > 0.1 ? paddle.x + (dx / dist) * stepDist : paddle.x;
-  const nextY = dist > 0.1 ? paddle.y + (dy / dist) * stepDist : paddle.y;
-  const clamped = clampPaddlePosition(seatIndex, nextX, nextY);
+  const stepDist = Math.min(dist, botStepPx);
+  const moveX = dist > 0.1 ? (dx / dist) * stepDist : 0;
+  const moveY = dist > 0.1 ? (dy / dist) * stepDist : 0;
 
   return {
     ...base,
     pointerActive: true,
-    x: clamped.x,
-    y: clamped.y,
+    relativeDrag: true,
+    x: paddle.targetX + moveX,
+    y: paddle.targetY + moveY,
     originX: paddle.x,
     originY: paddle.y,
+    dx: moveX / HOCKEY_RELATIVE_TOUCH_GAIN,
+    dy: moveY / HOCKEY_RELATIVE_TOUCH_GAIN,
   };
 }
 
@@ -364,8 +455,16 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
     }
 
     const paddles: [PaddleEntity, PaddleEntity] = [
-      { ...prev.paddles[0], hitFlash: Math.max(0, prev.paddles[0].hitFlash - dt * 4) },
-      { ...prev.paddles[1], hitFlash: Math.max(0, prev.paddles[1].hitFlash - dt * 4) },
+      {
+        ...prev.paddles[0],
+        hitFlash: Math.max(0, prev.paddles[0].hitFlash - dt * 4),
+        hitCooldown: Math.max(0, prev.paddles[0].hitCooldown - dt),
+      },
+      {
+        ...prev.paddles[1],
+        hitFlash: Math.max(0, prev.paddles[1].hitFlash - dt * 4),
+        hitCooldown: Math.max(0, prev.paddles[1].hitCooldown - dt),
+      },
     ];
     const puck: PuckEntity = {
       ...prev.puck,
@@ -404,6 +503,7 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
 
     if (kickoffTimer <= 0) {
       const subDt = dt / PHYSICS_SUBSTEPS;
+      const tickFirstIdx = rng.chance(0.5) ? 0 : 1;
       let hitEmittedThisTick = false;
       let scoredSeat: number | null = null;
 
@@ -429,7 +529,7 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
         puck.spin += speedBefore * subDt * 0.012;
 
         // Paddle-puck elastic strikes (symmetric alternating check order prevents any pinch bias)
-        const firstIdx = rng.chance(0.5) ? 0 : 1;
+        const firstIdx = (tickFirstIdx + sub) & 1;
         const order: [number, number] = firstIdx === 0 ? [0, 1] : [1, 0];
         for (const i of order) {
           const pad = paddles[i]!;
@@ -441,53 +541,85 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
           if (dist < minDist) {
             const nx = dist > 1e-4 ? dx / dist : i === 0 ? 1 : -1;
             const ny = dist > 1e-4 ? dy / dist : 0;
+            const tx = -ny;
+            const ty = nx;
 
-            puck.x = pad.x + nx * (minDist + 0.5);
-            puck.y = pad.y + ny * (minDist + 0.5);
+            puck.x = pad.x + nx * (minDist + 1.0);
+            puck.y = pad.y + ny * (minDist + 1.0);
 
-            const rvx = puck.vx - pad.vx;
-            const rvy = puck.vy - pad.vy;
-            const relNorm = rvx * nx + rvy * ny;
+            const prevRvx = puck.vx - pad.vx;
+            const padVn = pad.vx * nx + pad.vy * ny;
+            const padVt = pad.vx * tx + pad.vy * ty;
+            const puckVn = puck.vx * nx + puck.vy * ny;
+            const puckVt = puck.vx * tx + puck.vy * ty;
+            const relNorm = puckVn - padVn;
 
-            if (relNorm < 0) {
-              const restitution = 0.94;
-              puck.vx -= (1 + restitution) * relNorm * nx;
-              puck.vy -= (1 + restitution) * relNorm * ny;
+            // Launch puck cleanly along the natural reflection + shield strike vector,
+            // scaling proportionally to MAX_PUCK_SPEED while guaranteeing normal separation
+            // strictly faster than the advancing shield so rapid swipes never trap or jitter it.
+            const restitution = 0.94;
+            const minSeparatingVn = Math.min(MAX_PUCK_SPEED, Math.max(0, padVn) + 100);
+            let rawVn =
+              relNorm < 0
+                ? puckVn - (1 + restitution) * relNorm + padVn * 0.72 + 130
+                : Math.max(puckVn + padVn * 0.72 + 130, minSeparatingVn);
+            if (rawVn < minSeparatingVn) {
+              rawVn = minSeparatingVn;
             }
-            // Add snappy shield strike impulse
-            puck.vx += pad.vx * 0.72 + nx * 130;
-            puck.vy += pad.vy * 0.72 + ny * 130;
+            const rawVt = puckVt + padVt * 0.72;
 
+            let outVn = rawVn;
+            let outVt = rawVt;
+            const rawSpd = Math.hypot(rawVn, rawVt);
+            if (rawSpd > MAX_PUCK_SPEED) {
+              const scale = MAX_PUCK_SPEED / rawSpd;
+              outVn = rawVn * scale;
+              outVt = rawVt * scale;
+              if (outVn < minSeparatingVn) {
+                outVn = minSeparatingVn;
+                const remVt = Math.sqrt(
+                  Math.max(0, MAX_PUCK_SPEED * MAX_PUCK_SPEED - outVn * outVn),
+                );
+                outVt = Math.sign(rawVt) * Math.min(Math.abs(rawVt), remVt);
+              }
+            }
+
+            puck.vx = nx * outVn + tx * outVt;
+            puck.vy = ny * outVn + ty * outVt;
             clampPuckSpeed(puck, MIN_HIT_SPEED);
 
-            // Detect a save when deflecting a fast shot headed toward own goal
-            const wasHeadingToOwnGoal = i === 0 ? rvx < -220 : rvx > 220;
-            if (wasHeadingToOwnGoal) {
-              pad.saves += 1;
-            }
-            pad.hits += 1;
-            pad.hitFlash = 1;
             puck.lastTouchedBy = i;
             puck.stuckTimer = 0;
 
-            if (!hitEmittedThisTick) {
-              hitEmittedThisTick = true;
-              const hitSpd = Math.hypot(puck.vx, puck.vy);
-              const intensity = Math.min(1.2, Math.max(0.35, hitSpd / MAX_PUCK_SPEED));
-              events.push({
-                type: 'hit',
-                x: pad.x + nx * PADDLE_R,
-                y: pad.y + ny * PADDLE_R,
-                intensity,
-                color: PALETTE.glacierLight,
-                hitstopSec: hitSpd >= 640 ? 0.015 : 0,
-              });
-              events.push({
-                type: 'snow',
-                x: puck.x,
-                y: puck.y,
-                count: 6,
-              });
+            if (pad.hitCooldown <= 0) {
+              // Detect a save when deflecting a fast shot headed toward own goal
+              const wasHeadingToOwnGoal = i === 0 ? prevRvx < -220 : prevRvx > 220;
+              if (wasHeadingToOwnGoal) {
+                pad.saves += 1;
+              }
+              pad.hits += 1;
+              pad.hitFlash = 1;
+              pad.hitCooldown = PADDLE_HIT_COOLDOWN_SEC;
+
+              if (!hitEmittedThisTick) {
+                hitEmittedThisTick = true;
+                const hitSpd = Math.hypot(puck.vx, puck.vy);
+                const intensity = Math.min(1.2, Math.max(0.35, hitSpd / MAX_PUCK_SPEED));
+                events.push({
+                  type: 'hit',
+                  x: pad.x + nx * PADDLE_R,
+                  y: pad.y + ny * PADDLE_R,
+                  intensity,
+                  color: PALETTE.glacierLight,
+                  hitstopSec: hitSpd >= 660 ? 0.014 : 0,
+                });
+                events.push({
+                  type: 'snow',
+                  x: puck.x,
+                  y: puck.y,
+                  count: 6,
+                });
+              }
             }
           }
         }
@@ -563,6 +695,11 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
             scoredSeat = 0;
             break;
           }
+        }
+
+        // Pop puck cleanly out if a fast shield pinched it against a board or corner
+        for (const i of order) {
+          resolveWallPinchEscape(puck, paddles[i]!);
         }
       }
 

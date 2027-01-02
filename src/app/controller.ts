@@ -30,7 +30,7 @@ import {
   I18n,
   type Locale,
 } from '../i18n/index.ts';
-import { renderFeedbackModal } from '../ui/feedbackModal.ts';
+import { applyFeedbackPendingDot, renderFeedbackModal } from '../ui/feedbackModal.ts';
 import { renderHubView } from '../ui/hub.ts';
 import { mountGameHud, type ActiveHudHandles } from '../ui/hud.ts';
 import {
@@ -44,7 +44,11 @@ import {
   getCupRoundWins,
   type CupSession,
 } from './cup.ts';
-import { captureCanvasSnapshot, flushFeedbackQueue } from './feedback.ts';
+import {
+  captureCanvasSnapshot,
+  flushFeedbackQueue,
+  getQueuedFeedbackCount,
+} from './feedback.ts';
 import { buildMatchSeats } from './seats.ts';
 import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
 
@@ -284,8 +288,19 @@ export class AppController {
     }
   }
 
+  private syncFeedbackPendingIndicator(): void {
+    const count = getQueuedFeedbackCount();
+    const buttons = this.uiLayer.querySelectorAll<HTMLButtonElement>(
+      '[data-action="open-feedback"]',
+    );
+    for (const btn of buttons) {
+      applyFeedbackPendingDot(btn, count, this.i18n);
+    }
+  }
+
   private async tryFlushQueuedFeedback(notifyUser: boolean): Promise<void> {
     const sentCount = await flushFeedbackQueue();
+    this.syncFeedbackPendingIndicator();
     if (notifyUser && sentCount > 0 && this.screen !== 'playing' && this.screen !== 'hint') {
       this.showToast(`✓ ${this.i18n.t('feedbackQueuedSent')}`);
     }
@@ -388,6 +403,7 @@ export class AppController {
 
     const games = getCompatiblePlayableGames(this.selectedHumans);
     const canStartCup = games.length > 0;
+    const queuedFeedbackCount = getQueuedFeedbackCount();
 
     renderHubView(
       this.uiLayer,
@@ -396,6 +412,7 @@ export class AppController {
         selectedHumans: this.selectedHumans,
         muted: this.audio.isMuted(),
         canStartCup,
+        queuedFeedbackCount,
       },
       this.i18n,
       {
@@ -566,6 +583,7 @@ export class AppController {
     this.activeOverlay = renderPauseOverlay(this.uiLayer, {
       gameTitle: this.i18n.t(this.activeGame.titleKey),
       muted: this.audio.isMuted(),
+      queuedFeedbackCount: getQueuedFeedbackCount(),
       i18n: this.i18n,
       onResume: () => {
         this.audio.unlock();
@@ -658,6 +676,7 @@ export class AppController {
     this.activeOverlay = renderPodiumOverlay(this.uiLayer, {
       gameTitle: this.i18n.t(this.activeGame.titleKey),
       scoreUnit: this.activeGame.scoreUnit,
+      queuedFeedbackCount: getQueuedFeedbackCount(),
       seats: cupInfo?.isFinalRound && this.cup ? this.cup.cupSeats : this.activeSeats,
       result: this.lastResult,
       cup: cupInfo,
@@ -718,9 +737,11 @@ export class AppController {
       screenshotPngB64: isHub ? '' : this.capturedSnapshot,
       i18n: this.i18n,
       onSubmitted: () => {
+        this.syncFeedbackPendingIndicator();
         this.showToast(`✓ ${this.i18n.t('feedbackThanks')}`);
       },
       onQueued: () => {
+        this.syncFeedbackPendingIndicator();
         this.showToast(`✓ ${this.i18n.t('feedbackQueued')}`);
       },
       onAfterError: () => {

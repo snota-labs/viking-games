@@ -17,8 +17,8 @@ export const PUCK_R = 22;
 export const BUMPER_R = 15;
 
 export const TARGET_SCORE = 5;
-export const MAX_PADDLE_SPEED = 1120;
-export const MAX_PUCK_SPEED = 840;
+export const MAX_PADDLE_SPEED = 760;
+export const MAX_PUCK_SPEED = 860;
 export const MIN_HIT_SPEED = 340;
 /** Multiplier on relative touch drag deltas so comfortable thumb swipes reach across the entire half without obscuring the shield. */
 export const HOCKEY_RELATIVE_TOUCH_GAIN = 1.25;
@@ -43,6 +43,7 @@ export interface PaddleEntity {
   saves: number;
   spin: number;
   hitFlash: number;
+  hitCooldown: number;
 }
 
 export interface TrailSample {

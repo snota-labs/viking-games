@@ -15,6 +15,34 @@ export interface FeedbackModalOptions {
   onClose(): void;
 }
 
+/**
+ * Syncs a subtle red badge dot on Feedback buttons whenever unsent offline feedback is queued.
+ */
+export function applyFeedbackPendingDot(
+  button: HTMLButtonElement,
+  pendingCount: number,
+  i18n: I18n,
+): void {
+  const existing = button.querySelector<HTMLElement>('[data-role="feedback-pending-dot"]');
+  if (pendingCount > 0) {
+    button.classList.add('has-pending-feedback');
+    button.dataset.pendingCount = String(pendingCount);
+    button.setAttribute('aria-label', i18n.t('feedbackPendingAria'));
+    if (!existing) {
+      const dot = document.createElement('span');
+      dot.className = 'vg-feedback-dot';
+      dot.dataset.role = 'feedback-pending-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      button.appendChild(dot);
+    }
+  } else {
+    button.classList.remove('has-pending-feedback');
+    delete button.dataset.pendingCount;
+    button.removeAttribute('aria-label');
+    existing?.remove();
+  }
+}
+
 export function renderFeedbackModal(
   container: HTMLElement,
   opts: FeedbackModalOptions,

@@ -24,7 +24,7 @@ export const MAX_DECODED_PNG_BYTES = 490 * 1024; // Buffer below collector's 500
 export const MAX_PNG_B64_CHARS = 700_000;
 export const MAX_BODY_BYTES = 750 * 1024;
 export const FEEDBACK_QUEUE_STORAGE_KEY = 'viking_games_feedback_queue_v1';
-export const MAX_QUEUED_FEEDBACK = 5;
+export const MAX_QUEUED_FEEDBACK = 20;
 const MAX_QUEUE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SUBMIT_TIMEOUT_MS = 12_000;
 
@@ -268,6 +268,13 @@ export function readQueuedFeedback(
   }
 }
 
+export function getQueuedFeedbackCount(
+  storage?: FeedbackStorageLike | null,
+  nowMs = Date.now(),
+): number {
+  return readQueuedFeedback(storage, nowMs).length;
+}
+
 function writeQueuedFeedback(
   entries: QueuedFeedbackEntry[],
   storage?: FeedbackStorageLike | null,
@@ -288,20 +295,23 @@ function writeQueuedFeedback(
     store.setItem(FEEDBACK_QUEUE_STORAGE_KEY, JSON.stringify(trimmed));
     return true;
   } catch {
-    // Fallback on storage quota error: drop embedded screenshots so feedback text is preserved.
-    const textOnly = trimmed.map((entry) => ({
+    // Fallback on storage quota error: strip screenshots from oldest entries first
+    // so recent screenshots and all queued feedback text notes are preserved.
+    const working = trimmed.map((entry) => ({
       queuedAt: entry.queuedAt,
-      payload: {
-        ...entry.payload,
-        screenshot_png_b64: '',
-      },
+      payload: { ...entry.payload },
     }));
-    try {
-      store.setItem(FEEDBACK_QUEUE_STORAGE_KEY, JSON.stringify(textOnly));
-      return true;
-    } catch {
-      return false;
+    for (let i = 0; i < working.length; i++) {
+      if (!working[i]!.payload.screenshot_png_b64) continue;
+      working[i]!.payload.screenshot_png_b64 = '';
+      try {
+        store.setItem(FEEDBACK_QUEUE_STORAGE_KEY, JSON.stringify(working));
+        return true;
+      } catch {
+        // Keep stripping older screenshots until it fits.
+      }
     }
+    return false;
   }
 }
 
@@ -387,7 +397,12 @@ export function flushFeedbackQueue(opts?: {
         const res = await submitFeedback(entry.payload, fetchImpl);
         if (res.ok) {
           sentCount += 1;
-        } else if (res.status >= 400 && res.status < 500) {
+        } else if (
+          res.status >= 400 &&
+          res.status < 500 &&
+          res.status !== 408 &&
+          res.status !== 429
+        ) {
           // Drop permanently rejected payloads so they never retry forever.
         } else {
           remaining.push(entry);
