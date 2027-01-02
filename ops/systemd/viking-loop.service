@@ -8,5 +8,5 @@ User=root
 Group=root
 EnvironmentFile=-/etc/viking-ops/secrets.env
 Environment=PYTHONUNBUFFERED=1
-TimeoutStartSec=2100
+TimeoutStartSec=4200
 ExecStart=/usr/bin/python3 /opt/viking-ops/viking-loop.py

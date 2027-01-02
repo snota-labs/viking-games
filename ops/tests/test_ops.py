@@ -1286,7 +1286,7 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertIn("Group=viking-bot", rcmd)
         self.assertIn("SupplementaryGroups=viking-inbox", rcmd)
         self.assertIn("WorkingDirectory=/home/viking-bot/src/viking-games", rcmd)
-        self.assertIn("RuntimeMaxSec=1800", rcmd)
+        self.assertIn("RuntimeMaxSec=3900", rcmd)
         self.assertIn("MemoryMax=2.4G", rcmd)
         self.assertIn("HOME=/home/viking-bot", rcmd)
         self.assertIn("USER=viking-bot", rcmd)
@@ -1295,7 +1295,23 @@ class VikingLoopUnitTests(unittest.TestCase):
         self.assertIn("NODE_PATH=/opt/playwright/node_modules", rcmd)
         self.assertIn("--dangerously-skip-permissions", rcmd)
         self.assertIn("--print-timeout", rcmd)
-        self.assertIn("25m", rcmd)
+        self.assertIn("60m", rcmd)
+
+        # Verify strict four-layer timeout ordering across agy, systemd-run, subprocess and unit file
+        self.assertEqual(viking_loop.RUN_PRINT_TIMEOUT, "60m")
+        print_timeout_sec = int(viking_loop.RUN_PRINT_TIMEOUT.rstrip("m")) * 60
+        unit_text = (REPO_ROOT / "systemd" / "viking-loop.service").read_text(encoding="utf-8")
+        timeout_start_line = next(
+            line for line in unit_text.splitlines() if line.startswith("TimeoutStartSec=")
+        )
+        timeout_start_sec = int(timeout_start_line.split("=", 1)[1].strip())
+        self.assertLess(print_timeout_sec, viking_loop.RUN_RUNTIME_MAX_SEC)
+        self.assertLess(viking_loop.RUN_RUNTIME_MAX_SEC, viking_loop.RUN_SUBPROCESS_TIMEOUT_SEC)
+        self.assertLess(viking_loop.RUN_SUBPROCESS_TIMEOUT_SEC, timeout_start_sec)
+        self.assertEqual(
+            (print_timeout_sec, viking_loop.RUN_RUNTIME_MAX_SEC, viking_loop.RUN_SUBPROCESS_TIMEOUT_SEC, timeout_start_sec),
+            (3600, 3900, 3960, 4200),
+        )
         unit_arg = next(a for a in rcmd if a.startswith("--unit=viking-bot-run-"))
         unit_name = unit_arg.split("=", 1)[1]
         self.assertIn(["systemctl", "stop", unit_name], calls)

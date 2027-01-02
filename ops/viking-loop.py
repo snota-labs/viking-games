@@ -61,8 +61,9 @@ MAX_LOG_FILES = 30
 MAX_LOG_BYTES = 2 * 1024 * 1024  # 2 MB per run log
 QUOTA_ALERT_THROTTLE_SEC = 6 * 3600
 
-RUN_RUNTIME_MAX_SEC = 1800
-RUN_SUBPROCESS_TIMEOUT_SEC = 1860
+RUN_PRINT_TIMEOUT = "60m"
+RUN_RUNTIME_MAX_SEC = 3900
+RUN_SUBPROCESS_TIMEOUT_SEC = 3960
 RUN_MEMORY_MAX = "2.4G"
 DREAM_RUNTIME_MAX_SEC = 1200
 DREAM_SUBPROCESS_TIMEOUT_SEC = 1260
@@ -357,7 +358,7 @@ def build_agy_run_cmd(
         "--no-server",
         "--dangerously-skip-permissions",
         "--print-timeout",
-        "25m",
+        RUN_PRINT_TIMEOUT,
         "-p",
         resolved_prompt,
     ]
