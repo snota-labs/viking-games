@@ -188,7 +188,8 @@ describe('Sea Serpent headless simulation', () => {
       y: 320,
     };
 
-    let sawBonk = false;
+    let sawCrashHit = false;
+    let sawSplash = false;
     let sawPearlsAfterBump = false;
     let sawRespawned = false;
     for (let i = 0; i < 360; i++) {
@@ -200,22 +201,67 @@ describe('Sea Serpent headless simulation', () => {
       ];
       const res = seaSerpentGame.step(state, FIXED_DT, inputs, rng);
       state = res.state as SeaSerpentState;
-      if (res.events.some((e) => e.type === 'bonk')) {
-        sawBonk = true;
+      if (res.events.some((e) => e.type === 'hit')) {
+        sawCrashHit = true;
+        if (res.events.some((e) => e.type === 'splash')) {
+          sawSplash = true;
+        }
         if (state.collectibles.some((c) => c.kind === 'pearl')) {
           sawPearlsAfterBump = true;
         }
       }
-      if (sawBonk && state.serpents[0]!.respawnTimer === 0 && state.serpents[0]!.invulnTimer > 0) {
+      if (sawCrashHit && state.serpents[0]!.respawnTimer === 0 && state.serpents[0]!.invulnTimer > 0) {
         sawRespawned = true;
         break;
       }
     }
 
-    expect(sawBonk).toBe(true);
+    expect(sawCrashHit).toBe(true);
+    expect(sawSplash).toBe(true);
     expect(sawPearlsAfterBump).toBe(true);
     expect(sawRespawned).toBe(true);
     expect(state.serpents[0]!.score).toBeGreaterThanOrEqual(0);
+  });
+
+  it('coalesces simultaneous head-on serpent collisions into one boosted crash event', () => {
+    const rng = createRng(515);
+    const seats = makeSeats(['casual', 'casual', 'casual', 'casual']).map((s, idx) => ({
+      ...s,
+      isBot: idx !== 0,
+    }));
+    let state = seaSerpentGame.createInitialState(
+      {
+        seats,
+        seed: 515,
+        durationSec: 45,
+        arena: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+        mode: 'quick',
+      },
+      rng,
+    ) as SeaSerpentState;
+
+    // Place seat 0 and seat 1 directly face-to-face in open water with invuln expired
+    state.serpents[0]!.x = 485;
+    state.serpents[0]!.y = 310;
+    state.serpents[0]!.angle = 0;
+    state.serpents[0]!.invulnTimer = 0;
+
+    state.serpents[1]!.x = 515;
+    state.serpents[1]!.y = 310;
+    state.serpents[1]!.angle = Math.PI;
+    state.serpents[1]!.invulnTimer = 0;
+
+    const idle = [0, 1, 2, 3].map((i) => createIdleSeatInput(i));
+    const res = seaSerpentGame.step(state, FIXED_DT, idle, rng);
+    state = res.state as SeaSerpentState;
+
+    const hitEvents = res.events.filter((e) => e.type === 'hit');
+    const splashEvents = res.events.filter((e) => e.type === 'splash');
+    expect(hitEvents).toHaveLength(1);
+    expect(splashEvents).toHaveLength(1);
+    expect(hitEvents[0]!.intensity).toBeGreaterThanOrEqual(1.1);
+    expect(state.serpents[0]!.respawnTimer).toBeGreaterThan(0);
+    expect(state.serpents[1]!.respawnTimer).toBeGreaterThan(0);
   });
 
   it('supports simultaneous 4P human steering on seats 0 through 3', () => {

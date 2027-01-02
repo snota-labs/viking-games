@@ -898,6 +898,7 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
     }
 
     // Apply comical dizzy poof & drop glowing pearls along former body
+    const crashAudioSites: Array<{ x: number; y: number; eventIndex: number }> = [];
     for (const idx of bumpedIndices) {
       const s = serpents[idx]!;
       const pts = sampleSerpentSegments(s);
@@ -935,8 +936,33 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
 
       s.segments = Math.max(MIN_SEGMENTS, Math.floor(s.segments * 0.55));
 
-      events.push({ type: 'bonk', x: s.dizzyX, y: s.dizzyY, intensity: 0.75 });
-      events.push({ type: 'splash', x: s.dizzyX, y: s.dizzyY, color: PALETTE.fjordFoam });
+      // Emit crisp crash impact + water splash SFX, coalescing simultaneous head-on collisions
+      // on the same tick into one punchier crash so audio never double-stacks.
+      const nearbySite = crashAudioSites.find(
+        (site) => Math.hypot(site.x - s.dizzyX, site.y - s.dizzyY) < 75,
+      );
+      if (nearbySite) {
+        const existing = events[nearbySite.eventIndex];
+        if (existing && existing.type === 'hit') {
+          events[nearbySite.eventIndex] = {
+            ...existing,
+            intensity: Math.max(existing.intensity ?? 1, 1.15),
+            hitstopSec: Math.max(existing.hitstopSec ?? 0.02, s.isHuman ? 0.036 : 0.024),
+          };
+        }
+      } else {
+        const hitIdx = events.length;
+        events.push({
+          type: 'hit',
+          x: s.dizzyX,
+          y: s.dizzyY,
+          intensity: s.isHuman ? 1.05 : 0.88,
+          color: PALETTE.goldLight,
+          hitstopSec: s.isHuman ? 0.032 : 0.016,
+        });
+        events.push({ type: 'splash', x: s.dizzyX, y: s.dizzyY, color: PALETTE.fjordFoam });
+        crashAudioSites.push({ x: s.dizzyX, y: s.dizzyY, eventIndex: hitIdx });
+      }
       ripples.push({
         x: s.dizzyX,
         y: s.dizzyY,
