@@ -21,6 +21,17 @@ export const WORLD_FINISH_X = WORLD_START_X + WORLD_RACE_LEN;
 const LANE_YS = [118, 222, 326, 430] as const;
 const LANE_MID_Y = (LANE_YS[0] + LANE_YS[3]) / 2;
 
+/**
+ * Maps each seat to the lane closest to its Norse drum control:
+ * - 1P & 2P: Red (P1) in the bottom lane right above P1's drum, Blue (P2) in the top lane right below P2's portrait drum.
+ * - 3P & 4P: Red & Blue (bottom drums) in the lower two lanes, Amber & Teal (top drums) in the upper two lanes.
+ */
+export function laneYForSeat(seatIndex: number, humanCount: number): number {
+  const order = humanCount >= 3 ? ([3, 2, 1, 0] as const) : ([3, 0, 2, 1] as const);
+  const laneIdx = order[seatIndex % order.length] ?? 0;
+  return LANE_YS[laneIdx] ?? LANE_YS[0];
+}
+
 const BASE_BEAT_INTERVAL = 0.62;
 const FAST_BEAT_INTERVAL = 0.42;
 const FRENZY_BEAT_INTERVAL = 0.38;
@@ -405,10 +416,11 @@ function applyDrumStrike(
   frenzy: boolean,
   camX: number,
   camSpan: number,
+  humanCount: number,
   events: GameEvent[],
   capAtGood = false,
 ): void {
-  const laneY = LANE_YS[boat.seatIndex % LANE_YS.length] ?? LANE_YS[0];
+  const laneY = laneYForSeat(boat.seatIndex, humanCount);
   const bx = projectFxX(boatWorldX(boat.distance), camX, camSpan);
 
   if (hand === 'right') {
@@ -549,6 +561,8 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       feedbackTimer: Math.max(0, b.feedbackTimer - dt),
     }));
 
+    const humanCount = boats.reduce((n, b) => n + (b.isHuman ? 1 : 0), 0);
+
     for (let i = 0; i < boats.length; i++) {
       const boat = boats[i]!;
       const inp = inputs[i];
@@ -565,9 +579,9 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
           const offsetSec = Math.abs(targetBeat - boat.beatCursor) * boat.beatIntervalSec;
           const { goodSec } = getTimingWindows(boat.beatIntervalSec);
           if (offsetSec <= goodSec) {
-            applyDrumStrike(boat, expected, frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, expected, frenzy, prev.camX, prev.camSpan, humanCount, events);
           } else {
-            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, humanCount, events);
           }
         } else if (inp.justPressed) {
           const targetBeat = candidateBeatIndex(boat.beatCursor, boat.lastHitBeatIndex);
@@ -577,9 +591,9 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
           // Forgiving floor: tapping cleanly on an even (↑) beat still rows forward as a Good hit,
           // while Press (↓, left stick) + Hold + Release (↑, right stick) unlocks full Perfect streaks!
           if (expected === 'right' && offsetSec <= goodSec) {
-            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events, true);
+            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, humanCount, events, true);
           } else {
-            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'left', frenzy, prev.camX, prev.camSpan, humanCount, events);
           }
         } else if (inp.justReleased) {
           // Real touchscreen quick-taps (60–170ms) lift shortly after a successful press:
@@ -588,7 +602,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
             boat.holdSec < 0.18 &&
             boat.beatCursor - boat.lastHitBeatIndex < 0.36;
           if (!isQuickTapLift) {
-            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, events);
+            applyDrumStrike(boat, 'right', frenzy, prev.camX, prev.camSpan, humanCount, events);
           }
         }
 
@@ -613,7 +627,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
           boat.wobbleTimer = 0.32;
           boat.feedbackKind = 'miss';
           boat.feedbackTimer = 0.28;
-          const laneY = LANE_YS[boat.seatIndex % LANE_YS.length] ?? LANE_YS[0];
+          const laneY = laneYForSeat(boat.seatIndex, humanCount);
           events.push({
             type: 'splash',
             x: projectFxX(boatWorldX(boat.distance), prev.camX, prev.camSpan) - 12,
@@ -682,7 +696,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       first.finishedRace = true;
       first.finishOrder = 1;
       winnerSeat = first.seatIndex;
-      const laneY = LANE_YS[first.seatIndex % LANE_YS.length] ?? LANE_YS[0];
+      const laneY = laneYForSeat(first.seatIndex, humanCount);
       events.push({
         type: 'score',
         seatIndex: first.seatIndex,
@@ -830,10 +844,12 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
       drawFjordIceberg(ctx, berg, view.timeSec);
     }
 
-    // 4 Viking longboats with bold animated oars & rhythmic drum strikes
-    for (let i = 0; i < state.boats.length; i++) {
-      const boat = state.boats[i]!;
-      const laneY = LANE_YS[i % LANE_YS.length] ?? LANE_YS[0];
+    // 4 Viking longboats drawn top-to-bottom so lower sails & hulls layer naturally in front of upper lanes
+    const humanCount = humanBoats.length;
+    const drawOrder = state.boats
+      .map((boat) => ({ boat, laneY: laneYForSeat(boat.seatIndex, humanCount) }))
+      .sort((a, b) => a.laneY - b.laneY);
+    for (const { boat, laneY } of drawOrder) {
       drawVikingLongboat(ctx, boat, laneY, state.frenzy, view.timeSec, art);
     }
 
@@ -843,6 +859,7 @@ export const longboatDrumsGame = defineMiniGame<LongboatDrumsState>({
     drawOffscreenRivalPips(
       ctx,
       state.boats,
+      humanCount,
       visibleMinX,
       visibleMaxX,
       renderZoom,
@@ -2117,6 +2134,7 @@ export function computeDrumHudLayout(
 function drawOffscreenRivalPips(
   ctx: CanvasRenderingContext2D,
   boats: readonly LongboatSeat[],
+  humanCount: number,
   visibleMinX: number,
   visibleMaxX: number,
   renderZoom: number,
@@ -2132,7 +2150,7 @@ function drawOffscreenRivalPips(
     if (!isLeft && !isRight) continue;
 
     const spec = getVikingSpec(boat.seatIndex);
-    const laneY = LANE_YS[i % LANE_YS.length] ?? LANE_YS[0];
+    const laneY = laneYForSeat(boat.seatIndex, humanCount);
     const sy = screenFocusY + (laneY - focusY) * renderZoom;
     const sx = isRight ? ARENA_WIDTH - 28 : 28;
     const dir = isRight ? 1 : -1;

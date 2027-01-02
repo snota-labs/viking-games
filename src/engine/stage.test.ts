@@ -97,39 +97,64 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       };
 
       stage.configureLayout('drag-free', 1);
-      const r1 = measureRim(stage.getMetrics());
+      const m1 = stage.getMetrics();
+      const r1 = measureRim(m1);
       expect(r1.left).toBeCloseTo(12, 1);
       expect(r1.right).toBeCloseTo(12, 1);
+      expect(m1.contentRect.x).toBeCloseTo(r1.left, 1);
+      expect(m1.contentRect.y).toBeCloseTo(r1.top, 1);
       expect(r1.top).toBeGreaterThanOrEqual(61.5);
-      expect(r1.bottom).toBeGreaterThanOrEqual(113.5);
+      expect(r1.bottom).toBeGreaterThanOrEqual(117.5);
 
       // 2P portrait without safe areas (browser)
       stage.configureLayout('drag-free', 2);
       const r2 = measureRim(stage.getMetrics());
       expect(r2.left).toBeCloseTo(12, 1);
       expect(r2.right).toBeCloseTo(12, 1);
-      expect(r2.top).toBeGreaterThanOrEqual(148.5);
-      expect(r2.bottom).toBeGreaterThanOrEqual(98.5);
+      expect(r2.top).toBeGreaterThanOrEqual(149.5);
+      expect(r2.bottom).toBeGreaterThanOrEqual(99.5);
 
       // 2P portrait with iPhone 16 Pro Max iOS safe areas (top 59px, bottom 34px)
       safeTop = 59;
       safeBottom = 34;
       stage.resize();
       const r2Safe = measureRim(stage.getMetrics());
-      expect(r2Safe.top).toBeGreaterThanOrEqual(149 + 59 - 0.5);
-      expect(r2Safe.bottom).toBeGreaterThanOrEqual(99 + 34 - 0.5);
-      expect(r2Safe.left).toBeLessThanOrEqual(16);
-      expect(r2Safe.right).toBeLessThanOrEqual(16);
+      expect(r2Safe.top).toBeGreaterThanOrEqual(150 + 59 - 0.5);
+      expect(r2Safe.bottom).toBeGreaterThanOrEqual(100 + Math.round(34 * 0.5) - 0.5);
+      expect(r2Safe.left).toBeCloseTo(12, 1);
+      expect(r2Safe.right).toBeCloseTo(12, 1);
 
-      // 4P portrait reserves the same balanced top/bottom zones for 4 corner circular joysticks
+      // 4P portrait with native iPhone 16 Pro Max safe areas STILL matches 1P full width!
+      stage.configureLayout('drag-free', 4);
+      const r4Safe = measureRim(stage.getMetrics());
+      expect(r4Safe.top).toBeGreaterThanOrEqual(138 + 59 - 0.5);
+      expect(r4Safe.bottom).toBeGreaterThanOrEqual(96 + Math.round(34 * 0.45) - 0.5);
+      expect(r4Safe.left).toBeCloseTo(r1.left, 1);
+      expect(r4Safe.right).toBeCloseTo(r1.right, 1);
+
+      // 4P portrait without safe areas
       safeTop = 0;
       safeBottom = 0;
-      stage.configureLayout('drag-free', 4);
+      stage.resize();
       const r4Portrait = measureRim(stage.getMetrics());
-      expect(r4Portrait.top).toBeGreaterThanOrEqual(148.5);
-      expect(r4Portrait.bottom).toBeGreaterThanOrEqual(98.5);
+      expect(r4Portrait.top).toBeGreaterThanOrEqual(137.5);
+      expect(r4Portrait.bottom).toBeGreaterThanOrEqual(95.5);
       expect(r4Portrait.left).toBeCloseTo(12, 1);
       expect(r4Portrait.right).toBeCloseTo(12, 1);
+
+      // 4P portrait on iPhone 14/15/16 (390x844) with safe areas (47/34) also matches 1P full width!
+      const stage390 = new CanvasStage(createMockCanvas(390, 844));
+      safeTop = 47;
+      safeBottom = 34;
+      stage390.configureLayout('drag-free', 1);
+      const m390_1 = stage390.getMetrics();
+      stage390.configureLayout('drag-free', 4);
+      const m390_4 = stage390.getMetrics();
+      expect(m390_4.contentRect.width).toBeCloseTo(m390_1.contentRect.width, 1);
+      expect(m390_4.contentRect.x).toBeCloseTo(12, 1);
+
+      safeTop = 0;
+      safeBottom = 0;
 
       // one-button portrait exposes accurate visibleArena bounds between top & bottom control zones
       stage.configureLayout('one-button', 2);

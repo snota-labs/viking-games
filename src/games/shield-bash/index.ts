@@ -1112,31 +1112,55 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       }
     }
 
-    // Center Norse rune circle & Frenzy golden frost rim following exact faceted contour
-    ctx.beginPath();
-    ctx.arc(GLACIER_CX, GLACIER_CY, Math.max(26, r * 0.24), 0, Math.PI * 2);
-    ctx.strokeStyle = state.frenzy
-      ? 'rgba(246, 195, 67, 0.55)'
-      : 'rgba(59, 130, 196, 0.22)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    // Subtle Nordic frost crystal etching at glacier center (pure natural ice texture—no ambiguous target ring!)
+    if (!state.frenzy) {
+      const motifR = Math.max(18, Math.min(34, r * 0.16));
+      ctx.strokeStyle = 'rgba(59, 130, 196, 0.14)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const ex = GLACIER_CX + Math.cos(a) * motifR;
+        const ey = GLACIER_CY + Math.sin(a) * motifR;
+        ctx.beginPath();
+        ctx.moveTo(GLACIER_CX + Math.cos(a) * (motifR * 0.28), GLACIER_CY + Math.sin(a) * (motifR * 0.28));
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+    } else {
+      // Unmistakable inlaid golden "★ ×2" Fjord Frenzy double-points watermark + soft exterior water shimmer
+      // (replaces the old ambiguous bare yellow circle & inner yellow rim border)
+      const pulse = 0.85 + Math.sin(view.timeSec * 7) * 0.15;
+      ctx.save();
+      ctx.translate(GLACIER_CX, GLACIER_CY);
+      const badgeScale = Math.max(0.75, Math.min(1.05, r / 195));
+      ctx.scale(badgeScale, badgeScale);
+      ctx.fillStyle = `rgba(246, 195, 67, ${(0.16 * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.roundRect(-42, -19, 84, 38, 16);
+      ctx.fill();
+      ctx.fillStyle = `rgba(180, 114, 12, ${(0.44 * pulse).toFixed(3)})`;
+      ctx.font = '900 22px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★ ×2', 0, 1);
+      ctx.restore();
 
-    if (state.frenzy) {
-      const glowAlpha = 0.45 + Math.sin(view.timeSec * 8) * 0.25;
+      // Soft celebratory golden shimmer floating in the water just outside the ice floe
+      const auraAlpha = 0.22 + Math.sin(view.timeSec * 6.5) * 0.08;
       const verts = state.floeProfile.length;
-      const insetScale = Math.max(0.5, (r - 4) / Math.max(1, r));
       ctx.beginPath();
       for (let i = 0; i < verts; i++) {
         const a = state.floeRotation + (i / verts) * Math.PI * 2;
-        const mult = (state.floeProfile[i] ?? 1) * insetScale;
-        const px = GLACIER_CX + Math.cos(a) * r * mult;
-        const py = GLACIER_CY + Math.sin(a) * r * mult;
+        const rad = (state.floeProfile[i] ?? 1) * r + 7;
+        const px = GLACIER_CX + Math.cos(a) * rad;
+        const py = GLACIER_CY + Math.sin(a) * rad;
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
       ctx.closePath();
-      ctx.strokeStyle = `rgba(246, 195, 67, ${glowAlpha})`;
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = `rgba(255, 224, 124, ${auraAlpha.toFixed(3)})`;
+      ctx.lineWidth = 4;
       ctx.lineJoin = 'round';
       ctx.stroke();
     }

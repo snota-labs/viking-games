@@ -63,7 +63,6 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   overflow: hidden;
 }
 
@@ -737,7 +736,35 @@ body {
 
 .vg-drum-pad.is-pressed,
 .vg-drum-pad:active {
-  filter: drop-shadow(0 2px 0 rgba(44, 34, 48, 0.9)) drop-shadow(0 0 12px rgba(246, 195, 67, 0.85));
+  filter: drop-shadow(0 1.5px 0 rgba(44, 34, 48, 0.9)) drop-shadow(0 0 14px rgba(246, 195, 67, 0.9));
+}
+
+.vg-corner-pad.vg-drum-pad.vg-pad-bottom-center.is-pressed,
+.vg-corner-pad.vg-drum-pad.vg-pad-bottom-center:active,
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p1.is-pressed,
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p1:active {
+  transform: translateX(-50%) scale(0.93) translateY(3px);
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p2.is-pressed,
+.vg-hud-root[data-layout='portrait'] .vg-drum-pad.vg-pad-2p-p2:active {
+  transform: translateX(-50%) rotate(180deg) scale(0.93) translateY(3px);
+}
+
+.vg-drum-pad.is-release-strike .vg-drum-art {
+  animation: vg-drum-release-bounce 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes vg-drum-release-bounce {
+  0% {
+    transform: scale(0.96);
+  }
+  45% {
+    transform: scale(1.04) translateY(-1.5px);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .vg-drum-art {
@@ -852,6 +879,13 @@ body {
   transform: translateX(-50%);
 }
 
+/* Portrait 1P–4P: vertically center joysticks cleanly between board rim and screen/HUD edges */
+.vg-hud-root[data-layout='portrait'] .vg-joy-zone-1p {
+  top: var(--vg-joy-bottom-cy, auto);
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}
+
 /* 2P landscape: bottom-left (P1) & bottom-right (P2) */
 .vg-joy-zone-p1 {
   left: calc(16px + var(--vg-safe-left));
@@ -863,49 +897,79 @@ body {
   bottom: calc(10px + var(--vg-safe-bottom));
 }
 
-/* 2P portrait: clean standalone circular joysticks at opposite ends (no enclosing rectangle) */
+/* 2P portrait: clean standalone circular joysticks centered in the top & bottom bands */
 .vg-hud-root[data-layout='portrait'] .vg-joy-zone-p1 {
   left: 50%;
   right: auto;
-  bottom: calc(10px + var(--vg-safe-bottom));
-  transform: translateX(-50%);
+  top: var(--vg-joy-bottom-cy, auto);
+  bottom: auto;
+  transform: translate(-50%, -50%);
 }
 
 .vg-hud-root[data-layout='portrait'] .vg-joy-zone-p2 {
-  top: calc(60px + var(--vg-safe-top));
+  top: var(--vg-joy-top-cy, calc(104px + var(--vg-safe-top)));
   bottom: auto;
   left: 50%;
   right: auto;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
 }
 
-/* 3–4P corner circular joysticks (portrait & landscape) */
+/* 3–4P corner circular joysticks (landscape default) */
 .vg-joy-zone-bl {
-  left: calc(14px + var(--vg-safe-left));
-  bottom: calc(10px + var(--vg-safe-bottom));
+  left: calc(16px + var(--vg-safe-left));
+  bottom: calc(12px + var(--vg-safe-bottom));
 }
 
 .vg-joy-zone-br {
-  right: calc(14px + var(--vg-safe-right));
-  bottom: calc(10px + var(--vg-safe-bottom));
+  right: calc(16px + var(--vg-safe-right));
+  bottom: calc(12px + var(--vg-safe-bottom));
 }
 
 .vg-joy-zone-tl {
-  left: calc(14px + var(--vg-safe-left));
-  top: calc(60px + var(--vg-safe-top));
+  left: calc(16px + var(--vg-safe-left));
+  top: calc(64px + var(--vg-safe-top));
 }
 
 .vg-joy-zone-tr {
-  right: calc(14px + var(--vg-safe-right));
-  top: calc(60px + var(--vg-safe-top));
+  right: calc(16px + var(--vg-safe-right));
+  top: calc(64px + var(--vg-safe-top));
+}
+
+/* 3–4P portrait: generous side-edge phone-case clearance + exact vertical centering in top/bottom bands */
+.vg-hud-root[data-layout='portrait'] .vg-joy-zone-bl {
+  left: calc(28px + var(--vg-safe-left));
+  top: var(--vg-joy-bottom-cy, auto);
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-joy-zone-br {
+  right: calc(28px + var(--vg-safe-right));
+  top: var(--vg-joy-bottom-cy, auto);
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-joy-zone-tl {
+  left: calc(28px + var(--vg-safe-left));
+  top: var(--vg-joy-top-cy, calc(96px + var(--vg-safe-top)));
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.vg-hud-root[data-layout='portrait'] .vg-joy-zone-tr {
+  right: calc(28px + var(--vg-safe-right));
+  top: var(--vg-joy-top-cy, calc(96px + var(--vg-safe-top)));
+  bottom: auto;
+  transform: translateY(-50%);
 }
 
 .vg-joy-pad {
   position: relative;
   pointer-events: auto;
   touch-action: none;
-  width: 94px;
-  height: 94px;
+  width: 100px;
+  height: 100px;
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 42%,
@@ -925,14 +989,14 @@ body {
 .vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-pad,
 .vg-hud-root[data-layout='portrait'][data-humans='3'] .vg-joy-pad,
 .vg-hud-root[data-layout='portrait'][data-humans='4'] .vg-joy-pad {
-  width: 74px;
-  height: 74px;
+  width: 84px;
+  height: 84px;
 }
 
 .vg-hud-root[data-layout='landscape'][data-humans='3'] .vg-joy-pad,
 .vg-hud-root[data-layout='landscape'][data-humans='4'] .vg-joy-pad {
-  width: 80px;
-  height: 80px;
+  width: 86px;
+  height: 86px;
 }
 
 .vg-joy-pad.is-pressed {
@@ -978,8 +1042,8 @@ body {
 }
 
 .vg-joy-knob {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: var(--seat-color);
   color: var(--seat-text);
@@ -987,7 +1051,7 @@ body {
   box-shadow: 0 3px 0 var(--vg-outline);
   display: grid;
   place-items: center;
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   font-weight: 900;
   pointer-events: none;
   will-change: transform;
@@ -996,16 +1060,16 @@ body {
 .vg-hud-root[data-layout='portrait'][data-humans='2'] .vg-joy-knob,
 .vg-hud-root[data-layout='portrait'][data-humans='3'] .vg-joy-knob,
 .vg-hud-root[data-layout='portrait'][data-humans='4'] .vg-joy-knob {
-  width: 34px;
-  height: 34px;
-  font-size: 0.95rem;
+  width: 38px;
+  height: 38px;
+  font-size: 1.02rem;
 }
 
 .vg-hud-root[data-layout='landscape'][data-humans='3'] .vg-joy-knob,
 .vg-hud-root[data-layout='landscape'][data-humans='4'] .vg-joy-knob {
-  width: 36px;
-  height: 36px;
-  font-size: 1rem;
+  width: 38px;
+  height: 38px;
+  font-size: 1.02rem;
 }
 
 /* ================= PHONE LANDSCAPE ROTATE PROMPT ================= */

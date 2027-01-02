@@ -190,6 +190,33 @@ describe('InputManager 60Hz latching & delta consumption', () => {
       expect(afterBlur[0]?.pressed).toBe(false);
       expect(afterBlur[0]?.pointerActive).toBe(false);
 
+      // Tapping outside the pad directly on the canvas STILL animates the bound drum/button!
+      mockCanvas.dispatch('pointerdown', {
+        pointerId: 21,
+        clientX: 500,
+        clientY: 200,
+        preventDefault() {},
+      });
+      expect(pressedClass).toBe(true);
+      expect(releaseStrikeClass).toBe(false);
+      mockCanvas.dispatch('pointerup', {
+        type: 'pointerup',
+        pointerId: 21,
+        clientX: 500,
+        clientY: 200,
+        preventDefault() {},
+      });
+      expect(pressedClass).toBe(false);
+      expect(releaseStrikeClass).toBe(true);
+
+      // Keyboard press/release also drives the bound drum/button visuals
+      mockWindow.dispatch('keydown', { code: 'Space', repeat: false, preventDefault() {} });
+      expect(pressedClass).toBe(true);
+      expect(releaseStrikeClass).toBe(false);
+      mockWindow.dispatch('keyup', { code: 'Space', preventDefault() {} });
+      expect(pressedClass).toBe(false);
+      expect(releaseStrikeClass).toBe(true);
+
       input.destroy();
     } finally {
       g.window = prevWin;
