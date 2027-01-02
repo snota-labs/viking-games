@@ -88,6 +88,8 @@ export type GameEvent =
       y?: number;
       label?: string;
       streak?: number;
+      /** Skip chime SFX when another primary cue (e.g. Nordic horn) already carries the moment. */
+      silentAudio?: boolean;
     }
   | {
       type: 'hit';
@@ -181,6 +183,7 @@ export interface MiniGameDefinition<TState> {
   readonly defaultDurationSec: number;
   readonly implemented: boolean;
   readonly accentColor: string;
+  readonly scoreUnit?: 'points' | 'wins' | 'goals';
   readonly controlHint: ControlHintSpec;
   readonly strings?: Readonly<Partial<Record<Locale, Readonly<Record<string, string>>>>>;
   createInitialState(config: RoundConfig, rng: SeededRng): TState;
@@ -231,6 +234,7 @@ export function defineMiniGame<TState>(
     defaultDurationSec: def.defaultDurationSec,
     implemented: def.implemented,
     accentColor: def.accentColor,
+    scoreUnit: def.scoreUnit,
     controlHint: def.controlHint,
     strings: def.strings,
     createInitialState: (config, rng) => def.createInitialState(config, rng),

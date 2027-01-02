@@ -82,6 +82,9 @@ export class NorseAudioEngine {
   private drumRoundRobin = { left: 0, right: 0 };
   private sfxRoundRobin = { splash: 0, whoosh: 0, crash: 0 };
   private hitCounter = 0;
+  private lastScoreChimeSec = -1;
+  private lastHornSec = -1;
+  private lastSparkleSec = -1;
 
   constructor() {
     this.muted = this.loadMuted();
@@ -374,15 +377,19 @@ export class NorseAudioEngine {
 
     switch (event.type) {
       case 'score': {
-        const streak = Math.min(7, Math.max(0, event.streak ?? 0));
-        // Pleasant bright pentatonic rise (never shrill)
-        const pentatonicSemitones = [0, 2, 4, 7, 9, 12, 14, 16] as const;
+        if (event.silentAudio) break;
+        const now = ctx.currentTime;
+        // Coalesce simultaneous multi-seat score pickups so chimes stay gentle and musical
+        if (now - this.lastScoreChimeSec < 0.07) break;
+        this.lastScoreChimeSec = now;
+        const streak = Math.min(6, Math.max(0, event.streak ?? 0));
+        // Warm mid-register pentatonic rise (A4..A5 — cozy Nordic bell, never shrill)
+        const pentatonicSemitones = [0, 2, 4, 7, 9, 12, 14] as const;
         const semi = pentatonicSemitones[streak] ?? 0;
-        const baseHz = 523.3 * Math.pow(2, semi / 12);
-        this.playChimeNote(ctx, baseHz, 0.38, 0);
-        this.playChimeNote(ctx, baseHz * 1.25, 0.26, 0.055);
-        if (streak >= 3) {
-          this.playChimeNote(ctx, baseHz * 1.5, 0.22, 0.105);
+        const baseHz = 440.0 * Math.pow(2, semi / 12);
+        this.playChimeNote(ctx, baseHz, 0.24, 0);
+        if (streak >= 2) {
+          this.playChimeNote(ctx, baseHz * 1.25, 0.14, 0.055);
         }
         break;
       }
@@ -411,8 +418,17 @@ export class NorseAudioEngine {
         break;
       }
       case 'sparkle': {
-        this.playChimeNote(ctx, 880.0, 0.22, 0);
-        this.playChimeNote(ctx, 1318.5, 0.18, 0.045);
+        const now = ctx.currentTime;
+        // Skip redundant sparkle chime when a score chime, horn, or recent sparkle already played
+        if (
+          now - this.lastScoreChimeSec < 0.14 ||
+          now - this.lastHornSec < 0.18 ||
+          now - this.lastSparkleSec < 0.14
+        ) {
+          break;
+        }
+        this.lastSparkleSec = now;
+        this.playChimeNote(ctx, 659.3, 0.13, 0);
         break;
       }
       case 'frenzy_start': {
@@ -420,27 +436,29 @@ export class NorseAudioEngine {
         if (drumSample) {
           this.playAcousticDrumSample(ctx, drumSample, 'left', 'perfect', false);
         }
-        this.playChimeNote(ctx, 523.3, 0.34, 0.0);
-        this.playChimeNote(ctx, 659.3, 0.36, 0.09);
-        this.playChimeNote(ctx, 784.0, 0.38, 0.18);
-        this.playChimeNote(ctx, 1046.5, 0.4, 0.27);
+        this.lastHornSec = ctx.currentTime;
+        this.playChimeNote(ctx, 523.3, 0.24, 0.0);
+        this.playChimeNote(ctx, 659.3, 0.25, 0.09);
+        this.playChimeNote(ctx, 784.0, 0.26, 0.18);
+        this.playChimeNote(ctx, 1046.5, 0.26, 0.27);
         break;
       }
       case 'countdown': {
-        const freq = event.secondsLeft <= 1 ? 880.0 : 587.3;
-        this.playChimeNote(ctx, freq, 0.32, 0);
+        const freq = event.secondsLeft <= 1 ? 784.0 : 587.3;
+        this.playChimeNote(ctx, freq, 0.24, 0);
         break;
       }
       case 'horn': {
+        this.lastHornSec = ctx.currentTime;
         if (event.kind === 'finish') {
           this.playNordicHornNote(ctx, 392.0, 0.2, 0.16, 0.0);
           this.playNordicHornNote(ctx, 493.9, 0.2, 0.16, 0.14);
           this.playNordicHornNote(ctx, 587.3, 0.42, 0.19, 0.28);
-          this.playChimeNote(ctx, 1174.7, 0.24, 0.3);
+          this.playChimeNote(ctx, 880.0, 0.18, 0.3);
         } else if (event.kind === 'goal') {
           this.playNordicHornNote(ctx, 392.0, 0.16, 0.15, 0.0);
           this.playNordicHornNote(ctx, 523.3, 0.28, 0.18, 0.11);
-          this.playChimeNote(ctx, 1046.5, 0.28, 0.13);
+          this.playChimeNote(ctx, 784.0, 0.2, 0.13);
         } else {
           // Warm inviting Viking horn blast to kick off the round
           this.playNordicHornNote(ctx, 293.7, 0.18, 0.15, 0.0);
@@ -655,25 +673,32 @@ export class NorseAudioEngine {
     volume: number,
     delaySec = 0,
   ): void {
-    const clampedHz = Math.max(220, Math.min(2600, freqHz));
+    const clampedHz = Math.max(220, Math.min(1320, freqHz));
     if (this.sfxBuffers.chime) {
       const when = ctx.currentTime + delaySec;
       const src = ctx.createBufferSource();
       src.buffer = this.sfxBuffers.chime;
       src.playbackRate.setValueAtTime(clampedHz / CHIME_BASE_HZ, when);
 
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(Math.min(0.65, volume), when);
+      // Gently roll off harsh metallic upper overtones so the glockenspiel sounds warm & cozy
+      const warmFilter = ctx.createBiquadFilter();
+      warmFilter.type = 'lowpass';
+      warmFilter.frequency.setValueAtTime(2400, when);
+      warmFilter.Q.setValueAtTime(0.65, when);
 
-      src.connect(gain);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.min(0.45, volume), when);
+
+      src.connect(warmFilter);
+      warmFilter.connect(gain);
       gain.connect(ctx.destination);
       src.start(when);
       return;
     }
 
-    // Harmonic bell synth fallback
-    this.tone(ctx, clampedHz, clampedHz, 0.22, 'sine', volume * 0.42, delaySec);
-    this.tone(ctx, clampedHz * 2, clampedHz * 2, 0.12, 'triangle', volume * 0.12, delaySec);
+    // Warm bell synth fallback
+    this.tone(ctx, clampedHz, clampedHz, 0.19, 'sine', volume * 0.38, delaySec);
+    this.tone(ctx, clampedHz * 2, clampedHz * 2, 0.09, 'triangle', volume * 0.08, delaySec);
   }
 
   /**
