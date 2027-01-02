@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getCardArtUrl } from '../art/cardArt.ts';
 import { createRng } from '../engine/rng.ts';
 import {
   buildCupPlaylist,
@@ -22,6 +23,7 @@ describe('Game registry & Viking Cup playlist', () => {
       expect(g.minHumanPlayers).toBe(1);
       expect(g.defaultDurationSec).toBeGreaterThanOrEqual(30);
       expect(g.defaultDurationSec).toBeLessThanOrEqual(60);
+      expect(getCardArtUrl(g.id).length).toBeGreaterThan(0);
     }
   });
 

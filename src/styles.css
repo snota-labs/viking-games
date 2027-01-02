@@ -344,7 +344,7 @@ body {
 .vg-card-thumb-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 2 / 1;
+  aspect-ratio: 16 / 9;
   background: #4FA3D1;
   border-bottom: 3px solid var(--vg-outline);
   overflow: hidden;
@@ -354,6 +354,15 @@ body {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 0.18s ease;
+}
+
+.vg-game-card.is-playable:hover .vg-card-thumb {
+  transform: scale(1.03);
 }
 
 .vg-player-badge {
@@ -364,6 +373,7 @@ body {
   border-radius: 999px;
   background: var(--vg-parchment);
   border: 2px solid var(--vg-outline);
+  box-shadow: 0 2px 5px rgba(20, 28, 46, 0.28);
   font-size: 0.74rem;
   font-weight: 900;
   color: var(--vg-outline);
@@ -1676,7 +1686,7 @@ body {
   }
 
   .vg-card-thumb-wrap {
-    aspect-ratio: 2.25 / 1;
+    aspect-ratio: 16 / 9;
   }
 
   .vg-card-body {

@@ -1,3 +1,9 @@
+import drumLeft1Url from '../assets/audio/drum-left-1.wav';
+import drumLeft2Url from '../assets/audio/drum-left-2.wav';
+import drumMissLeftUrl from '../assets/audio/drum-miss-left.wav';
+import drumMissRightUrl from '../assets/audio/drum-miss-right.wav';
+import drumRight1Url from '../assets/audio/drum-right-1.wav';
+import drumRight2Url from '../assets/audio/drum-right-2.wav';
 import type { GameEvent } from '../games/types.ts';
 
 const MUTE_STORAGE_KEY = 'viking_games_muted_v1';
@@ -12,11 +18,37 @@ interface WindowWithWebkitAudio extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+export interface AcousticDrumBuffers {
+  left: AudioBuffer[];
+  right: AudioBuffer[];
+  missLeft: AudioBuffer | null;
+  missRight: AudioBuffer | null;
+}
+
+const DRUM_SAMPLE_URLS = {
+  left: [drumLeft1Url, drumLeft2Url] as const,
+  right: [drumRight1Url, drumRight2Url] as const,
+  missLeft: drumMissLeftUrl,
+  missRight: drumMissRightUrl,
+} as const;
+
+/** Subtle repeating playback-rate micro-variation so rapid drum beats sound organic. */
+const HUMANIZE_RATES = [1.0, 1.014, 0.988, 1.007, 0.993] as const;
+
 export class NorseAudioEngine {
   private ctx: AudioContext | null = null;
   private muted: boolean;
   private paused = false;
   private listeners = new Set<(muted: boolean) => void>();
+  private drumBuffers: AcousticDrumBuffers = {
+    left: [],
+    right: [],
+    missLeft: null,
+    missRight: null,
+  };
+  private drumLoadStarted = false;
+  private drumRoundRobin = { left: 0, right: 0 };
+  private drumHitCounter = 0;
 
   constructor() {
     this.muted = this.loadMuted();
@@ -128,6 +160,59 @@ export class NorseAudioEngine {
     if (!this.muted && !this.paused && (state === 'suspended' || state === 'interrupted')) {
       void this.ctx.resume().catch(() => {});
     }
+
+    this.preloadDrumSamples();
+  }
+
+  /**
+   * Fetches and decodes CC0 acoustic frame-drum one-shots into Web Audio buffers.
+   * Safe to call repeatedly; falls back silently to procedural synth if unavailable.
+   */
+  preloadDrumSamples(): void {
+    if (this.drumLoadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this.drumLoadStarted = true;
+    const ctx = this.ctx;
+
+    const loadOne = async (url: string): Promise<AudioBuffer | null> => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const raw = await res.arrayBuffer();
+        return await ctx.decodeAudioData(raw.slice(0));
+      } catch {
+        return null;
+      }
+    };
+
+    void Promise.all([
+      Promise.all(DRUM_SAMPLE_URLS.left.map((u) => loadOne(u))),
+      Promise.all(DRUM_SAMPLE_URLS.right.map((u) => loadOne(u))),
+      loadOne(DRUM_SAMPLE_URLS.missLeft),
+      loadOne(DRUM_SAMPLE_URLS.missRight),
+    ]).then(([leftList, rightList, missLeft, missRight]) => {
+      const validLeft = leftList.filter((b): b is AudioBuffer => b !== null);
+      const validRight = rightList.filter((b): b is AudioBuffer => b !== null);
+      if (validLeft.length > 0) this.drumBuffers.left = validLeft;
+      if (validRight.length > 0) this.drumBuffers.right = validRight;
+      if (missLeft) this.drumBuffers.missLeft = missLeft;
+      if (missRight) this.drumBuffers.missRight = missRight;
+    });
+  }
+
+  /** Allows deterministic unit tests to inject pre-decoded AudioBuffers without network I/O. */
+  setDrumBuffersForTest(buffers: Partial<AcousticDrumBuffers>, ctx?: AudioContext): void {
+    if (ctx) {
+      this.ctx = ctx;
+      this.drumLoadStarted = true;
+    }
+    if (buffers.left) this.drumBuffers.left = [...buffers.left];
+    if (buffers.right) this.drumBuffers.right = [...buffers.right];
+    if (buffers.missLeft !== undefined) this.drumBuffers.missLeft = buffers.missLeft;
+    if (buffers.missRight !== undefined) this.drumBuffers.missRight = buffers.missRight;
+  }
+
+  hasAcousticDrumSamples(): boolean {
+    return this.drumBuffers.left.length > 0 && this.drumBuffers.right.length > 0;
   }
 
   private readyCtx(): AudioContext | null {
@@ -262,7 +347,99 @@ export class NorseAudioEngine {
     }
   }
 
+  private pickDrumSample(
+    hand: 'left' | 'right',
+    quality: 'perfect' | 'good' | 'miss',
+  ): AudioBuffer | null {
+    if (quality === 'miss') {
+      return hand === 'left' ? this.drumBuffers.missLeft : this.drumBuffers.missRight;
+    }
+    const pool = hand === 'left' ? this.drumBuffers.left : this.drumBuffers.right;
+    if (pool.length === 0) return null;
+    const idx = this.drumRoundRobin[hand] % pool.length;
+    this.drumRoundRobin[hand] = idx + 1;
+    return pool[idx] ?? null;
+  }
+
   private playNorseDrum(
+    ctx: AudioContext,
+    hand: 'left' | 'right',
+    quality: 'perfect' | 'good' | 'miss',
+    isBot: boolean,
+  ): void {
+    const sample = this.pickDrumSample(hand, quality);
+    if (sample) {
+      this.playAcousticDrumSample(ctx, sample, hand, quality, isBot);
+      return;
+    }
+    this.playNorseDrumSynth(ctx, hand, quality, isBot);
+  }
+
+  private playAcousticDrumSample(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    hand: 'left' | 'right',
+    quality: 'perfect' | 'good' | 'miss',
+    isBot: boolean,
+  ): void {
+    const now = ctx.currentTime;
+    const isLeft = hand === 'left';
+    const isPerfect = quality === 'perfect';
+    const isMiss = quality === 'miss';
+    const botScale = isBot ? 0.22 : 1;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    // Subtle organic playback-rate variation + distinct warm low Left vs crisp Right tuning
+    const humanize = HUMANIZE_RATES[this.drumHitCounter % HUMANIZE_RATES.length] ?? 1.0;
+    this.drumHitCounter += 1;
+    const baseRate = isLeft ? 0.96 : 1.05;
+    src.playbackRate.setValueAtTime(baseRate * (isMiss ? 0.94 : humanize), now);
+
+    // Shape acoustic tone in Web Audio to preserve natural drum skin & wood body
+    const toneFilter = ctx.createBiquadFilter();
+    if (isMiss) {
+      toneFilter.type = 'lowpass';
+      toneFilter.frequency.setValueAtTime(isLeft ? 820 : 1250, now);
+      toneFilter.Q.setValueAtTime(0.7, now);
+    } else if (isBot) {
+      toneFilter.type = 'lowpass';
+      toneFilter.frequency.setValueAtTime(1650, now);
+      toneFilter.Q.setValueAtTime(0.6, now);
+    } else if (isPerfect) {
+      toneFilter.type = 'highshelf';
+      toneFilter.frequency.setValueAtTime(isLeft ? 1400 : 2100, now);
+      toneFilter.gain.setValueAtTime(2.6, now);
+    } else {
+      toneFilter.type = 'highshelf';
+      toneFilter.frequency.setValueAtTime(1800, now);
+      toneFilter.gain.setValueAtTime(-1.2, now);
+    }
+
+    const gain = ctx.createGain();
+    const baseVol = isMiss ? 0.4 : isPerfect ? 0.78 : 0.62;
+    const vol = baseVol * botScale;
+    gain.gain.setValueAtTime(vol, now);
+
+    // Optional warm chest-thump low-shelf boost on Left perfect war-drum hits
+    if (isLeft && isPerfect && !isBot) {
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.setValueAtTime(135, now);
+      lowShelf.gain.setValueAtTime(2.4, now);
+      src.connect(lowShelf);
+      lowShelf.connect(toneFilter);
+    } else {
+      src.connect(toneFilter);
+    }
+
+    toneFilter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  private playNorseDrumSynth(
     ctx: AudioContext,
     hand: 'left' | 'right',
     quality: 'perfect' | 'good' | 'miss',
