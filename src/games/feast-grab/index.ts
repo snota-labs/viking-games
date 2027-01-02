@@ -294,8 +294,8 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
             seat.score = Math.max(0, seat.score - 1);
             seat.penaltyPopupTimer = 0.7;
           }
-          events.push({ type: 'bonk', x: bonkX, y: bonkY, intensity: 0.9 });
-          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36 });
+          events.push({ type: 'bonk', x: bonkX, y: bonkY, intensity: 0.9, seatIndex: seatIdx });
+          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36, seatIndex: seatIdx });
         }
       }
     } else if (phase === 'reveal') {
@@ -326,8 +326,8 @@ export const feastGrabGame = defineMiniGame<FeastGrabState>({
             seat.score = Math.max(0, seat.score - 1);
             seat.penaltyPopupTimer = 0.7;
           }
-          events.push({ type: 'bonk', x: tx, y: ty, intensity: 1.0 });
-          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36 });
+          events.push({ type: 'bonk', x: tx, y: ty, intensity: 1.0, seatIndex: seatIdx });
+          events.push({ type: 'oops', x: seatPos.x, y: seatPos.y - 36, seatIndex: seatIdx });
           continue;
         }
 

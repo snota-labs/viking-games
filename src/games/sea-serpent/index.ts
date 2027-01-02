@@ -945,10 +945,14 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
       if (nearbySite) {
         const existing = events[nearbySite.eventIndex];
         if (existing && existing.type === 'hit') {
+          const mergedSeats = Array.from(
+            new Set([...(existing.involvedSeats ?? []), s.seatIndex]),
+          );
           events[nearbySite.eventIndex] = {
             ...existing,
             intensity: Math.max(existing.intensity ?? 1, 1.15),
             hitstopSec: Math.max(existing.hitstopSec ?? 0.02, s.isHuman ? 0.036 : 0.024),
+            involvedSeats: mergedSeats,
           };
         }
       } else {
@@ -960,8 +964,15 @@ export const seaSerpentGame = defineMiniGame<SeaSerpentState>({
           intensity: s.isHuman ? 1.05 : 0.88,
           color: PALETTE.goldLight,
           hitstopSec: s.isHuman ? 0.032 : 0.016,
+          involvedSeats: [s.seatIndex],
         });
-        events.push({ type: 'splash', x: s.dizzyX, y: s.dizzyY, color: PALETTE.fjordFoam });
+        events.push({
+          type: 'splash',
+          x: s.dizzyX,
+          y: s.dizzyY,
+          color: PALETTE.fjordFoam,
+          seatIndex: s.seatIndex,
+        });
         crashAudioSites.push({ x: s.dizzyX, y: s.dizzyY, eventIndex: hitIdx });
       }
       ripples.push({

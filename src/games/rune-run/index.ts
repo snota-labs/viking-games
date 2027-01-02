@@ -596,8 +596,8 @@ export const runeRunGame = defineMiniGame<RuneRunState>({
             r.bumps += 1;
             if (isPrimarySeat) {
               const proj = projectTrailPoint(obs.lane, 0, 22);
-              events.push({ type: 'bonk', x: proj.x, y: proj.y, intensity: 0.7 });
-              events.push({ type: 'oops', x: proj.x, y: proj.y - 16 });
+              events.push({ type: 'bonk', x: proj.x, y: proj.y, intensity: 0.7, seatIndex: r.seatIndex });
+              events.push({ type: 'oops', x: proj.x, y: proj.y - 16, seatIndex: r.seatIndex });
               spawnTrailDust(
                 state.particles,
                 r.lanePos,

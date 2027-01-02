@@ -107,7 +107,7 @@ function drawTargetBayEnvironment(
     : 'rgba(216, 241, 252, 0.20)';
   ctx.lineWidth = 3;
   ctx.lineCap = 'round';
-  for (let row = -12; row <= 22; row++) {
+  for (let row = -16; row <= 24; row++) {
     const baseY = 48 + row * 76;
     const shift = Math.sin(timeSec * 1.15 + row * 0.85) * 26;
     for (let col = -5; col <= 11; col++) {
@@ -628,6 +628,378 @@ function drawThrownAxes(ctx: CanvasRenderingContext2D, axes: readonly ThrownAxe[
   }
 }
 
+function drawStylizedPine(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  frenzy: boolean,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Soft ground shadow
+  ctx.beginPath();
+  ctx.ellipse(2, 6, 20, 8, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(20, 38, 48, 0.28)';
+  ctx.fill();
+
+  // Trunk
+  ctx.fillStyle = PALETTE.woodDark;
+  ctx.fillRect(-4, -4, 8, 12);
+
+  // Layered spruce tiers
+  const layers: readonly [number, number, string][] = [
+    [-2, 22, '#24664B'],
+    [-16, 18, '#2D7D5B'],
+    [-29, 13, '#3B966E'],
+  ];
+  for (const [ly, hw, fill] of layers) {
+    ctx.beginPath();
+    ctx.moveTo(0, ly - 18);
+    ctx.lineTo(hw, ly + 4);
+    ctx.lineTo(-hw, ly + 4);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2.1;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  // Snow/golden sun crown highlight
+  ctx.beginPath();
+  ctx.moveTo(0, -47);
+  ctx.lineTo(7, -33);
+  ctx.lineTo(0, -35);
+  ctx.lineTo(-7, -33);
+  ctx.closePath();
+  ctx.fillStyle = frenzy ? '#FEF3C7' : PALETTE.snow;
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawPineIslet(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  trees: readonly (readonly [number, number, number])[],
+  frenzy: boolean,
+  timeSec: number,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Submerged shallow turquoise granite shelf
+  ctx.beginPath();
+  ctx.ellipse(0, 8, rx + 24, ry + 15, 0, 0, Math.PI * 2);
+  ctx.fillStyle = frenzy ? 'rgba(130, 218, 228, 0.24)' : 'rgba(104, 204, 226, 0.22)';
+  ctx.fill();
+
+  // Gently breathing lapping shore foam ring
+  const foamPulse = Math.sin(timeSec * 2.2 + cx * 0.01) * 4;
+  ctx.beginPath();
+  ctx.ellipse(0, 5, rx + 10 + foamPulse, ry + 6 + foamPulse * 0.5, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(230, 247, 255, 0.48)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Rocky granite skerry base
+  ctx.beginPath();
+  ctx.ellipse(0, 4, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#6B7D8C';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Sunlit mossy Nordic meadow crown
+  ctx.beginPath();
+  ctx.ellipse(-2, -4, rx * 0.86, ry * 0.78, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#6BA567';
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.stroke();
+
+  // Soft sunlit highlight ridge
+  ctx.beginPath();
+  ctx.ellipse(-rx * 0.22, -ry * 0.28, rx * 0.46, ry * 0.3, -0.18, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(182, 224, 154, 0.45)';
+  ctx.fill();
+
+  // Stylized Nordic spruce cluster
+  for (const [tx, ty, ts] of trees) {
+    drawStylizedPine(ctx, tx, ty, ts, frenzy);
+  }
+
+  ctx.restore();
+}
+
+function drawPortraitFjordScenery(
+  ctx: CanvasRenderingContext2D,
+  view: RenderView,
+  frenzy: boolean,
+  timeSec: number,
+): void {
+  const vis = view.visibleArena;
+  if (!vis) return;
+
+  // Upper portrait scenic fjord islets, moored rowboat, drifting cloud reflections & gulls
+  // Rendered strictly when portrait gives generous vertical headroom (keeps iPad landscape uncluttered)
+  if (vis.top < -160) {
+    ctx.save();
+
+    // Soft drifting sunlit cloud reflections gliding smoothly across the upper fjord
+    ctx.fillStyle = frenzy
+      ? 'rgba(255, 240, 188, 0.12)'
+      : 'rgba(235, 248, 255, 0.11)';
+    for (let i = 0; i < 3; i++) {
+      const span = ARENA_WIDTH + 460;
+      const cx = (((timeSec * (11 + i * 3.5) + i * 390) % span) + span) % span - 230;
+      const cy = -355 + i * 105;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 86 + i * 12, 22, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - 42, cy + 5, 52, 16, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 46, cy + 6, 48, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center distant low pine rock islet
+    drawPineIslet(
+      ctx,
+      515,
+      -345,
+      78,
+      30,
+      [
+        [-24, -10, 0.72],
+        [10, -14, 0.85],
+        [34, -6, 0.65],
+      ],
+      frenzy,
+      timeSec,
+    );
+
+    // Left sunlit fjord pine islet + tiny wooden jetty & bobbing Viking rowboat
+    drawPineIslet(
+      ctx,
+      195,
+      -210,
+      138,
+      52,
+      [
+        [-68, -14, 0.92],
+        [-30, -24, 1.08],
+        [12, -16, 0.96],
+        [52, -10, 0.82],
+        [-8, 6, 0.76],
+      ],
+      frenzy,
+      timeSec,
+    );
+
+    // Tiny wooden jetty & gently bobbing moored rowboat beside left islet
+    const boatBob = Math.sin(timeSec * 2.4) * 3.2;
+    const boatTilt = Math.sin(timeSec * 1.9 + 0.6) * 0.05;
+    ctx.save();
+    // Wooden finger jetty
+    ctx.fillStyle = PALETTE.woodPine;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(306, -198, 44, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Bobbing rowboat hull
+    ctx.translate(362, -162 + boatBob);
+    ctx.rotate(-0.18 + boatTilt);
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 36, 13, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(14, 38, 68, 0.30)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-34, 0);
+    ctx.quadraticCurveTo(0, -18, 34, 0);
+    ctx.quadraticCurveTo(0, 18, -34, 0);
+    ctx.closePath();
+    ctx.fillStyle = PALETTE.woodBirch;
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+    // Bench thwarts inside rowboat
+    ctx.fillStyle = PALETTE.woodPine;
+    ctx.fillRect(-10, -8, 6, 16);
+    ctx.fillRect(6, -8, 6, 16);
+    ctx.restore();
+
+    // Right sunlit fjord pine islet with cozy red Nordic boathouse & fluttering gold pennant
+    drawPineIslet(
+      ctx,
+      805,
+      -230,
+      142,
+      54,
+      [
+        [-58, -12, 0.88],
+        [-22, -24, 1.06],
+        [62, -14, 0.94],
+        [32, -22, 1.02],
+        [52, 6, 0.78],
+      ],
+      frenzy,
+      timeSec,
+    );
+
+    // Cozy Nordic red-timber boathouse roof tucked on right islet
+    ctx.save();
+    ctx.translate(790, -238);
+    ctx.fillStyle = '#B83D3B';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-24, -14, 48, 28, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Roof ridge beam
+    ctx.strokeStyle = PALETTE.parchment;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-24, 0);
+    ctx.lineTo(24, 0);
+    ctx.stroke();
+    // Tiny fluttering pennant beside boathouse
+    const flutter = Math.sin(timeSec * 5.2) * 3.5;
+    ctx.strokeStyle = PALETTE.woodDark;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-36, 10);
+    ctx.lineTo(-36, -24);
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.gold;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-36, -23);
+    ctx.lineTo(-16, -18 + flutter);
+    ctx.lineTo(-36, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Two graceful gliding fjord seabirds wheeling slowly over the harbor
+    for (let g = 0; g < 2; g++) {
+      const span = ARENA_WIDTH + 300;
+      const gx = (((timeSec * (26 + g * 8) + g * 520) % span) + span) % span - 150;
+      const gy = -128 - g * 140 + Math.sin(timeSec * 1.4 + g * 2) * 14;
+      const flap = Math.sin(timeSec * 5.2 + g * 2.1) * 5;
+
+      // Faint water shadow below gull
+      ctx.strokeStyle = 'rgba(14, 38, 68, 0.20)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(gx - 12, gy + 24);
+      ctx.quadraticCurveTo(gx - 5, gy + 18 + flap * 0.4, gx, gy + 23);
+      ctx.quadraticCurveTo(gx + 5, gy + 18 + flap * 0.4, gx + 12, gy + 24);
+      ctx.stroke();
+
+      // White seabird silhouette
+      ctx.strokeStyle = PALETTE.snow;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(gx - 13, gy + flap);
+      ctx.quadraticCurveTo(gx - 6, gy - 7, gx, gy - 1);
+      ctx.quadraticCurveTo(gx + 6, gy - 7, gx + 13, gy + flap);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Lower portrait timber harbor boardwalk apron gently grounding the pier above touch pads
+  if (vis.bottom > 760) {
+    ctx.save();
+    // Submerged shadow beneath southern wharf deck
+    ctx.fillStyle = 'rgba(14, 38, 68, 0.32)';
+    ctx.beginPath();
+    ctx.roundRect(72, 622, ARENA_WIDTH - 144, 134, 18);
+    ctx.fill();
+
+    // Weathered timber lower deck planks
+    ctx.fillStyle = '#7E5130';
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(82, 616, ARENA_WIDTH - 164, 126, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle horizontal deck plank seams
+    ctx.strokeStyle = 'rgba(44, 24, 14, 0.26)';
+    ctx.lineWidth = 2;
+    for (let py = 648; py <= 716; py += 26) {
+      ctx.beginPath();
+      ctx.moveTo(92, py);
+      ctx.lineTo(ARENA_WIDTH - 92, py);
+      ctx.stroke();
+    }
+
+    // Two mooring bollards on the wharf corners
+    for (const bx of [136, ARENA_WIDTH - 136]) {
+      ctx.beginPath();
+      ctx.arc(bx, 688, 17, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.woodDark;
+      ctx.fill();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = PALETTE.outline;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, 688, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#94A3B8';
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Neat coil of hemp mooring rope on left deck
+    ctx.strokeStyle = '#D9B67C';
+    ctx.lineWidth = 5;
+    for (const r of [20, 14, 8]) {
+      ctx.beginPath();
+      ctx.arc(224, 688, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(224, 688, 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spare wooden target barrel & practice shield resting on right deck
+    ctx.beginPath();
+    ctx.arc(ARENA_WIDTH - 224, 688, 22, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.woodBirch;
+    ctx.fill();
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ARENA_WIDTH - 224, 688, 12, 0, Math.PI * 2);
+    ctx.fillStyle = '#E5484D';
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
 export function renderAxeToss(
   ctx: CanvasRenderingContext2D,
   state: AxeTossState,
@@ -638,6 +1010,9 @@ export function renderAxeToss(
 
   // Target bay water frame & buoy posts
   drawTargetBayEnvironment(ctx, state.frenzy, t);
+
+  // Portrait scenic fjord islets, rowboat, seabirds & lower wharf apron (zero playfield clutter)
+  drawPortraitFjordScenery(ctx, view, state.frenzy, t);
 
   // Expanding water splashes from misses
   drawSplashes(ctx, state.splashes);

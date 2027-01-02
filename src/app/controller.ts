@@ -2,8 +2,9 @@ import { Capacitor } from '@capacitor/core';
 import { Device } from '@capacitor/device';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { NORSE_ART, getVikingSpec } from '../art/index.ts';
-import { NorseAudioEngine } from '../engine/audio.ts';
+import { NorseAudioEngine, type AmbientScene } from '../engine/audio.ts';
 import { FxSystem } from '../engine/fx.ts';
+import { NorseHapticsEngine } from '../engine/haptics.ts';
 import { InputManager } from '../engine/input.ts';
 import { FIXED_DT, FixedTimestepLoop } from '../engine/loop.ts';
 import { createRng, type SeededRng } from '../engine/rng.ts';
@@ -71,11 +72,23 @@ const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
   'rune-run': '#268BB6',
 };
 
+const GAME_AMBIENT_SCENE: Readonly<Record<GameId, AmbientScene>> = {
+  'sea-serpent': 'fjord',
+  'fjord-hockey': 'alpine',
+  'shield-bash': 'alpine',
+  'longboat-drums': 'fjord',
+  'feast-grab': 'hearth',
+  'axe-toss': 'fjord',
+  'sled-dash': 'alpine',
+  'rune-run': 'fjord',
+};
+
 export class AppController {
   private readonly stage: CanvasStage;
   private readonly uiLayer: HTMLElement;
   private readonly i18n: I18n;
   private readonly audio: NorseAudioEngine;
+  private readonly haptics: NorseHapticsEngine;
   private readonly fx: FxSystem;
   private readonly input: InputManager;
   private readonly loop: FixedTimestepLoop;
@@ -86,6 +99,7 @@ export class AppController {
   private activeGame: AnyMiniGame | null = null;
   private activeGameState: unknown = null;
   private activeSeats: SeatConfig[] = [];
+  private activeHumanSeatSet = new Set<number>();
   private activeHumans = 1;
   private activeHud: ActiveHudHandles | null = null;
   private activeOverlay: HTMLElement | null = null;
@@ -121,6 +135,7 @@ export class AppController {
     this.uiLayer = uiLayer;
     this.i18n = new I18n();
     this.audio = new NorseAudioEngine();
+    this.haptics = new NorseHapticsEngine();
     this.fx = new FxSystem();
     this.input = new InputManager(this.stage, {
       onPauseRequested: () => {
@@ -409,6 +424,8 @@ export class AppController {
     this.clearHud();
     this.input.setActive(false);
     this.audio.setPaused(false);
+    this.audio.setAmbientScene('none');
+    this.haptics.setPaused(false);
     this.fx.clear();
     this.viewportGuard.resetViewport({ settle: true });
 
@@ -433,28 +450,33 @@ export class AppController {
         onSelectHumans: (count) => {
           this.audio.unlock();
           this.audio.playUiTap();
+          this.haptics.playUiTap();
           this.selectedHumans = Math.max(1, Math.min(4, count));
           this.showHub();
         },
         onLaunchGame: (gameId) => {
           this.audio.unlock();
           this.audio.playUiTap();
+          this.haptics.playUiTap();
           this.cup = null;
           this.launchGame(gameId, this.selectedHumans, 'quick');
         },
         onStartCup: (rounds) => {
           this.audio.unlock();
           this.audio.playUiTap();
+          this.haptics.playUiTap();
           this.startCup(rounds);
         },
         onToggleMute: () => {
           this.audio.unlock();
           this.audio.toggleMute();
+          this.haptics.playUiTap();
           this.showHub();
         },
         onOpenFeedback: () => {
           this.audio.unlock();
           this.audio.playUiTap();
+          this.haptics.playUiTap();
           this.openFeedbackModal('hub');
         },
       },
@@ -500,6 +522,9 @@ export class AppController {
     this.activeGame = game;
     this.activeHumans = clampedHumans;
     this.activeSeats = seats;
+    this.activeHumanSeatSet = new Set(
+      seats.filter((s) => !s.isBot).map((s) => s.seatIndex),
+    );
     this.lastResult = null;
     this.lastSoloBest = null;
     this.fx.clear();
@@ -509,6 +534,9 @@ export class AppController {
     this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
     this.audio.setPaused(false);
+    this.audio.setAmbientScene('none');
+    this.haptics.setPaused(false);
+    this.haptics.resetCooldowns();
 
     this.activeGameState = game.createInitialState(
       {
@@ -546,6 +574,7 @@ export class AppController {
       onToggleMute: () => {
         this.audio.unlock();
         this.audio.toggleMute();
+        this.haptics.playUiTap();
       },
     });
     this.activeHud.update(this.lastHudState);
@@ -572,6 +601,11 @@ export class AppController {
     this.screen = 'playing';
     this.input.setActive(true);
     this.audio.playEvent({ type: 'horn', kind: 'start' });
+    if (this.activeGame) {
+      this.audio.setAmbientScene(GAME_AMBIENT_SCENE[this.activeGame.id]);
+    }
+    this.haptics.setPaused(false);
+    this.haptics.handleEvent({ type: 'horn', kind: 'start' });
     this.loop.resetAccumulator();
   }
 
@@ -588,6 +622,8 @@ export class AppController {
     this.screen = 'paused';
     this.input.setActive(false);
     this.audio.setPaused(true);
+    this.haptics.setPaused(true);
+    this.haptics.playUiTap();
 
     this.mountPauseOverlay();
   }
@@ -604,6 +640,8 @@ export class AppController {
         this.audio.unlock();
         this.audio.setPaused(false);
         this.audio.playUiTap();
+        this.haptics.setPaused(false);
+        this.haptics.playUiTap();
         this.activeOverlay?.remove();
         this.activeOverlay = null;
         this.screen = 'playing';
@@ -614,6 +652,7 @@ export class AppController {
         if (!this.activeGame) return;
         this.audio.unlock();
         this.audio.playUiTap();
+        this.haptics.playUiTap();
         this.launchGame(
           this.activeGame.id,
           this.cup ? this.cup.humanCount : this.selectedHumans,
@@ -623,14 +662,17 @@ export class AppController {
       onToggleMute: () => {
         this.audio.unlock();
         this.audio.toggleMute();
+        this.haptics.playUiTap();
         this.mountPauseOverlay();
       },
       onFeedback: () => {
+        this.haptics.playUiTap();
         this.openFeedbackModal('paused');
       },
       onHome: () => {
         this.audio.unlock();
         this.audio.playUiTap();
+        this.haptics.playUiTap();
         this.showHub();
       },
     });
@@ -647,6 +689,8 @@ export class AppController {
     this.lastResult = result;
     this.screen = 'podium';
     this.input.setActive(false);
+    this.audio.setAmbientScene('none');
+    this.haptics.setPaused(false);
     this.activeOverlay?.remove();
     this.activeOverlay = null;
 
@@ -676,6 +720,7 @@ export class AppController {
 
     this.fx.celebratePodium({ isCupFinal, winnerColors });
     this.audio.playPodiumFanfare({ isCupFinal, isTie });
+    this.haptics.playPodiumCelebration(isCupFinal);
 
     this.mountPodiumOverlay();
   }
@@ -709,6 +754,7 @@ export class AppController {
       onPrimary: () => {
         this.audio.unlock();
         this.audio.playUiTap();
+        this.haptics.playUiTap();
         if (this.cup && this.cup.currentRound < this.cup.totalRounds) {
           this.cup.currentRound += 1;
           const nextGame = this.cup.playlist[this.cup.currentRound - 1];
@@ -726,11 +772,13 @@ export class AppController {
         }
       },
       onFeedback: () => {
+        this.haptics.playUiTap();
         this.openFeedbackModal('podium');
       },
       onHome: () => {
         this.audio.unlock();
         this.audio.playUiTap();
+        this.haptics.playUiTap();
         this.showHub();
       },
     });
@@ -815,7 +863,11 @@ export class AppController {
     const humanInputs = this.input.consumeStepInputs(this.activeSeats.length, dt);
     const mergedInputs = this.activeSeats.map((seat, i) => {
       if (!seat.isBot) {
-        return humanInputs[i]!;
+        const inp = humanInputs[i]!;
+        if (inp.laneDelta) {
+          this.haptics.playLaneShift();
+        }
+        return inp;
       }
       return this.activeGame!.computeBotInput(
         this.activeGameState,
@@ -832,6 +884,7 @@ export class AppController {
       this.audio.playEvent(ev);
       this.fx.handleEvent(ev);
     }
+    this.haptics.handleEvents(res.events, this.activeHumanSeatSet);
 
     this.lastHudState = this.activeGame.getHudState(this.activeGameState);
     this.activeHud?.update(this.lastHudState);

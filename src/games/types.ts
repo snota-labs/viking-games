@@ -103,6 +103,9 @@ export type GameEvent =
       intensity?: number;
       color?: string;
       hitstopSec?: number;
+      seatIndex?: number;
+      involvedSeats?: readonly number[];
+      silentHaptics?: boolean;
     }
   | { type: 'whoosh'; pitch?: number }
   | {
@@ -112,14 +115,30 @@ export type GameEvent =
       seatIndex?: number;
       isBot?: boolean;
     }
-  | { type: 'bonk'; x: number; y: number; intensity?: number }
-  | { type: 'splash'; x: number; y: number; color?: string }
+  | {
+      type: 'bonk';
+      x: number;
+      y: number;
+      intensity?: number;
+      seatIndex?: number;
+      involvedSeats?: readonly number[];
+      silentHaptics?: boolean;
+    }
+  | {
+      type: 'splash';
+      x: number;
+      y: number;
+      color?: string;
+      seatIndex?: number;
+      involvedSeats?: readonly number[];
+      silentHaptics?: boolean;
+    }
   | { type: 'snow'; x: number; y: number; count?: number }
   | { type: 'sparkle'; x: number; y: number; color?: string; count?: number }
   | { type: 'frenzy_start' }
   | { type: 'countdown'; secondsLeft: number }
   | { type: 'horn'; kind: 'start' | 'finish' | 'goal' }
-  | { type: 'oops'; x?: number; y?: number };
+  | { type: 'oops'; x?: number; y?: number; seatIndex?: number; silentHaptics?: boolean };
 
 export interface RoundConfig {
   readonly seats: readonly SeatConfig[];

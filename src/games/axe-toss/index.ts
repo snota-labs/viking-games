@@ -448,6 +448,7 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
             y: hitTarget.y,
             intensity: hitTarget.kind === 'golden' ? 1.15 : 0.85,
             hitstopSec: 0.018,
+            seatIndex: seat.seatIndex,
           });
           events.push({
             type: 'score',
@@ -490,7 +491,12 @@ export const axeTossGame = defineMiniGame<AxeTossState>({
           timer: 0.45,
           maxTimer: 0.45,
         });
-        events.push({ type: 'splash', x: splashX, y: splashY });
+        events.push({
+          type: 'splash',
+          x: splashX,
+          y: splashY,
+          seatIndex: axe.seatIndex,
+        });
 
         const seat = seats[axe.seatIndex];
         if (seat) {

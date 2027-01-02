@@ -638,9 +638,16 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
                 y: midY,
                 intensity: power,
                 hitstopSec: 0.028,
+                involvedSeats: [a.seatIndex, b.seatIndex],
               });
             } else {
-              events.push({ type: 'bonk', x: midX, y: midY, intensity: power * 0.8 });
+              events.push({
+                type: 'bonk',
+                x: midX,
+                y: midY,
+                intensity: power * 0.8,
+                involvedSeats: [a.seatIndex, b.seatIndex],
+              });
             }
             events.push({ type: 'snow', x: midX, y: midY, count: 6 });
             impactRings.push({
@@ -683,7 +690,15 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         v.waterX = Math.max(60, Math.min(ARENA_WIDTH - 60, GLACIER_CX + Math.cos(outAngle) * floatDist));
         v.waterY = Math.max(58, Math.min(ARENA_HEIGHT - 44, GLACIER_CY + Math.sin(outAngle) * floatDist));
 
-        events.push({ type: 'splash', x: v.x, y: v.y });
+        events.push({
+          type: 'splash',
+          x: v.x,
+          y: v.y,
+          involvedSeats:
+            v.lastBumpedBy !== null && v.lastBumpedTimer > 0
+              ? [v.seatIndex, v.lastBumpedBy]
+              : [v.seatIndex],
+        });
         impactRings.push({
           x: v.x,
           y: v.y,

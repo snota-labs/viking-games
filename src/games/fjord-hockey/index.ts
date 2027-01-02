@@ -612,6 +612,7 @@ export const fjordHockeyGame = defineMiniGame<FjordHockeyState>({
                   intensity,
                   color: PALETTE.glacierLight,
                   hitstopSec: hitSpd >= 660 ? 0.014 : 0,
+                  seatIndex: pad.seatIndex,
                 });
                 events.push({
                   type: 'snow',
