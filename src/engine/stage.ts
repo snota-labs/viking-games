@@ -44,6 +44,7 @@ export class CanvasStage {
   private metrics: StageMetrics;
   private inputMode: InputMode = 'one-button';
   private humanCount = 1;
+  private seatCount = 1;
   private gameId: GameId | null = null;
   private insets: StageInsets = { top: 66, bottom: 20, left: 16, right: 16 };
   private safeProbe: HTMLDivElement | null = null;
@@ -90,9 +91,15 @@ export class CanvasStage {
     };
   }
 
-  configureLayout(inputMode: InputMode, humanCount: number, gameId: GameId | null = null): void {
+  configureLayout(
+    inputMode: InputMode,
+    humanCount: number,
+    gameId: GameId | null = null,
+    seatCount?: number,
+  ): void {
     this.inputMode = inputMode;
     this.humanCount = humanCount;
+    this.seatCount = seatCount ?? humanCount;
     this.gameId = gameId;
     this.resize();
   }
@@ -141,7 +148,9 @@ export class CanvasStage {
   private computeMetrics(cssWidth: number, cssHeight: number, dpr = 1): StageMetrics {
     const layout: 'landscape' | 'portrait' = cssWidth >= cssHeight ? 'landscape' : 'portrait';
     const rotatedArena =
-      (this.inputMode === 'drag-halves' || this.inputMode === 'drag-free') &&
+      (this.inputMode === 'drag-halves' ||
+        this.inputMode === 'drag-free' ||
+        (this.inputMode === 'tap-targets' && this.seatCount >= 2)) &&
       layout === 'portrait';
 
     // Reserve non-overlapping space for HUD & control pads
@@ -197,6 +206,26 @@ export class CanvasStage {
         rightPad = 16;
         topPad = 68;
         bottomPad = 98;
+      }
+    } else if (this.inputMode === 'tap-targets') {
+      if (this.seatCount >= 2) {
+        // 2-seat mirrored duel (2P Quick/Cup & 1P Cup): full-viewport split arena matching Fjord Hockey ergonomics
+        topPad = 62;
+        bottomPad = 16;
+        leftPad = layout === 'portrait' ? 12 : 16;
+        rightPad = layout === 'portrait' ? 12 : 16;
+        canonicalContentW = 960;
+        canonicalContentH = 572;
+        centerInViewportY = true;
+      } else {
+        // Pure 1P Solo 3x3 burrow meadow: upright & boldly zoomed on portrait phones, wide scenic fjord on landscape
+        topPad = 66;
+        bottomPad = layout === 'portrait' ? 22 : 18;
+        leftPad = layout === 'portrait' ? 12 : 16;
+        rightPad = layout === 'portrait' ? 12 : 16;
+        canonicalContentW = layout === 'portrait' ? 580 : 900;
+        canonicalContentH = layout === 'portrait' ? 590 : 580;
+        centerInViewportY = true;
       }
     } else if (this.inputMode === 'drag-halves') {
       topPad = 62;

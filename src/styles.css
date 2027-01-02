@@ -1811,7 +1811,8 @@ body {
     gap: 9px;
   }
 
-  .vg-game-grid[data-count='7'] .vg-game-card:last-child {
+  .vg-game-grid[data-count='7'] .vg-game-card:last-child,
+  .vg-game-grid[data-count='9'] .vg-game-card:last-child {
     grid-column: 1 / -1;
     width: calc(50% - 4.5px);
     justify-self: center;
