@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@capacitor/core": "^9.2.1",
-    "@capacitor/device": "^9.0.3"
+    "@capacitor/device": "^9.0.3",
+    "@capacitor/screen-orientation": "^9.0.3"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",

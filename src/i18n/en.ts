@@ -56,6 +56,8 @@ export const en = {
   feedbackSend: 'Send',
   feedbackSending: 'Sending...',
   feedbackThanks: 'Thanks! Your feedback was sent.',
+  feedbackQueued: 'Saved! Will send automatically when back online.',
+  feedbackQueuedSent: 'Saved feedback was sent!',
   feedbackError: 'Could not send right now. Please try again.',
 } as const;
 

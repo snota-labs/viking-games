@@ -1,7 +1,7 @@
 import {
   buildFeedbackPayload,
   MAX_MESSAGE_CHARS,
-  submitFeedback,
+  submitFeedbackWithQueue,
 } from '../app/feedback.ts';
 import type { I18n } from '../i18n/index.ts';
 
@@ -10,6 +10,8 @@ export interface FeedbackModalOptions {
   screenshotPngB64: string;
   i18n: I18n;
   onSubmitted?(): void;
+  onQueued?(): void;
+  onAfterError?(): void;
   onClose(): void;
 }
 
@@ -20,6 +22,7 @@ export function renderFeedbackModal(
   const { i18n } = opts;
   const hasScreenshot = opts.screenshotPngB64.length > 0;
   let submitting = false;
+  let closed = false;
 
   const overlay = document.createElement('div');
   overlay.className = 'vg-overlay vg-feedback-overlay';
@@ -42,7 +45,19 @@ export function renderFeedbackModal(
   closeBtn.dataset.action = 'close-feedback';
   closeBtn.setAttribute('aria-label', i18n.t('close'));
   closeBtn.textContent = '✕';
+
+  const onWindowOnline = (): void => {
+    if (closed || submitting) return;
+    syncSendDisabled();
+    if (!statusEl.hidden) {
+      opts.onAfterError?.();
+    }
+  };
+
   const handleClose = (): void => {
+    if (closed) return;
+    closed = true;
+    window.removeEventListener('online', onWindowOnline);
     textarea.blur();
     const activeEl = document.activeElement as HTMLElement | null;
     if (activeEl && typeof activeEl.blur === 'function') {
@@ -107,11 +122,16 @@ export function renderFeedbackModal(
       textarea.value = textarea.value.slice(0, MAX_MESSAGE_CHARS);
     }
     counter.textContent = `${textarea.value.length} / ${MAX_MESSAGE_CHARS}`;
+    if (!statusEl.hidden) {
+      statusEl.hidden = true;
+    }
     syncSendDisabled();
   });
   textarea.addEventListener('blur', () => {
     window.scrollTo(0, 0);
   });
+
+  window.addEventListener('online', onWindowOnline);
 
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
@@ -120,9 +140,30 @@ export function renderFeedbackModal(
   cancelBtn.textContent = i18n.t('close');
   cancelBtn.addEventListener('click', handleClose);
 
+  const recoverAfterError = (): void => {
+    if (closed) return;
+    submitting = false;
+    sendBtn.removeAttribute('aria-busy');
+    sendBtn.textContent = i18n.t('feedbackSend');
+    syncSendDisabled();
+    statusEl.textContent = i18n.t('feedbackError');
+    statusEl.className = 'vg-feedback-status is-error';
+    statusEl.hidden = false;
+    // Refresh WebKit fixed-overlay hit-testing after keyboard dismissal & error banner reflow
+    // so tapping Send again responds immediately without needing to re-focus the textarea.
+    window.scrollTo(0, 0);
+    void card.offsetHeight;
+    opts.onAfterError?.();
+  };
+
   sendBtn.addEventListener('click', () => {
-    if (submitting || sendBtn.disabled) return;
+    if (closed || submitting || sendBtn.disabled) return;
+    // Dismiss iOS software keyboard cleanly before mutating button/error state
+    textarea.blur();
+    window.scrollTo(0, 0);
+
     submitting = true;
+    sendBtn.setAttribute('aria-busy', 'true');
     sendBtn.disabled = true;
     sendBtn.textContent = i18n.t('feedbackSending');
     statusEl.hidden = true;
@@ -134,27 +175,21 @@ export function renderFeedbackModal(
       screenshotPngB64: opts.screenshotPngB64,
     });
 
-    void submitFeedback(payload)
+    void submitFeedbackWithQueue(payload)
       .then((res) => {
-        if (res.ok) {
+        if (closed) return;
+        if (res.outcome === 'sent') {
           opts.onSubmitted?.();
           handleClose();
+        } else if (res.outcome === 'queued') {
+          opts.onQueued?.();
+          handleClose();
         } else {
-          submitting = false;
-          sendBtn.textContent = i18n.t('feedbackSend');
-          syncSendDisabled();
-          statusEl.textContent = i18n.t('feedbackError');
-          statusEl.className = 'vg-feedback-status is-error';
-          statusEl.hidden = false;
+          recoverAfterError();
         }
       })
       .catch(() => {
-        submitting = false;
-        sendBtn.textContent = i18n.t('feedbackSend');
-        syncSendDisabled();
-        statusEl.textContent = i18n.t('feedbackError');
-        statusEl.className = 'vg-feedback-status is-error';
-        statusEl.hidden = false;
+        recoverAfterError();
       });
   });
 

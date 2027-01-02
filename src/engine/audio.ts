@@ -1,12 +1,21 @@
+import bonk1Url from '../assets/audio/bonk-1.wav';
+import chimeC6Url from '../assets/audio/chime-c6.wav';
+import crash1Url from '../assets/audio/crash-1.wav';
+import crash2Url from '../assets/audio/crash-2.wav';
 import drumLeft1Url from '../assets/audio/drum-left-1.wav';
 import drumLeft2Url from '../assets/audio/drum-left-2.wav';
 import drumMissLeftUrl from '../assets/audio/drum-miss-left.wav';
 import drumMissRightUrl from '../assets/audio/drum-miss-right.wav';
 import drumRight1Url from '../assets/audio/drum-right-1.wav';
 import drumRight2Url from '../assets/audio/drum-right-2.wav';
+import splash1Url from '../assets/audio/splash-1.wav';
+import splash2Url from '../assets/audio/splash-2.wav';
+import whoosh1Url from '../assets/audio/whoosh-1.wav';
+import whoosh2Url from '../assets/audio/whoosh-2.wav';
 import type { GameEvent } from '../games/types.ts';
 
 const MUTE_STORAGE_KEY = 'viking_games_muted_v1';
+const CHIME_BASE_HZ = 1046.5; // VCSL Glockenspiel C6 reference pitch
 
 type WebKitAudioContextState = AudioContextState | 'interrupted';
 
@@ -25,6 +34,14 @@ export interface AcousticDrumBuffers {
   missRight: AudioBuffer | null;
 }
 
+export interface AcousticSfxBuffers {
+  splash: AudioBuffer[];
+  whoosh: AudioBuffer[];
+  crash: AudioBuffer[];
+  bonk: AudioBuffer | null;
+  chime: AudioBuffer | null;
+}
+
 const DRUM_SAMPLE_URLS = {
   left: [drumLeft1Url, drumLeft2Url] as const,
   right: [drumRight1Url, drumRight2Url] as const,
@@ -32,7 +49,15 @@ const DRUM_SAMPLE_URLS = {
   missRight: drumMissRightUrl,
 } as const;
 
-/** Subtle repeating playback-rate micro-variation so rapid drum beats sound organic. */
+const SFX_SAMPLE_URLS = {
+  splash: [splash1Url, splash2Url] as const,
+  whoosh: [whoosh1Url, whoosh2Url] as const,
+  crash: [crash1Url, crash2Url] as const,
+  bonk: bonk1Url,
+  chime: chimeC6Url,
+} as const;
+
+/** Subtle repeating playback-rate micro-variation so rapid hits sound organic. */
 const HUMANIZE_RATES = [1.0, 1.014, 0.988, 1.007, 0.993] as const;
 
 export class NorseAudioEngine {
@@ -46,9 +71,17 @@ export class NorseAudioEngine {
     missLeft: null,
     missRight: null,
   };
-  private drumLoadStarted = false;
+  private sfxBuffers: AcousticSfxBuffers = {
+    splash: [],
+    whoosh: [],
+    crash: [],
+    bonk: null,
+    chime: null,
+  };
+  private samplesLoadStarted = false;
   private drumRoundRobin = { left: 0, right: 0 };
-  private drumHitCounter = 0;
+  private sfxRoundRobin = { splash: 0, whoosh: 0, crash: 0 };
+  private hitCounter = 0;
 
   constructor() {
     this.muted = this.loadMuted();
@@ -165,12 +198,12 @@ export class NorseAudioEngine {
   }
 
   /**
-   * Fetches and decodes CC0 acoustic frame-drum one-shots into Web Audio buffers.
-   * Safe to call repeatedly; falls back silently to procedural synth if unavailable.
+   * Fetches and decodes CC0 acoustic frame-drum and gameplay SFX one-shots into Web Audio buffers.
+   * Safe to call repeatedly; falls back seamlessly to procedural synth if unavailable.
    */
   preloadDrumSamples(): void {
-    if (this.drumLoadStarted || !this.ctx || typeof fetch !== 'function') return;
-    this.drumLoadStarted = true;
+    if (this.samplesLoadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this.samplesLoadStarted = true;
     const ctx = this.ctx;
 
     const loadOne = async (url: string): Promise<AudioBuffer | null> => {
@@ -189,21 +222,36 @@ export class NorseAudioEngine {
       Promise.all(DRUM_SAMPLE_URLS.right.map((u) => loadOne(u))),
       loadOne(DRUM_SAMPLE_URLS.missLeft),
       loadOne(DRUM_SAMPLE_URLS.missRight),
-    ]).then(([leftList, rightList, missLeft, missRight]) => {
+      Promise.all(SFX_SAMPLE_URLS.splash.map((u) => loadOne(u))),
+      Promise.all(SFX_SAMPLE_URLS.whoosh.map((u) => loadOne(u))),
+      Promise.all(SFX_SAMPLE_URLS.crash.map((u) => loadOne(u))),
+      loadOne(SFX_SAMPLE_URLS.bonk),
+      loadOne(SFX_SAMPLE_URLS.chime),
+    ]).then(([leftList, rightList, missLeft, missRight, splashList, whooshList, crashList, bonk, chime]) => {
       const validLeft = leftList.filter((b): b is AudioBuffer => b !== null);
       const validRight = rightList.filter((b): b is AudioBuffer => b !== null);
+      const validSplash = splashList.filter((b): b is AudioBuffer => b !== null);
+      const validWhoosh = whooshList.filter((b): b is AudioBuffer => b !== null);
+      const validCrash = crashList.filter((b): b is AudioBuffer => b !== null);
+
       if (validLeft.length > 0) this.drumBuffers.left = validLeft;
       if (validRight.length > 0) this.drumBuffers.right = validRight;
       if (missLeft) this.drumBuffers.missLeft = missLeft;
       if (missRight) this.drumBuffers.missRight = missRight;
+
+      if (validSplash.length > 0) this.sfxBuffers.splash = validSplash;
+      if (validWhoosh.length > 0) this.sfxBuffers.whoosh = validWhoosh;
+      if (validCrash.length > 0) this.sfxBuffers.crash = validCrash;
+      if (bonk) this.sfxBuffers.bonk = bonk;
+      if (chime) this.sfxBuffers.chime = chime;
     });
   }
 
-  /** Allows deterministic unit tests to inject pre-decoded AudioBuffers without network I/O. */
+  /** Allows deterministic unit tests to inject pre-decoded drum AudioBuffers without network I/O. */
   setDrumBuffersForTest(buffers: Partial<AcousticDrumBuffers>, ctx?: AudioContext): void {
     if (ctx) {
       this.ctx = ctx;
-      this.drumLoadStarted = true;
+      this.samplesLoadStarted = true;
     }
     if (buffers.left) this.drumBuffers.left = [...buffers.left];
     if (buffers.right) this.drumBuffers.right = [...buffers.right];
@@ -211,8 +259,37 @@ export class NorseAudioEngine {
     if (buffers.missRight !== undefined) this.drumBuffers.missRight = buffers.missRight;
   }
 
+  /** Allows deterministic unit tests to inject pre-decoded SFX AudioBuffers without network I/O. */
+  setSfxBuffersForTest(buffers: Partial<AcousticSfxBuffers>, ctx?: AudioContext): void {
+    if (ctx) {
+      this.ctx = ctx;
+      this.samplesLoadStarted = true;
+    }
+    if (buffers.splash) this.sfxBuffers.splash = [...buffers.splash];
+    if (buffers.whoosh) this.sfxBuffers.whoosh = [...buffers.whoosh];
+    if (buffers.crash) this.sfxBuffers.crash = [...buffers.crash];
+    if (buffers.bonk !== undefined) this.sfxBuffers.bonk = buffers.bonk;
+    if (buffers.chime !== undefined) this.sfxBuffers.chime = buffers.chime;
+  }
+
   hasAcousticDrumSamples(): boolean {
     return this.drumBuffers.left.length > 0 && this.drumBuffers.right.length > 0;
+  }
+
+  hasAcousticSfxSamples(): boolean {
+    return (
+      this.sfxBuffers.splash.length > 0 &&
+      this.sfxBuffers.whoosh.length > 0 &&
+      this.sfxBuffers.crash.length > 0 &&
+      this.sfxBuffers.bonk !== null &&
+      this.sfxBuffers.chime !== null
+    );
+  }
+
+  private nextHumanizeRate(): number {
+    const rate = HUMANIZE_RATES[this.hitCounter % HUMANIZE_RATES.length] ?? 1.0;
+    this.hitCounter += 1;
+    return rate;
   }
 
   private readyCtx(): AudioContext | null {
@@ -229,46 +306,66 @@ export class NorseAudioEngine {
   playUiTap(): void {
     const ctx = this.readyCtx();
     if (!ctx) return;
+    if (this.sfxBuffers.bonk) {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.sfxBuffers.bonk;
+      src.playbackRate.setValueAtTime(1.65 * this.nextHumanizeRate(), now);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1350, now);
+      filter.Q.setValueAtTime(0.9, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.24, now);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      return;
+    }
     this.tone(ctx, 520, 680, 0.055, 'triangle', 0.12);
   }
 
   /**
-   * Plays a celebratory Nordic horn & bell fanfare when the Podium or Cup Champion screen appears.
+   * Plays a warm celebratory Nordic brass horn & acoustic glockenspiel fanfare on Podium / Cup Champion.
    */
   playPodiumFanfare(opts: { isCupFinal: boolean; isTie: boolean }): void {
     const ctx = this.readyCtx();
     if (!ctx) return;
 
     if (opts.isCupFinal) {
-      // Grand Nordic horn + octave chime victory fanfare (C4 -> G4 -> C5 -> E5 -> G5 + C6 shimmer)
-      this.tone(ctx, 261.6, 261.6, 0.14, 'triangle', 0.18, 0.0);
-      this.tone(ctx, 392.0, 392.0, 0.14, 'triangle', 0.18, 0.11);
-      this.tone(ctx, 523.3, 523.3, 0.16, 'triangle', 0.2, 0.22);
-      this.tone(ctx, 659.3, 659.3, 0.16, 'triangle', 0.2, 0.34);
-      this.tone(ctx, 784.0, 784.0, 0.42, 'triangle', 0.22, 0.46);
-      // Warm fifth brass harmonic layer
-      this.tone(ctx, 392.0, 392.0, 0.42, 'sawtooth', 0.06, 0.46);
-      this.tone(ctx, 523.3, 523.3, 0.4, 'sawtooth', 0.05, 0.46);
-      // Joyful golden bell sparkle on top
-      this.tone(ctx, 1046.5, 1046.5, 0.32, 'sine', 0.11, 0.52);
-      this.tone(ctx, 1318.5, 1318.5, 0.26, 'sine', 0.08, 0.62);
+      // Celebratory war-drum pulse + warm Nordic brass horn chord + sparkling glockenspiel arpeggio
+      const drumSample = this.pickDrumSample('left', 'perfect');
+      if (drumSample) {
+        this.playAcousticDrumSample(ctx, drumSample, 'left', 'perfect', false);
+      }
+      this.playNordicHornNote(ctx, 261.6, 0.22, 0.17, 0.0);
+      this.playNordicHornNote(ctx, 392.0, 0.22, 0.17, 0.13);
+      this.playNordicHornNote(ctx, 523.3, 0.56, 0.2, 0.27);
+      this.playNordicHornNote(ctx, 392.0, 0.54, 0.12, 0.27);
+
+      this.playChimeNote(ctx, 523.3, 0.34, 0.27);
+      this.playChimeNote(ctx, 659.3, 0.34, 0.38);
+      this.playChimeNote(ctx, 784.0, 0.38, 0.49);
+      this.playChimeNote(ctx, 1046.5, 0.42, 0.6);
       return;
     }
 
     if (opts.isTie) {
-      // Bright cheerful shared-victory chime
-      this.tone(ctx, 523.3, 523.3, 0.14, 'triangle', 0.16, 0.0);
-      this.tone(ctx, 659.3, 659.3, 0.16, 'triangle', 0.16, 0.1);
-      this.tone(ctx, 784.0, 784.0, 0.28, 'sine', 0.16, 0.2);
-      this.tone(ctx, 1046.5, 1046.5, 0.24, 'sine', 0.1, 0.24);
+      // Bright cheerful shared-victory acoustic chime arpeggio
+      this.playChimeNote(ctx, 523.3, 0.34, 0.0);
+      this.playChimeNote(ctx, 659.3, 0.36, 0.1);
+      this.playChimeNote(ctx, 784.0, 0.38, 0.2);
+      this.playChimeNote(ctx, 1046.5, 0.36, 0.31);
       return;
     }
 
-    // Standard round victory Nordic triad
-    this.tone(ctx, 392.0, 392.0, 0.12, 'triangle', 0.16, 0.0);
-    this.tone(ctx, 493.9, 493.9, 0.13, 'triangle', 0.17, 0.1);
-    this.tone(ctx, 587.3, 587.3, 0.3, 'triangle', 0.19, 0.2);
-    this.tone(ctx, 880.0, 880.0, 0.22, 'sine', 0.1, 0.25);
+    // Standard round victory: warm Nordic horn fifth + bright glockenspiel cadence
+    this.playNordicHornNote(ctx, 392.0, 0.18, 0.15, 0.0);
+    this.playNordicHornNote(ctx, 493.9, 0.18, 0.15, 0.11);
+    this.playNordicHornNote(ctx, 587.3, 0.38, 0.18, 0.22);
+    this.playChimeNote(ctx, 784.0, 0.32, 0.22);
+    this.playChimeNote(ctx, 1174.7, 0.28, 0.31);
   }
 
   playEvent(event: GameEvent): void {
@@ -277,24 +374,24 @@ export class NorseAudioEngine {
 
     switch (event.type) {
       case 'score': {
-        const streak = Math.min(8, Math.max(0, event.streak ?? 0));
-        const baseFreq = 440 * Math.pow(1.06, streak);
-        this.tone(ctx, baseFreq, baseFreq * 1.25, 0.14, 'triangle', 0.18);
-        this.tone(ctx, baseFreq * 1.5, baseFreq * 1.5, 0.12, 'sine', 0.1, 0.045);
+        const streak = Math.min(7, Math.max(0, event.streak ?? 0));
+        // Pleasant bright pentatonic rise (never shrill)
+        const pentatonicSemitones = [0, 2, 4, 7, 9, 12, 14, 16] as const;
+        const semi = pentatonicSemitones[streak] ?? 0;
+        const baseHz = 523.3 * Math.pow(2, semi / 12);
+        this.playChimeNote(ctx, baseHz, 0.38, 0);
+        this.playChimeNote(ctx, baseHz * 1.25, 0.26, 0.055);
         if (streak >= 3) {
-          this.tone(ctx, baseFreq * 2, baseFreq * 2, 0.1, 'sine', 0.07, 0.07);
+          this.playChimeNote(ctx, baseHz * 1.5, 0.22, 0.105);
         }
         break;
       }
       case 'hit': {
-        this.tone(ctx, 190, 88, 0.1, 'triangle', 0.22);
-        this.noiseBurst(ctx, 0.05, 900, 0.12);
+        this.playShieldCrash(ctx, event.intensity ?? 1);
         break;
       }
       case 'whoosh': {
-        const pitch = event.pitch ?? 1;
-        this.noiseBurst(ctx, 0.12, 1200 * pitch, 0.1);
-        this.tone(ctx, 320 * pitch, 180 * pitch, 0.11, 'sine', 0.08);
+        this.playWhoosh(ctx, event.pitch ?? 1);
         break;
       }
       case 'drum': {
@@ -302,49 +399,338 @@ export class NorseAudioEngine {
         break;
       }
       case 'bonk': {
-        this.tone(ctx, 260, 140, 0.13, 'sine', 0.2);
-        this.tone(ctx, 140, 310, 0.09, 'triangle', 0.12, 0.06);
+        this.playBonk(ctx, event.intensity ?? 1);
         break;
       }
       case 'splash': {
-        this.noiseBurst(ctx, 0.2, 650, 0.16);
-        this.tone(ctx, 340, 150, 0.15, 'sine', 0.1);
+        this.playWaterSplash(ctx);
         break;
       }
       case 'snow': {
-        this.noiseBurst(ctx, 0.08, 2200, 0.07);
+        this.playSnowScuff(ctx);
         break;
       }
       case 'sparkle': {
-        this.tone(ctx, 784, 1046, 0.1, 'sine', 0.12);
+        this.playChimeNote(ctx, 880.0, 0.22, 0);
+        this.playChimeNote(ctx, 1318.5, 0.18, 0.045);
         break;
       }
       case 'frenzy_start': {
-        this.tone(ctx, 440, 440, 0.12, 'triangle', 0.18, 0);
-        this.tone(ctx, 554, 554, 0.12, 'triangle', 0.18, 0.09);
-        this.tone(ctx, 659, 880, 0.22, 'triangle', 0.2, 0.18);
+        const drumSample = this.pickDrumSample('left', 'perfect');
+        if (drumSample) {
+          this.playAcousticDrumSample(ctx, drumSample, 'left', 'perfect', false);
+        }
+        this.playChimeNote(ctx, 523.3, 0.34, 0.0);
+        this.playChimeNote(ctx, 659.3, 0.36, 0.09);
+        this.playChimeNote(ctx, 784.0, 0.38, 0.18);
+        this.playChimeNote(ctx, 1046.5, 0.4, 0.27);
         break;
       }
       case 'countdown': {
-        const freq = event.secondsLeft <= 1 ? 740 : 520;
-        this.tone(ctx, freq, freq, 0.09, 'triangle', 0.16);
+        const freq = event.secondsLeft <= 1 ? 880.0 : 587.3;
+        this.playChimeNote(ctx, freq, 0.32, 0);
         break;
       }
       case 'horn': {
         if (event.kind === 'finish') {
-          this.tone(ctx, 392, 392, 0.16, 'sawtooth', 0.11, 0);
-          this.tone(ctx, 494, 494, 0.16, 'sawtooth', 0.11, 0.12);
-          this.tone(ctx, 587, 587, 0.34, 'sawtooth', 0.13, 0.24);
+          this.playNordicHornNote(ctx, 392.0, 0.2, 0.16, 0.0);
+          this.playNordicHornNote(ctx, 493.9, 0.2, 0.16, 0.14);
+          this.playNordicHornNote(ctx, 587.3, 0.42, 0.19, 0.28);
+          this.playChimeNote(ctx, 1174.7, 0.24, 0.3);
+        } else if (event.kind === 'goal') {
+          this.playNordicHornNote(ctx, 392.0, 0.16, 0.15, 0.0);
+          this.playNordicHornNote(ctx, 523.3, 0.28, 0.18, 0.11);
+          this.playChimeNote(ctx, 1046.5, 0.28, 0.13);
         } else {
-          this.tone(ctx, 294, 392, 0.26, 'sawtooth', 0.12, 0);
+          // Warm inviting Viking horn blast to kick off the round
+          this.playNordicHornNote(ctx, 293.7, 0.18, 0.15, 0.0);
+          this.playNordicHornNote(ctx, 440.0, 0.32, 0.18, 0.12);
         }
         break;
       }
       case 'oops': {
-        this.tone(ctx, 300, 190, 0.15, 'triangle', 0.14);
+        this.tone(ctx, 310, 195, 0.15, 'triangle', 0.13);
         break;
       }
     }
+  }
+
+  private pickSfxRoundRobin(kind: 'splash' | 'whoosh' | 'crash'): AudioBuffer | null {
+    const pool = this.sfxBuffers[kind];
+    if (pool.length === 0) return null;
+    const idx = this.sfxRoundRobin[kind] % pool.length;
+    this.sfxRoundRobin[kind] = idx + 1;
+    return pool[idx] ?? null;
+  }
+
+  private playWhoosh(ctx: AudioContext, pitch: number): void {
+    const clampedPitch = Math.max(0.75, Math.min(1.5, pitch));
+    const sample = this.pickSfxRoundRobin('whoosh');
+    if (sample) {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = sample;
+      src.playbackRate.setValueAtTime(
+        (0.88 + (clampedPitch - 0.85) * 0.45) * this.nextHumanizeRate(),
+        now,
+      );
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'highshelf';
+      filter.frequency.setValueAtTime(1600, now);
+      filter.gain.setValueAtTime(2.0, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.62, now);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      return;
+    }
+
+    // Filtered air-rush wind sweep fallback
+    const now = ctx.currentTime;
+    const dur = 0.2;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(1.6, now);
+    bp.frequency.setValueAtTime(420 * clampedPitch, now);
+    bp.frequency.exponentialRampToValueAtTime(1450 * clampedPitch, now + dur * 0.42);
+    bp.frequency.exponentialRampToValueAtTime(520 * clampedPitch, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + dur * 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.01);
+  }
+
+  private playShieldCrash(ctx: AudioContext, intensity: number): void {
+    const power = Math.max(0.55, Math.min(1.35, intensity));
+    const sample = this.pickSfxRoundRobin('crash');
+    if (sample) {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = sample;
+      src.playbackRate.setValueAtTime(
+        (0.94 + (power - 0.8) * 0.16) * this.nextHumanizeRate(),
+        now,
+      );
+
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.setValueAtTime(180, now);
+      lowShelf.gain.setValueAtTime(3.2, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.min(0.86, 0.58 * power), now);
+
+      src.connect(lowShelf);
+      lowShelf.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+
+      // Tight chest-thump body reinforcement for satisfying shield bash weight
+      this.tone(ctx, 138, 62, 0.085, 'sine', Math.min(0.2, 0.14 * power));
+      return;
+    }
+
+    // Layered wood + iron boss clash synth fallback
+    this.tone(ctx, 185, 74, 0.11, 'triangle', Math.min(0.24, 0.19 * power));
+    this.tone(ctx, 640, 480, 0.06, 'triangle', 0.08 * power);
+    this.noiseBurst(ctx, 0.075, 1100, 0.14 * power);
+  }
+
+  private playBonk(ctx: AudioContext, intensity: number): void {
+    const power = Math.max(0.55, Math.min(1.3, intensity));
+    if (this.sfxBuffers.bonk) {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.sfxBuffers.bonk;
+      src.playbackRate.setValueAtTime(1.04 * this.nextHumanizeRate(), now);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2800, now);
+      filter.Q.setValueAtTime(0.7, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.min(0.72, 0.54 * power), now);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      return;
+    }
+
+    this.tone(ctx, 250, 135, 0.11, 'sine', 0.18 * power);
+    this.tone(ctx, 155, 290, 0.07, 'triangle', 0.1 * power, 0.045);
+  }
+
+  private playWaterSplash(ctx: AudioContext): void {
+    const sample = this.pickSfxRoundRobin('splash');
+    if (sample) {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = sample;
+      src.playbackRate.setValueAtTime(0.98 * this.nextHumanizeRate(), now);
+
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.setValueAtTime(2400, now);
+      shelf.gain.setValueAtTime(1.8, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.62, now);
+
+      src.connect(shelf);
+      shelf.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      return;
+    }
+
+    // Dual-band foaming splash + plunk fallback
+    this.tone(ctx, 290, 118, 0.12, 'sine', 0.12);
+    this.noiseBurst(ctx, 0.24, 620, 0.15);
+    this.noiseBurst(ctx, 0.18, 1750, 0.1);
+  }
+
+  private playSnowScuff(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const dur = 0.095;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1900, now);
+    filter.frequency.exponentialRampToValueAtTime(2800, now + dur);
+    filter.Q.setValueAtTime(1.2, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.01);
+  }
+
+  /**
+   * Plays a pitched acoustic glockenspiel chime (VCSL CC0) when loaded, falling back to
+   * a warm bell-envelope harmonic tone so scores, sparkles, and fanfares always shine cleanly.
+   */
+  private playChimeNote(
+    ctx: AudioContext,
+    freqHz: number,
+    volume: number,
+    delaySec = 0,
+  ): void {
+    const clampedHz = Math.max(220, Math.min(2600, freqHz));
+    if (this.sfxBuffers.chime) {
+      const when = ctx.currentTime + delaySec;
+      const src = ctx.createBufferSource();
+      src.buffer = this.sfxBuffers.chime;
+      src.playbackRate.setValueAtTime(clampedHz / CHIME_BASE_HZ, when);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.min(0.65, volume), when);
+
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(when);
+      return;
+    }
+
+    // Harmonic bell synth fallback
+    this.tone(ctx, clampedHz, clampedHz, 0.22, 'sine', volume * 0.42, delaySec);
+    this.tone(ctx, clampedHz * 2, clampedHz * 2, 0.12, 'triangle', volume * 0.12, delaySec);
+  }
+
+  /**
+   * Warm, formant-filtered Nordic brass / lur horn voice (replaces harsh unfiltered sawtooth).
+   */
+  private playNordicHornNote(
+    ctx: AudioContext,
+    freqHz: number,
+    durationSec: number,
+    volume: number,
+    delaySec = 0,
+  ): void {
+    const now = ctx.currentTime + delaySec;
+    const clampedHz = Math.max(80, freqHz);
+
+    const leadOsc = ctx.createOscillator();
+    leadOsc.type = 'sawtooth';
+    leadOsc.frequency.setValueAtTime(clampedHz, now);
+
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(clampedHz * 0.5, now);
+
+    // Brass-bell resonant lowpass envelope removes harsh high-frequency buzz
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(1.4, now);
+    filter.frequency.setValueAtTime(Math.max(320, clampedHz * 1.4), now);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.min(1850, clampedHz * 3.1),
+      now + Math.min(0.06, durationSec * 0.3),
+    );
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(360, clampedHz * 1.7),
+      now + durationSec,
+    );
+
+    const leadGain = ctx.createGain();
+    leadGain.gain.setValueAtTime(0.68, now);
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0.45, now);
+
+    const env = ctx.createGain();
+    const attack = Math.min(0.028, durationSec * 0.2);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + attack);
+    env.gain.setValueAtTime(volume * 0.88, now + Math.max(attack, durationSec * 0.72));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + 0.04);
+
+    leadOsc.connect(leadGain);
+    bodyOsc.connect(bodyGain);
+    leadGain.connect(filter);
+    bodyGain.connect(filter);
+    filter.connect(env);
+    env.connect(ctx.destination);
+
+    leadOsc.start(now);
+    bodyOsc.start(now);
+    leadOsc.stop(now + durationSec + 0.06);
+    bodyOsc.stop(now + durationSec + 0.06);
   }
 
   private pickDrumSample(
@@ -392,8 +778,7 @@ export class NorseAudioEngine {
     src.buffer = buffer;
 
     // Subtle organic playback-rate variation + distinct warm low Left vs crisp Right tuning
-    const humanize = HUMANIZE_RATES[this.drumHitCounter % HUMANIZE_RATES.length] ?? 1.0;
-    this.drumHitCounter += 1;
+    const humanize = this.nextHumanizeRate();
     const baseRate = isLeft ? 0.96 : 1.05;
     src.playbackRate.setValueAtTime(baseRate * (isMiss ? 0.94 : humanize), now);
 

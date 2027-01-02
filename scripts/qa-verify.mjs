@@ -526,8 +526,10 @@ async function run() {
   const consoleErrors = [];
   const pageErrors = [];
   const failedRequests = [];
-  const loadedDrumWavs = new Set();
+  const loadedAudioWavs = new Set();
   let feedbackPosts = [];
+  let feedbackRouteMode = 'ok';
+  let allowExpectedFeedbackFaultConsole = false;
   let browser;
 
   try {
@@ -538,15 +540,24 @@ async function run() {
 
     const attachGuards = (page) => {
       page.on('console', (msg) => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
+        if (msg.type() === 'error') {
+          const text = msg.text();
+          if (
+            allowExpectedFeedbackFaultConsole &&
+            /503 \(Service Unavailable\)|ERR_INTERNET_DISCONNECTED/.test(text)
+          ) {
+            return;
+          }
+          consoleErrors.push(text);
+        }
       });
       page.on('pageerror', (err) => {
         pageErrors.push(String(err));
       });
       page.on('response', (res) => {
         const url = res.url();
-        if (res.status() === 200 && /drum-.*\.wav($|\?)/.test(url)) {
-          loadedDrumWavs.add(url.split('/').pop() ?? url);
+        if (res.status() === 200 && /(?:drum|splash|whoosh|crash|bonk|chime)-.*\.wav($|\?)/.test(url)) {
+          loadedAudioWavs.add(url.split('/').pop() ?? url);
         }
         if (res.status() >= 400 && !url.includes('/api/feedback')) {
           failedRequests.push(`${res.status()} ${url}`);
@@ -557,6 +568,19 @@ async function run() {
     const routeFeedback = async (page) => {
       await page.route('**/viking-games/api/feedback', async (route) => {
         const req = route.request();
+        if (feedbackRouteMode === 'abort') {
+          await route.abort('internetdisconnected');
+          return;
+        }
+        if (feedbackRouteMode === 'error-once') {
+          feedbackRouteMode = 'ok';
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false }),
+          });
+          return;
+        }
         feedbackPosts.push(req);
         await route.fulfill({
           status: 200,
@@ -634,7 +658,7 @@ async function run() {
     }
     await page.evaluate(() => window.__VIKING_TEST__?.setLocale('en'));
 
-    // Hub Feedback API contract + iOS textarea blur/scroll reset guard
+    // Hub Feedback API contract + error retry without re-focusing textarea + offline auto-queue flush
     feedbackPosts = [];
     await page.locator('[data-action="open-feedback"]').click();
     assert(
@@ -645,11 +669,41 @@ async function run() {
       await page.screenshot({ path: path.join(opts.outDir, 'feedback-modal-portrait.png') });
     }
     await page.locator('.vg-textarea').fill('QA harness verification note from Hub');
+
+    // Simulate transient 503 error, then verify clicking Send again works immediately WITHOUT touching textarea
+    feedbackRouteMode = 'error-once';
+    allowExpectedFeedbackFaultConsole = true;
+    await page.locator('[data-action="submit-feedback"]').click();
+    await page.locator('.vg-feedback-status.is-error').waitFor({ state: 'visible', timeout: 3000 });
+    allowExpectedFeedbackFaultConsole = false;
+    assert(
+      !(await page.locator('[data-action="submit-feedback"]').isDisabled()),
+      'Feedback Send button must re-enable cleanly after error',
+    );
     await page.locator('[data-action="submit-feedback"]').click();
     await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
-    assert(feedbackPosts.length === 1, `Expected 1 Hub feedback POST, got ${feedbackPosts.length}`);
+    assert(feedbackPosts.length === 1, `Expected 1 Hub feedback POST after retry, got ${feedbackPosts.length}`);
     validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
     await checkViewportIntegrity(page, 'Post-Hub-Feedback scroll reset');
+
+    // Simulate offline network disconnect: feedback queues locally and auto-flushes on `online`
+    feedbackPosts = [];
+    feedbackRouteMode = 'abort';
+    allowExpectedFeedbackFaultConsole = true;
+    await page.locator('[data-action="open-feedback"]').click();
+    await page.locator('.vg-textarea').fill('QA offline queued note');
+    await page.locator('[data-action="submit-feedback"]').click();
+    await page.locator('.vg-toast').waitFor({ state: 'visible', timeout: 3000 });
+    allowExpectedFeedbackFaultConsole = false;
+    assert(feedbackPosts.length === 0, 'Offline feedback should queue locally without hitting server');
+    feedbackRouteMode = 'ok';
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(350);
+    assert(
+      feedbackPosts.length === 1,
+      `Expected queued offline feedback to auto-flush on online event, got ${feedbackPosts.length}`,
+    );
+    validateFeedbackRequest(feedbackPosts[0], { expectScreenshot: false });
 
     // ------------------------------------------------------------------
     // 2. All 6 Mini-Games in 1P Portrait (390x844): Controls, Pause, Feedback
@@ -721,8 +775,8 @@ async function run() {
           );
           await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(6));
           assert(
-            loadedDrumWavs.size >= 6,
-            `Expected all 6 CC0 acoustic drum WAV samples to load with HTTP 200, got ${loadedDrumWavs.size}`,
+            loadedAudioWavs.size >= 14,
+            `Expected all 14 CC0 acoustic drum & SFX WAV samples to load with HTTP 200, got ${loadedAudioWavs.size}`,
           );
         }
       } else if ((await joy.count()) > 0) {

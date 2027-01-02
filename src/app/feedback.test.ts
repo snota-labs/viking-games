@@ -1,12 +1,40 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildFeedbackPayload,
+  enqueueFeedback,
+  FEEDBACK_QUEUE_STORAGE_KEY,
+  flushFeedbackQueue,
   getFeedbackEndpoint,
   MAX_CONTEXT_BYTES,
   MAX_MESSAGE_CHARS,
+  MAX_QUEUED_FEEDBACK,
+  readQueuedFeedback,
   submitFeedback,
+  submitFeedbackWithQueue,
   utf8ByteLength,
+  type FeedbackStorageLike,
 } from './feedback.ts';
+
+function createMemoryStorage(opts?: { quotaOnBytes?: number }): FeedbackStorageLike & {
+  map: Map<string, string>;
+} {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      if (opts?.quotaOnBytes !== undefined && value.length > opts.quotaOnBytes) {
+        throw new Error('QuotaExceededError');
+      }
+      map.set(key, value);
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+  };
+}
 
 describe('Feedback API contract (ops/collector.py)', () => {
   it('enforces strictly 4 allowed keys and caps message/context/screenshot', () => {
@@ -89,5 +117,100 @@ describe('Feedback API contract (ops/collector.py)', () => {
       'message',
       'screenshot_png_b64',
     ]);
+  });
+
+  it('queues feedback locally on network failure and flushes FIFO when back online', async () => {
+    const store = createMemoryStorage();
+    const payload1 = buildFeedbackPayload({
+      category: 'other',
+      message: 'First offline observation',
+      context: { screen: 'hub', locale: 'nb' },
+      screenshotPngB64: '',
+    });
+    const payload2 = buildFeedbackPayload({
+      category: 'other',
+      message: 'Second offline observation',
+      context: { screen: 'podium', locale: 'en' },
+      screenshotPngB64: 'iVBORw0KGgo=',
+    });
+
+    const failingFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const r1 = await submitFeedbackWithQueue(payload1, {
+      fetchImpl: failingFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 1_000_000,
+    });
+    const r2 = await submitFeedbackWithQueue(payload2, {
+      fetchImpl: failingFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 1_001_000,
+    });
+
+    expect(r1.outcome).toBe('queued');
+    expect(r2.outcome).toBe('queued');
+    expect(readQueuedFeedback(store, 1_002_000)).toHaveLength(2);
+
+    // Online HTTP 500 should return retryable error without duplicating into queue
+    const errFetch = vi.fn().mockResolvedValue(new Response('err', { status: 500 }));
+    const rErr = await submitFeedbackWithQueue(payload1, {
+      fetchImpl: errFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 1_002_000,
+    });
+    expect(rErr).toEqual({ outcome: 'error', status: 500 });
+    expect(readQueuedFeedback(store, 1_002_000)).toHaveLength(2);
+
+    // Flush sends both queued items in FIFO order and clears storage
+    const sentMessages: string[] = [];
+    const okFetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      const parsed = JSON.parse(String(init.body)) as { message: string };
+      sentMessages.push(parsed.message);
+      return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
+    });
+    const flushed = await flushFeedbackQueue({
+      fetchImpl: okFetch as unknown as typeof fetch,
+      storage: store,
+      nowMs: 1_005_000,
+    });
+    expect(flushed).toBe(2);
+    expect(sentMessages).toEqual(['First offline observation', 'Second offline observation']);
+    expect(store.getItem(FEEDBACK_QUEUE_STORAGE_KEY)).toBeNull();
+  });
+
+  it('caps queued items and strips screenshots on storage quota error so text is preserved', () => {
+    const tightStore = createMemoryStorage({ quotaOnBytes: 400 });
+    const bigShot = 'A'.repeat(600);
+    const saved = enqueueFeedback(
+      buildFeedbackPayload({
+        category: 'other',
+        message: 'Preserve my text note!',
+        context: { screen: 'paused' },
+        screenshotPngB64: bigShot,
+      }),
+      tightStore,
+      5000,
+    );
+    expect(saved).toBe(true);
+    const queued = readQueuedFeedback(tightStore, 5000);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.payload.message).toBe('Preserve my text note!');
+    expect(queued[0]!.payload.screenshot_png_b64).toBe('');
+
+    const fullStore = createMemoryStorage();
+    for (let i = 0; i < MAX_QUEUED_FEEDBACK + 3; i++) {
+      enqueueFeedback(
+        buildFeedbackPayload({
+          category: 'other',
+          message: `Note ${i}`,
+          context: {},
+          screenshotPngB64: '',
+        }),
+        fullStore,
+        10_000 + i * 100,
+      );
+    }
+    const capped = readQueuedFeedback(fullStore, 20_000);
+    expect(capped).toHaveLength(MAX_QUEUED_FEEDBACK);
+    expect(capped[0]!.payload.message).toBe('Note 3');
   });
 });

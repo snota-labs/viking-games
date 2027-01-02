@@ -58,5 +58,7 @@ export const nb: Record<I18nKey, string> = {
   feedbackSend: 'Send',
   feedbackSending: 'Sender...',
   feedbackThanks: 'Takk! Tilbakemeldingen ble sendt.',
+  feedbackQueued: 'Lagret! Sendes automatisk når du er på nett igjen.',
+  feedbackQueuedSent: 'Lagret tilbakemelding ble sendt!',
   feedbackError: 'Kunne ikke sende nå. Prøv igjen.',
 };
