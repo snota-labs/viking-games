@@ -436,8 +436,9 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
   await page.locator(`[data-game-id="${gameId}"]`).click();
   await page.evaluate(() => window.__VIKING_TEST__?.skipHint());
 
-  // Warm up into lively gameplay (bots moving, oars rowing / shields charging)
-  await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(90));
+  // Warm up into lively gameplay (short warmup for shield-bash so P1 starts alive & stationary on frame 0)
+  const warmupFrames = gameId === 'shield-bash' ? 20 : 90;
+  await page.evaluate((n) => window.__VIKING_TEST__?.stepFrames(n), warmupFrames);
 
   const frameStep =
     gameId === 'longboat-drums'
@@ -446,17 +447,30 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
         ? 10
         : 16;
   const frameB64s = [];
-  const sledPad = gameId === 'sled-dash' ? page.locator('[data-seat-pad="0"]') : null;
-  const sledPadBox = sledPad ? await sledPad.boundingBox() : null;
+  const holdPad =
+    gameId === 'sled-dash' || gameId === 'shield-bash'
+      ? page.locator('[data-seat-pad="0"]')
+      : null;
+  const holdPadBox = holdPad ? await holdPad.boundingBox() : null;
   for (let i = 0; i < 6; i++) {
-    if (gameId === 'sled-dash' && sledPadBox) {
+    if (gameId === 'sled-dash' && holdPadBox) {
       if (i === 1) {
         await page.mouse.move(
-          sledPadBox.x + sledPadBox.width / 2,
-          sledPadBox.y + sledPadBox.height / 2,
+          holdPadBox.x + holdPadBox.width / 2,
+          holdPadBox.y + holdPadBox.height / 2,
         );
         await page.mouse.down();
       } else if (i === 3) {
+        await page.mouse.up();
+      }
+    } else if (gameId === 'shield-bash' && holdPadBox) {
+      if (i === 1) {
+        await page.mouse.move(
+          holdPadBox.x + holdPadBox.width / 2,
+          holdPadBox.y + holdPadBox.height / 2,
+        );
+        await page.mouse.down();
+      } else if (i === 4) {
         await page.mouse.up();
       }
     } else if (gameId === 'rune-run') {
@@ -485,7 +499,7 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
       b64: buf.toString('base64'),
     });
   }
-  if (gameId === 'sled-dash' && sledPadBox) {
+  if ((gameId === 'sled-dash' || gameId === 'shield-bash') && holdPadBox) {
     await page.mouse.up();
   }
 

@@ -36,7 +36,7 @@ export const en = {
   readyGo: 'Ready!',
   hintDrag: 'Steer 360° with the joystick!',
   hintDragPaddle: 'Slide anywhere on your half to move your shield!',
-  hintHoldRelease: 'Hold & release!',
+  hintHoldRelease: 'Hold to spin, release to bash!',
   hintPressRelease: 'Hold on ↓, release on ↑ in rhythm!',
   hintJump: 'Tap to hop, hold to soar!',
   hintSwipeLanes: 'Swipe ◀ ▶ to switch lanes, tap or ▲ to jump!',

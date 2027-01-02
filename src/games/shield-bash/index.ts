@@ -24,10 +24,11 @@ const GLACIER_SHRINK_RATE_LATE = 14.5;
 const LATE_BOUT_ACCEL_SEC = 5.5;
 
 const VIKING_RADIUS = 27;
-const AIM_SPIN_SPEED = 3.35;
-const MAX_CHARGE_SEC = 0.9;
+export const SPIN_SPEED_MIN = 2.4;
+export const SPIN_SPEED_MAX = 6.4;
+const MAX_CHARGE_SEC = 1.15;
 const MIN_LUNGE_SPEED = 365;
-const MAX_LUNGE_SPEED = 735;
+const MAX_LUNGE_SPEED = 745;
 const LUNGE_ACTIVE_SEC = 0.34;
 const LUNGE_COOLDOWN_SEC = 0.22;
 const ICE_DRAG_RATE = 3.2;
@@ -53,6 +54,9 @@ export interface ShieldViking {
   vy: number;
   aimAngle: number;
   spinDir: 1 | -1;
+  /** Current angular spin velocity (rad/s); 0 when stationary, accelerates while holding. */
+  spinSpeed: number;
+  spinSnowTimer: number;
   alive: boolean;
   charging: boolean;
   chargeSec: number;
@@ -75,6 +79,8 @@ export interface ShieldViking {
   botDesiredHoldSec: number;
   /** Seeded per-lunge bot aim error offset (radians). */
   botAimOffsetRad: number;
+  /** Seeded stationary wait timer before bot starts next spin-up (seconds). */
+  botWaitTimer: number;
 }
 
 export interface ImpactRing {
@@ -185,12 +191,18 @@ export function getFloeEdgeRadius(
   return (r0 * r1 * Math.sin(step)) / denom;
 }
 
+function getSpinSpeed(chargeSec: number): number {
+  const ratio = Math.max(0, Math.min(1, chargeSec / MAX_CHARGE_SEC));
+  return SPIN_SPEED_MIN + (SPIN_SPEED_MAX - SPIN_SPEED_MIN) * ratio;
+}
+
 function sampleBotPlan(
   rng: SeededRng,
-): { desiredHoldSec: number; aimOffsetRad: number } {
+): { desiredHoldSec: number; aimOffsetRad: number; waitSec: number } {
   return {
-    desiredHoldSec: rng.range(0.18, 0.85),
+    desiredHoldSec: rng.range(0.18, 0.95),
     aimOffsetRad: rng.range(-1, 1),
+    waitSec: rng.range(0.08, 0.42),
   };
 }
 
@@ -215,7 +227,9 @@ function spawnVikingForBout(
     vx: 0,
     vy: 0,
     aimAngle,
-    spinDir: rng.chance(0.5) ? 1 : -1,
+    spinDir: 1,
+    spinSpeed: 0,
+    spinSnowTimer: 0,
     alive: true,
     charging: false,
     chargeSec: 0,
@@ -236,6 +250,7 @@ function spawnVikingForBout(
     waterY: y,
     botDesiredHoldSec: plan.desiredHoldSec,
     botAimOffsetRad: plan.aimOffsetRad,
+    botWaitTimer: plan.waitSec,
   };
 }
 
@@ -317,17 +332,19 @@ function launchLunge(
   v.vy = v.vy * 0.25 + Math.sin(v.aimAngle) * speed;
   v.charging = false;
   v.chargeSec = 0;
+  v.spinSpeed = 0;
+  v.spinSnowTimer = 0;
   v.lungeTimer = LUNGE_ACTIVE_SEC;
   v.lungePower = clamped;
   v.cooldown = LUNGE_COOLDOWN_SEC;
   v.squash = 0.85;
-  v.spinDir = v.spinDir === 1 ? -1 : 1;
 
   const plan = sampleBotPlan(rng);
   v.botDesiredHoldSec = plan.desiredHoldSec;
   v.botAimOffsetRad = plan.aimOffsetRad;
+  v.botWaitTimer = plan.waitSec;
 
-  events.push({ type: 'whoosh', pitch: 0.92 + clamped * 0.48 });
+  events.push({ type: 'whoosh', pitch: 0.9 + clamped * 0.55 });
   events.push({ type: 'snow', x: v.x, y: v.y, count: 5 + Math.round(clamped * 5) });
 }
 
@@ -491,29 +508,48 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       splashBobPhase: v.splashBobPhase + dt * 4.2,
     }));
 
-    // Process 1-button hold-to-lunge inputs for each alive Viking
+    // Process 1-button stationary -> hold-to-spin-faster -> release-to-lunge inputs
     for (let i = 0; i < vikings.length; i++) {
       const v = vikings[i]!;
       const inp = inputs[i];
       if (!v.alive || !inp) continue;
 
       if (v.charging) {
-        v.chargeSec = Math.min(MAX_CHARGE_SEC, v.chargeSec + dt);
         if (inp.justReleased || !inp.pressed) {
           launchLunge(v, v.chargeSec / MAX_CHARGE_SEC, events, rng);
+        } else {
+          v.chargeSec += dt;
+          const omega = getSpinSpeed(v.chargeSec);
+          v.spinSpeed = omega;
+          v.aimAngle = normalizeAngle(v.aimAngle + v.spinDir * omega * dt);
+          if (v.chargeSec >= MAX_CHARGE_SEC * 0.45) {
+            v.spinSnowTimer -= dt;
+            if (v.spinSnowTimer <= 0) {
+              v.spinSnowTimer = 0.16;
+              events.push({ type: 'snow', x: v.x, y: v.y + 4, count: 2 });
+            }
+          }
         }
       } else if (v.cooldown <= 0 && (inp.justPressed || inp.bufferedPress || inp.pressed)) {
         if (!inp.pressed) {
-          // Sub-tick or buffered quick tap: immediate snappy dash!
-          launchLunge(v, 0.18, events, rng);
+          // Sub-tick or buffered quick tap: snappy forward jab in current facing direction
+          launchLunge(v, 0.16, events, rng);
         } else {
-          // Lock aim immediately on press frame before rotating
+          // Begin spinning clockwise from stationary poise, accelerating as hold continues
           v.charging = true;
-          v.chargeSec = Math.min(MAX_CHARGE_SEC, Math.max(0, inp.holdSec));
+          v.chargeSec = dt;
+          const omega = getSpinSpeed(v.chargeSec);
+          v.spinSpeed = omega;
+          v.spinSnowTimer = 0.14;
+          v.aimAngle = normalizeAngle(v.aimAngle + v.spinDir * omega * dt);
         }
       } else {
-        // Rotate shield while scanning
-        v.aimAngle = normalizeAngle(v.aimAngle + v.spinDir * AIM_SPIN_SPEED * dt);
+        // Stationary on the ice until player holds to spin up
+        v.spinSpeed = 0;
+        v.spinSnowTimer = 0;
+        if (v.cooldown <= 0) {
+          v.botWaitTimer = Math.max(0, v.botWaitTimer - dt);
+        }
       }
     }
 
@@ -681,6 +717,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         v.alive = false;
         v.charging = false;
         v.chargeSec = 0;
+        v.spinSpeed = 0;
+        v.spinSnowTimer = 0;
         v.lungeTimer = 0;
         v.streak = 0;
         v.moodKind = 'cheer';
@@ -739,6 +777,8 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         winner.streak += 1;
         winner.charging = false;
         winner.chargeSec = 0;
+        winner.spinSpeed = 0;
+        winner.spinSnowTimer = 0;
         winner.moodKind = 'cheer';
         boutWinnerSeat = winner.seatIndex;
         const clinchedMatch = winner.boutWins >= TARGET_WINS;
@@ -795,7 +835,7 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
     };
   },
 
-  computeBotInput(state, seatIndex, profile: BotProfile, rng) {
+  computeBotInput(state, seatIndex, profile: BotProfile, _rng) {
     const base = createIdleSeatInput(seatIndex);
     const v = state.vikings[seatIndex];
     if (!v || !v.alive || state.boutResetTimer > 0 || state.finished) {
@@ -817,17 +857,75 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
         ? (v.vx * -dxCenter + v.vy * -dyCenter) / distFromCenter
         : 0;
 
-    // If already charging, decide when to release
-    if (v.charging) {
-      let targetHold =
-        profile === 'expert'
-          ? Math.max(0.24, Math.min(0.68, v.botDesiredHoldSec))
-          : profile === 'casual'
-            ? Math.max(0.16, Math.min(0.54, v.botDesiredHoldSec * 0.72))
-            : Math.max(0.06, Math.min(0.32, v.botDesiredHoldSec * 0.45));
+    // Choose target angle: rescue inward if near edge or sliding outward, else pick best rival
+    const inwardAngle = Math.atan2(dyCenter, dxCenter);
+    const edgeRescueThreshold =
+      profile === 'expert'
+        ? outwardSpeed > 110
+          ? 0.44
+          : 0.6
+        : profile === 'casual'
+          ? outwardSpeed > 120
+            ? 0.62
+            : 0.76
+          : 0.86;
+    const isRescuing = nearEdgeRatio >= edgeRescueThreshold;
 
-      // Expert dynamically adapts release timing: big bash when rival stays lined up, quick tap if rival dodged or rescuing inward!
-      if (profile === 'expert') {
+    const twoPi = Math.PI * 2;
+    let desiredAngle = inwardAngle;
+    let targetNearEdge = false;
+    if (!isRescuing) {
+      let bestScore = -Infinity;
+      for (const other of state.vikings) {
+        if (!other.alive || other.seatIndex === seatIndex) continue;
+        const leadSec = profile === 'expert' ? 0.14 : profile === 'casual' ? 0.04 : 0;
+        const tx = other.x + other.vx * leadSec;
+        const ty = other.y + other.vy * leadSec;
+        const distToOther = Math.hypot(tx - v.x, ty - v.y);
+        const angleToOther = Math.atan2(ty - v.y, tx - v.x);
+        const cwSweep = (((angleToOther - v.aimAngle) % twoPi) + twoPi) % twoPi;
+        const otherEdgeRatio =
+          Math.hypot(tx - GLACIER_CX, ty - GLACIER_CY) /
+          Math.max(1, state.glacierRadius);
+        const candidateScore =
+          (profile === 'expert' ? otherEdgeRatio * 240 : otherEdgeRatio * 95) -
+          distToOther * 0.52 -
+          cwSweep * 16;
+        if (candidateScore > bestScore) {
+          bestScore = candidateScore;
+          desiredAngle = angleToOther;
+          targetNearEdge = otherEdgeRatio > 0.6;
+        }
+      }
+    }
+
+    // While spinning up (charging), release when aim aligns with target and sufficient power is built
+    if (v.charging) {
+      const aimJitter =
+        profile === 'expert'
+          ? v.botAimOffsetRad * 0.05
+          : profile === 'casual'
+            ? v.botAimOffsetRad * 0.3
+            : v.botAimOffsetRad * 0.68;
+      const angleDiff = Math.abs(normalizeAngle(v.aimAngle - (desiredAngle + aimJitter)));
+      const tolerance =
+        profile === 'expert' ? 0.17 : profile === 'casual' ? 0.36 : 0.68;
+
+      let minHold: number;
+      if (isRescuing) {
+        minHold = profile === 'expert' ? 0.04 : profile === 'casual' ? 0.08 : 0.12;
+      } else if (profile === 'expert') {
+        minHold = targetNearEdge ? 0.14 : Math.max(0.24, v.botDesiredHoldSec * 0.56);
+      } else if (profile === 'casual') {
+        minHold = Math.max(0.14, v.botDesiredHoldSec * 0.44);
+      } else {
+        minHold = Math.max(0.08, v.botDesiredHoldSec * 0.32);
+      }
+
+      let wantsRelease = angleDiff <= tolerance && v.chargeSec >= minHold;
+
+      // Expert avoids launching off the far cliff if missing rivals at high charge
+      if (wantsRelease && profile === 'expert' && !isRescuing && v.chargeSec < 1.8) {
         const ax = Math.cos(v.aimAngle);
         const ay = Math.sin(v.aimAngle);
         const hasRivalInLine = state.vikings.some((other) => {
@@ -835,30 +933,27 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
           const rx = other.x - v.x;
           const ry = other.y - v.y;
           const proj = rx * ax + ry * ay;
-          if (proj <= 10 || proj > 240) return false;
+          if (proj <= 10 || proj > 260) return false;
           const perp = Math.abs(rx * -ay + ry * ax);
-          return perp < VIKING_RADIUS * 1.65;
+          return perp < VIKING_RADIUS * 1.7;
         });
-
-        // Estimate safe charge so we don't overshoot off the far cliff if missing
+        const powerRatio = Math.min(1, v.chargeSec / MAX_CHARGE_SEC);
+        const projectedDist = 110 + powerRatio * 100;
         const safeLandingDist = Math.hypot(
-          v.x + ax * 155 - GLACIER_CX,
-          v.y + ay * 155 - GLACIER_CY,
+          v.x + ax * projectedDist - GLACIER_CX,
+          v.y + ay * projectedDist - GLACIER_CY,
         );
-        if (hasRivalInLine) {
-          targetHold = Math.max(0.36, Math.min(0.72, v.botDesiredHoldSec));
-        } else if (nearEdgeRatio > 0.52 || safeLandingDist > state.glacierRadius * 0.88) {
-          targetHold = 0.08;
-        } else {
-          targetHold = 0.16;
+        if (!hasRivalInLine && safeLandingDist > state.glacierRadius * 0.88) {
+          wantsRelease = false;
         }
       }
 
-      const emergencyRelease =
-        profile === 'expert' &&
-        (nearEdgeRatio > 0.72 || (nearEdgeRatio > 0.5 && outwardSpeed > 130)) &&
-        v.chargeSec >= 0.05;
-      if (v.chargeSec >= targetHold || emergencyRelease) {
+      // Failsafe so no bot ever spins indefinitely
+      const inwardDiff = Math.abs(normalizeAngle(v.aimAngle - inwardAngle));
+      const failsafeRelease =
+        (v.chargeSec >= 2.2 && inwardDiff < 1.1) || v.chargeSec >= 2.8;
+
+      if (wantsRelease || failsafeRelease) {
         return {
           ...base,
           pressed: false,
@@ -877,69 +972,11 @@ export const shieldBashGame = defineMiniGame<ShieldBashState>({
       return base;
     }
 
-    // Choose target angle: rescue inward if near edge or sliding outward, else target star or best rival
-    const inwardAngle = Math.atan2(dyCenter, dxCenter);
-    const edgeRescueThreshold =
-      profile === 'expert'
-        ? outwardSpeed > 110
-          ? 0.44
-          : 0.6
-        : profile === 'casual'
-          ? 0.78
-          : 0.88;
-
-    let desiredAngle = inwardAngle;
-    let targetingRival = false;
-    if (nearEdgeRatio < edgeRescueThreshold) {
-      let bestScore = -Infinity;
-      for (const other of state.vikings) {
-        if (!other.alive || other.seatIndex === seatIndex) continue;
-        // Expert leads target slightly based on rival velocity
-        const leadSec = profile === 'expert' ? 0.14 : 0;
-        const tx = other.x + other.vx * leadSec;
-        const ty = other.y + other.vy * leadSec;
-        const distToOther = Math.hypot(tx - v.x, ty - v.y);
-        const angleToOther = Math.atan2(ty - v.y, tx - v.x);
-        const sweepDiff = Math.abs(normalizeAngle(angleToOther - v.aimAngle));
-        const otherEdgeRatio =
-          Math.hypot(tx - GLACIER_CX, ty - GLACIER_CY) /
-          Math.max(1, state.glacierRadius);
-        const candidateScore =
-          (profile === 'expert' ? otherEdgeRatio * 240 : otherEdgeRatio * 80) -
-          distToOther * 0.55 -
-          sweepDiff * 24;
-        if (candidateScore > bestScore) {
-          bestScore = candidateScore;
-          desiredAngle = angleToOther;
-          targetingRival = true;
-        }
-      }
-    }
-
-    const aimJitter =
-      profile === 'expert'
-        ? v.botAimOffsetRad * 0.06
-        : profile === 'casual'
-          ? v.botAimOffsetRad * 0.42
-          : v.botAimOffsetRad * 0.76;
-    const angleDiff = Math.abs(normalizeAngle(v.aimAngle - (desiredAngle + aimJitter)));
-    const tolerance =
-      profile === 'expert' ? 0.16 : profile === 'casual' ? 0.42 : 0.72;
-
-    // Expert avoids lunging straight out of the glacier when near the rim without a rival in front
-    if (profile === 'expert' && nearEdgeRatio > 0.58 && !targetingRival) {
-      const outwardDot =
-        Math.cos(v.aimAngle) * (-dxCenter / Math.max(1, distFromCenter)) +
-        Math.sin(v.aimAngle) * (-dyCenter / Math.max(1, distFromCenter));
-      if (outwardDot > 0.35) {
-        return base;
-      }
-    }
-
-    const wantsPress =
-      angleDiff <= tolerance || (profile === 'clumsy' && rng.chance(0.018));
-
-    if (!wantsPress) {
+    // Stationary on ice: press & hold to spin up once wait beat finishes (deterministic for delayed proxies)
+    const waitThreshold =
+      profile === 'expert' ? 0.34 : profile === 'casual' ? 0.16 : 0;
+    const waitReady = isRescuing || v.botWaitTimer <= waitThreshold;
+    if (!waitReady) {
       return base;
     }
 
@@ -1356,31 +1393,36 @@ function drawGlacierViking(
   const spec = getVikingSpec(v.seatIndex);
   const chargeRatio = v.charging ? Math.min(1, v.chargeSec / MAX_CHARGE_SEC) : 0;
   const isLunging = v.lungeTimer > 0;
-  const isSpinning = !v.charging && !isLunging && v.cooldown <= 0;
+  const isSpinning = v.charging;
   const isDizzy = v.moodTimer > 0 && v.moodKind === 'dizzy';
   const cosA = Math.cos(v.aimAngle);
   const sinA = Math.sin(v.aimAngle);
   const perpX = -sinA;
   const perpY = cosA;
 
-  // Hammer-thrower counterbalance offset: leans back opposite the swinging shield, surges forward on lunge!
-  const leanDist = isLunging ? 5.5 : v.charging ? -8.0 - chargeRatio * 2.5 : -5.5;
+  // Stationary poise -> hammer-thrower counterbalance lean growing with spin speed -> lunge surge!
+  const idleBreathe = !isSpinning && !isLunging ? Math.sin(timeSec * 3.2 + v.seatIndex * 1.5) * 0.9 : 0;
+  const leanDist = isLunging
+    ? 5.5
+    : isSpinning
+      ? -4.5 - chargeRatio * 5.0
+      : -2.2 + idleBreathe * 0.4;
   const bodyX = v.x + cosA * leanDist;
   const bodyY = v.y + sinA * leanDist;
 
-  // Shield swung out at arm's length like a hammer-thrower; pulls in slightly on coil, thrusts out on lunge
+  // Shield rests poised when stationary, swings further outward from centrifugal force as spin accelerates!
   const shieldDist = isLunging
     ? VIKING_RADIUS + 8
-    : v.charging
-      ? VIKING_RADIUS + 4 - chargeRatio * 3
-      : VIKING_RADIUS + 10;
+    : isSpinning
+      ? VIKING_RADIUS + 8 + chargeRatio * 5.5
+      : VIKING_RADIUS + 6.5 + idleBreathe * 0.6;
   const shieldX = v.x + cosA * shieldDist;
   const shieldY = v.y + sinA * shieldDist;
   const shieldR = 15.5 + (chargeRatio > 0.8 ? Math.sin(timeSec * 22) * 1.4 : 0);
 
-  // 1. Hammer-thrower circular swing swoosh trail while spinning
+  // 1. Accelerating hammer-thrower circular swing swoosh trail while holding & spinning!
   if (isSpinning) {
-    const trailArc = 1.65; // ~95 degrees trailing behind the swinging shield
+    const trailArc = 0.78 + chargeRatio * 1.85; // ~45° gentle turn growing to ~150° full-power whirl!
     const startA = v.aimAngle - v.spinDir * trailArc;
     const endA = v.aimAngle - v.spinDir * 0.14;
     const anticlockwise = v.spinDir < 0;
@@ -1388,18 +1430,18 @@ function drawGlacierViking(
 
     ctx.save();
     ctx.strokeStyle = spec.color;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 11;
+    ctx.globalAlpha = 0.22 + chargeRatio * 0.28;
+    ctx.lineWidth = 8 + chargeRatio * 7;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.arc(v.x, v.y, swingR, startA, endA, anticlockwise);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-    ctx.globalAlpha = 0.78;
-    ctx.lineWidth = 3.6;
+    ctx.strokeStyle = chargeRatio > 0.75 ? PALETTE.goldLight : 'rgba(255, 255, 255, 0.86)';
+    ctx.globalAlpha = 0.55 + chargeRatio * 0.4;
+    ctx.lineWidth = 2.6 + chargeRatio * 2.6;
     ctx.beginPath();
-    ctx.arc(v.x, v.y, swingR + 2, v.aimAngle - v.spinDir * 1.05, endA, anticlockwise);
+    ctx.arc(v.x, v.y, swingR + 2, v.aimAngle - v.spinDir * (trailArc * 0.68), endA, anticlockwise);
     ctx.stroke();
     ctx.restore();
   }
@@ -1460,25 +1502,26 @@ function drawGlacierViking(
   ctx.stroke();
   ctx.restore();
 
-  // 4. Glowing charge power ring around Viking when holding
+  // 4. Glowing charge power ring snugly framing the spinning Viking body (never cutting across shield)
   if (v.charging) {
+    const ringR = VIKING_RADIUS * 1.06;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(v.x, v.y, VIKING_RADIUS + 13, 0, Math.PI * 2);
+    ctx.arc(bodyX, bodyY, ringR, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(44, 34, 48, 0.22)';
-    ctx.lineWidth = 6.5;
+    ctx.lineWidth = 5;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(
-      v.x,
-      v.y,
-      VIKING_RADIUS + 13,
+      bodyX,
+      bodyY,
+      ringR,
       -Math.PI / 2,
       -Math.PI / 2 + Math.PI * 2 * Math.max(0.08, chargeRatio),
     );
-    ctx.strokeStyle = chargeRatio > 0.85 ? PALETTE.goldLight : PALETTE.gold;
-    ctx.lineWidth = 6.5;
+    ctx.strokeStyle = chargeRatio > 0.82 ? PALETTE.goldLight : PALETTE.gold;
+    ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.restore();
@@ -1494,30 +1537,32 @@ function drawGlacierViking(
   ctx.fill();
   ctx.restore();
 
-  // 6. Subtle boot ice-scuff arcs when spinning or charging
-  if (isSpinning || v.charging) {
+  // 6. Subtle boot ice-scuff arcs while spinning faster on the ice
+  if (isSpinning) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.45 + chargeRatio * 0.45).toFixed(3)})`;
+    ctx.lineWidth = 2.0 + chargeRatio * 1.4;
     ctx.lineCap = 'round';
     const scuffA = v.aimAngle + Math.PI;
     ctx.beginPath();
-    ctx.arc(v.x, v.y + 5, 16, scuffA - 0.55, scuffA + 0.55);
+    ctx.arc(v.x, v.y + 5, 16, scuffA - 0.5 - chargeRatio * 0.35, scuffA + 0.5 + chargeRatio * 0.35);
     ctx.stroke();
     ctx.restore();
   }
 
-  // 7. Fluttering Viking kid cape / scarf streaming opposite the hammer-thrower spin or lunge
+  // 7. Fluttering Viking kid cape / scarf: gentle breeze when poised, sweeping out as spin speeds up!
   ctx.save();
-  const flutter = Math.sin(timeSec * 14 + v.seatIndex * 2.1) * 4.5;
+  const flutterFreq = isSpinning ? 12 + chargeRatio * 14 : isLunging ? 18 : 6.5;
+  const flutterAmp = isSpinning ? 3.5 + chargeRatio * 3.5 : isLunging ? 4.5 : 2.2;
+  const flutter = Math.sin(timeSec * flutterFreq + v.seatIndex * 2.1) * flutterAmp;
   const capeDirAngle = isSpinning
-    ? v.aimAngle + Math.PI - v.spinDir * 0.42
+    ? v.aimAngle + Math.PI - v.spinDir * (0.34 + chargeRatio * 0.48)
     : v.aimAngle + Math.PI;
   const cdx = Math.cos(capeDirAngle);
   const cdy = Math.sin(capeDirAngle);
   const cpx = -cdy;
   const cpy = cdx;
-  const capeLen = isLunging ? 27 : v.charging ? 22 + chargeRatio * 5 : 21;
+  const capeLen = isLunging ? 27 : isSpinning ? 21 + chargeRatio * 7 : 19;
   ctx.beginPath();
   ctx.moveTo(bodyX + cpx * 9, bodyY + cpy * 9);
   ctx.quadraticCurveTo(
