@@ -162,6 +162,16 @@ describe('CanvasStage vertical centering and portrait layout', () => {
       expect(m2.visibleArena.top).toBeLessThan(0);
       expect(m2.visibleArena.bottom).toBeGreaterThan(620);
       expect(m2.visibleArena.bottom - m2.visibleArena.top).toBeGreaterThan(1400);
+
+      // Sled Dash zooms tightly to 660x560 canonical width on portrait phones (390x844)
+      stage390.configureLayout('one-button', 1, 'sled-dash');
+      const mSled1 = stage390.getMetrics();
+      expect(mSled1.visibleArena.left).toBeCloseTo(170, 0);
+      expect(mSled1.visibleArena.right).toBeCloseTo(830, 0);
+      stage390.configureLayout('one-button', 2, 'sled-dash');
+      const mSled2 = stage390.getMetrics();
+      expect(mSled2.visibleArena.left).toBeCloseTo(170, 0);
+      expect(mSled2.visibleArena.right).toBeCloseTo(830, 0);
     } finally {
       g.window = prevWin;
       g.document = prevDoc;

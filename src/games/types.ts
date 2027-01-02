@@ -11,7 +11,8 @@ export type RealGameId =
   | 'shield-bash'
   | 'longboat-drums'
   | 'feast-grab'
-  | 'axe-toss';
+  | 'axe-toss'
+  | 'sled-dash';
 
 export type GameId = RealGameId;
 

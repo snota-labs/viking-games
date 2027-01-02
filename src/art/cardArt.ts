@@ -4,6 +4,7 @@ import fjordHockeyCardUrl from '../assets/cards/fjord-hockey.webp';
 import longboatDrumsCardUrl from '../assets/cards/longboat-drums.webp';
 import seaSerpentCardUrl from '../assets/cards/sea-serpent.webp';
 import shieldBashCardUrl from '../assets/cards/shield-bash.webp';
+import sledDashCardUrl from '../assets/cards/sled-dash.webp';
 import type { GameId } from '../games/types.ts';
 
 export const CARD_ART_URLS: Readonly<Record<GameId, string>> = {
@@ -13,6 +14,7 @@ export const CARD_ART_URLS: Readonly<Record<GameId, string>> = {
   'longboat-drums': longboatDrumsCardUrl,
   'feast-grab': feastGrabCardUrl,
   'axe-toss': axeTossCardUrl,
+  'sled-dash': sledDashCardUrl,
 };
 
 export function getCardArtUrl(gameId: GameId): string {

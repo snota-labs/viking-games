@@ -58,6 +58,7 @@ const SCREEN_CHROME_BG: Readonly<Record<'hub' | GameId, string>> = {
   'longboat-drums': '#113A66',
   'feast-grab': '#4E2C16',
   'axe-toss': '#144372',
+  'sled-dash': '#276FAF',
 };
 
 export class AppController {
