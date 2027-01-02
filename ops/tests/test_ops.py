@@ -1325,10 +1325,18 @@ class VikingLoopUnitTests(unittest.TestCase):
         self._add_ticket("t2.json", age_sec=20 * 60)
         self.assertEqual(loop.tick(), "noop")
 
-        # After 4 feedback runs today, 5th is blocked by daily cap
+        # Daily cap is 10: 10th feedback run today is allowed, 11th is blocked
+        self.assertEqual(viking_loop.FEEDBACK_MAX_PER_DAY, 10)
         st = viking_loop.load_state(self.config.state_file)
         st["last_run_at"] = self.now.timestamp() - 3600
-        st["feedback_runs_today"] = 4
+        st["feedback_runs_today"] = 9
+        viking_loop.save_state(self.config.state_file, st)
+        self.assertEqual(loop.tick(), "feedback_ok")
+        st = viking_loop.load_state(self.config.state_file)
+        self.assertEqual(st["feedback_runs_today"], 10)
+
+        self._add_ticket("t3.json", age_sec=20 * 60)
+        st["last_run_at"] = self.now.timestamp() - 3600
         viking_loop.save_state(self.config.state_file, st)
         self.assertEqual(loop.tick(), "noop")
 
