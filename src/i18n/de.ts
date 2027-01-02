@@ -58,5 +58,7 @@ export const de: Record<I18nKey, string> = {
   feedbackSend: 'Senden',
   feedbackSending: 'Wird gesendet...',
   feedbackThanks: 'Danke! Dein Feedback wurde gesendet.',
+  feedbackQueued: 'Gespeichert! Wird automatisch gesendet, sobald du online bist.',
+  feedbackQueuedSent: 'Gespeichertes Feedback wurde gesendet!',
   feedbackError: 'Konnte gerade nicht gesendet werden. Bitte erneut versuchen.',
 };

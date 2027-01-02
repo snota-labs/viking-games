@@ -1451,19 +1451,94 @@ function drawGlacierViking(
 ): void {
   const spec = getVikingSpec(v.seatIndex);
   const chargeRatio = v.charging ? Math.min(1, v.chargeSec / MAX_CHARGE_SEC) : 0;
+  const isLunging = v.lungeTimer > 0;
+  const isSpinning = !v.charging && !isLunging && v.cooldown <= 0;
+  const isDizzy = v.moodTimer > 0 && v.moodKind === 'dizzy';
+  const cosA = Math.cos(v.aimAngle);
+  const sinA = Math.sin(v.aimAngle);
+  const perpX = -sinA;
+  const perpY = cosA;
 
-  // Dotted aim arrow + direction cone
+  // Hammer-thrower counterbalance offset: leans back opposite the swinging shield, surges forward on lunge!
+  const leanDist = isLunging ? 5.5 : v.charging ? -8.0 - chargeRatio * 2.5 : -5.5;
+  const bodyX = v.x + cosA * leanDist;
+  const bodyY = v.y + sinA * leanDist;
+
+  // Shield swung out at arm's length like a hammer-thrower; pulls in slightly on coil, thrusts out on lunge
+  const shieldDist = isLunging
+    ? VIKING_RADIUS + 8
+    : v.charging
+      ? VIKING_RADIUS + 4 - chargeRatio * 3
+      : VIKING_RADIUS + 10;
+  const shieldX = v.x + cosA * shieldDist;
+  const shieldY = v.y + sinA * shieldDist;
+  const shieldR = 15.5 + (chargeRatio > 0.8 ? Math.sin(timeSec * 22) * 1.4 : 0);
+
+  // 1. Hammer-thrower circular swing swoosh trail while spinning
+  if (isSpinning) {
+    const trailArc = 1.65; // ~95 degrees trailing behind the swinging shield
+    const startA = v.aimAngle - v.spinDir * trailArc;
+    const endA = v.aimAngle - v.spinDir * 0.14;
+    const anticlockwise = v.spinDir < 0;
+    const swingR = shieldDist;
+
+    ctx.save();
+    ctx.strokeStyle = spec.color;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 11;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, swingR, startA, endA, anticlockwise);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, swingR + 2, v.aimAngle - v.spinDir * 1.05, endA, anticlockwise);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Crisp icy speed streaks trailing behind a lunging Viking kid
+  if (isLunging) {
+    const speed = Math.hypot(v.vx, v.vy);
+    const dirX = speed > 10 ? v.vx / speed : cosA;
+    const dirY = speed > 10 ? v.vy / speed : sinA;
+    const sideX = -dirY;
+    const sideY = dirX;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.lineCap = 'round';
+    for (const [lat, len, width] of [
+      [-16, 36, 3.4],
+      [0, 48, 4.5],
+      [16, 36, 3.4],
+    ] as const) {
+      const sx = v.x - dirX * 18 + sideX * lat;
+      const sy = v.y - dirY * 18 + sideY * lat;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - dirX * len, sy - dirY * len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 3. Dotted aim trajectory + arrowhead chevron cleanly beyond the swinging shield
   ctx.save();
   ctx.translate(v.x, v.y);
   ctx.rotate(v.aimAngle);
 
-  const arrowLen = 46 + chargeRatio * 54;
+  const arrowStart = shieldDist + shieldR + 4;
+  const arrowLen = arrowStart + 18 + chargeRatio * 46;
   ctx.strokeStyle = v.charging ? PALETTE.gold : spec.color;
-  ctx.lineWidth = v.charging ? 5.5 : 4;
+  ctx.lineWidth = v.charging ? 5.2 : 3.6;
   ctx.lineCap = 'round';
-  ctx.setLineDash([7, 7]);
+  ctx.setLineDash([6, 6]);
   ctx.beginPath();
-  ctx.moveTo(24, 0);
+  ctx.moveTo(arrowStart, 0);
   ctx.lineTo(arrowLen, 0);
   ctx.stroke();
   ctx.setLineDash([]);
@@ -1473,65 +1548,204 @@ function drawGlacierViking(
   ctx.strokeStyle = PALETTE.outline;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.moveTo(arrowLen + 12, 0);
-  ctx.lineTo(arrowLen - 2, -9);
-  ctx.lineTo(arrowLen - 2, 9);
+  ctx.moveTo(arrowLen + 11, 0);
+  ctx.lineTo(arrowLen - 2, -8.5);
+  ctx.lineTo(arrowLen - 2, 8.5);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
   ctx.restore();
 
-  // Glowing charge power ring around Viking when holding
+  // 4. Glowing charge power ring around Viking when holding
   if (v.charging) {
     ctx.save();
     ctx.beginPath();
-    ctx.arc(v.x, v.y, VIKING_RADIUS + 11, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(44, 34, 48, 0.25)';
-    ctx.lineWidth = 7;
+    ctx.arc(v.x, v.y, VIKING_RADIUS + 13, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(44, 34, 48, 0.22)';
+    ctx.lineWidth = 6.5;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(
       v.x,
       v.y,
-      VIKING_RADIUS + 11,
+      VIKING_RADIUS + 13,
       -Math.PI / 2,
       -Math.PI / 2 + Math.PI * 2 * Math.max(0.08, chargeRatio),
     );
     ctx.strokeStyle = chargeRatio > 0.85 ? PALETTE.goldLight : PALETTE.gold;
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 6.5;
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.restore();
   }
 
+  // 5. Ground contact shadow (elongated along body-to-shield axis)
+  ctx.save();
+  ctx.translate(v.x, v.y + 8);
+  ctx.rotate(v.aimAngle);
+  ctx.beginPath();
+  ctx.ellipse(2, 0, VIKING_RADIUS * 1.15, VIKING_RADIUS * 0.72, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.shadow;
+  ctx.fill();
+  ctx.restore();
+
+  // 6. Subtle boot ice-scuff arcs when spinning or charging
+  if (isSpinning || v.charging) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    const scuffA = v.aimAngle + Math.PI;
+    ctx.beginPath();
+    ctx.arc(v.x, v.y + 5, 16, scuffA - 0.55, scuffA + 0.55);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 7. Fluttering Viking kid cape / scarf streaming opposite the hammer-thrower spin or lunge
+  ctx.save();
+  const flutter = Math.sin(timeSec * 14 + v.seatIndex * 2.1) * 4.5;
+  const capeDirAngle = isSpinning
+    ? v.aimAngle + Math.PI - v.spinDir * 0.42
+    : v.aimAngle + Math.PI;
+  const cdx = Math.cos(capeDirAngle);
+  const cdy = Math.sin(capeDirAngle);
+  const cpx = -cdy;
+  const cpy = cdx;
+  const capeLen = isLunging ? 27 : v.charging ? 22 + chargeRatio * 5 : 21;
+  ctx.beginPath();
+  ctx.moveTo(bodyX + cpx * 9, bodyY + cpy * 9);
+  ctx.quadraticCurveTo(
+    bodyX + cdx * (capeLen * 0.55) + cpx * (11 + flutter * 0.5),
+    bodyY + cdy * (capeLen * 0.55) + cpy * (11 + flutter * 0.5),
+    bodyX + cdx * capeLen + cpx * (7 + flutter),
+    bodyY + cdy * capeLen + cpy * (7 + flutter),
+  );
+  ctx.lineTo(
+    bodyX + cdx * (capeLen - 4) - cpx * (7 - flutter),
+    bodyY + cdy * (capeLen - 4) - cpy * (7 - flutter),
+  );
+  ctx.quadraticCurveTo(
+    bodyX + cdx * (capeLen * 0.55) - cpx * (11 - flutter * 0.5),
+    bodyY + cdy * (capeLen * 0.55) - cpy * (11 - flutter * 0.5),
+    bodyX - cpx * 9,
+    bodyY - cpy * 9,
+  );
+  ctx.closePath();
+  ctx.fillStyle = spec.color;
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = PALETTE.outline;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+
+  // 8. Pivoting little Viking boots planted on the glacier
+  ctx.save();
+  const strideWave = isSpinning ? Math.sin(v.aimAngle * 2) * 3.5 : isLunging ? 4.5 : 0;
+  const stanceWide = v.charging ? 11.5 : 9.5;
+  const bootOffsets = [
+    { side: -1, fwd: -4 + strideWave },
+    { side: 1, fwd: -4 - strideWave },
+  ] as const;
+  for (const boot of bootOffsets) {
+    const bx = bodyX + perpX * (boot.side * stanceWide) + cosA * boot.fwd;
+    const by = bodyY + perpY * (boot.side * stanceWide) + sinA * boot.fwd + 7;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(v.aimAngle + boot.side * 0.25);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7.5, 4.8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.woodDark;
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+    // Cozy cream fur boot cuff
+    ctx.beginPath();
+    ctx.arc(-2.5, 0, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.parchment;
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // 9. Outstretched hammer-thrower arms gripping the wooden shield!
+  ctx.save();
+  const shoulderSpan = 12.5;
+  const gripSpan = 9.5;
+  for (const side of [-1, 1] as const) {
+    const shX = bodyX + perpX * (side * shoulderSpan) + cosA * 3;
+    const shY = bodyY + perpY * (side * shoulderSpan) + sinA * 3 + 2;
+    const handX = shieldX + perpX * (side * gripSpan) - cosA * 4;
+    const handY = shieldY + perpY * (side * gripSpan) - sinA * 4;
+    const midX = (shX + handX) * 0.5 + perpX * (side * 3.5);
+    const midY = (shY + handY) * 0.5 + perpY * (side * 3.5);
+
+    // Dark outline sleeve
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.lineWidth = 10.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shX, shY);
+    ctx.quadraticCurveTo(midX, midY, handX, handY);
+    ctx.stroke();
+
+    // Seat-colored tunic sleeve
+    ctx.strokeStyle = spec.color;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(shX, shY);
+    ctx.quadraticCurveTo(midX, midY, handX, handY);
+    ctx.stroke();
+
+    // Warm mitten / glove gripping shield rim
+    ctx.beginPath();
+    ctx.arc(handX, handY, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.woodBirch;
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = PALETTE.outline;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 10. Cheerful gender-neutral Viking kid avatar (head, tunic, helmet silhouette & colorblind emblem)
   const mood =
     v.moodTimer > 0
       ? v.moodKind
-      : v.charging || v.lungeTimer > 0
+      : v.charging || isLunging
         ? 'focused'
         : 'happy';
 
-  const sx = 1 + v.squash * 0.18 - chargeRatio * 0.1;
-  const sy = 1 - v.squash * 0.14 + chargeRatio * 0.08;
+  const sx = 1 + v.squash * 0.18 - chargeRatio * 0.08;
+  const sy = 1 - v.squash * 0.14 + chargeRatio * 0.07;
 
-  // Viking avatar
   art.drawVikingAvatar(ctx, {
-    x: v.x,
-    y: v.y,
-    radius: VIKING_RADIUS,
+    x: bodyX,
+    y: bodyY - 2,
+    radius: VIKING_RADIUS * 0.86,
     seatIndex: v.seatIndex,
     mood,
     squashX: sx,
     squashY: sy,
+    showShadow: false,
     glow: frenzy || v.streak >= 2 || chargeRatio > 0.8,
   });
 
-  // Aimed wooden shield held out front along aimAngle
-  const shieldDist = VIKING_RADIUS * 0.88 + (v.lungeTimer > 0 ? 6 : 0) - chargeRatio * 4;
-  const shieldX = v.x + Math.cos(v.aimAngle) * shieldDist;
-  const shieldY = v.y + Math.sin(v.aimAngle) * shieldDist;
-  const shieldR = 14 + (chargeRatio > 0.8 ? Math.sin(timeSec * 22) * 1.5 : 0);
+  // 11. Quartered wooden Nordic shield gripped cleanly out front (with golden charge sheen when coiled!)
+  if (chargeRatio > 0.35 || isLunging) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(shieldX, shieldY, shieldR + 5, 0, Math.PI * 2);
+    ctx.fillStyle = isLunging
+      ? 'rgba(255, 240, 170, 0.38)'
+      : `rgba(246, 195, 67, ${(0.18 + chargeRatio * 0.32).toFixed(3)})`;
+    ctx.fill();
+    ctx.restore();
+  }
+
   art.drawWoodenShield(
     ctx,
     shieldX,
@@ -1539,8 +1753,20 @@ function drawGlacierViking(
     shieldR,
     spec.color,
     PALETTE.parchment,
-    v.aimAngle,
+    v.aimAngle + (isSpinning ? timeSec * 1.4 * v.spinDir : 0),
   );
+
+  // 12. Playful orbiting dizzy stars when staggered by a big shield bash
+  if (isDizzy) {
+    ctx.save();
+    for (let k = 0; k < 3; k++) {
+      const a = timeSec * 7.5 + (k * Math.PI * 2) / 3;
+      const sxStar = bodyX + Math.cos(a) * 16;
+      const syStar = bodyY - 22 + Math.sin(a) * 5;
+      art.drawEmblem(ctx, 'star', sxStar, syStar, 5.5, PALETTE.goldLight, PALETTE.outline);
+    }
+    ctx.restore();
+  }
 }
 
 function drawDuckySwimmer(

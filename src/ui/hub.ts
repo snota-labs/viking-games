@@ -174,7 +174,7 @@ export function renderHubView(
       img.alt = '';
       img.width = 768;
       img.height = 432;
-      img.decoding = 'async';
+      img.decoding = 'sync';
       img.draggable = false;
       img.addEventListener(
         'error',

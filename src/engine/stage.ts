@@ -1,6 +1,7 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  type GameId,
   type InputMode,
   type VisibleArenaBounds,
 } from '../games/types.ts';
@@ -43,6 +44,7 @@ export class CanvasStage {
   private metrics: StageMetrics;
   private inputMode: InputMode = 'one-button';
   private humanCount = 1;
+  private gameId: GameId | null = null;
   private insets: StageInsets = { top: 66, bottom: 20, left: 16, right: 16 };
   private safeProbe: HTMLDivElement | null = null;
   private markedReady = false;
@@ -88,9 +90,10 @@ export class CanvasStage {
     };
   }
 
-  configureLayout(inputMode: InputMode, humanCount: number): void {
+  configureLayout(inputMode: InputMode, humanCount: number, gameId: GameId | null = null): void {
     this.inputMode = inputMode;
     this.humanCount = humanCount;
+    this.gameId = gameId;
     this.resize();
   }
 
@@ -154,6 +157,14 @@ export class CanvasStage {
     let bottomSafeFactor = 1;
 
     if (this.inputMode === 'one-button') {
+      if (this.gameId === 'shield-bash' && layout === 'portrait') {
+        // Fit the circular glacier arena + floating ducky swimmers tightly to phone width
+        // so the ice floe and hammer-thrower Viking kids fill the portrait viewport boldly.
+        leftPad = 12;
+        rightPad = 12;
+        canonicalContentW = 630;
+        canonicalContentH = 600;
+      }
       if (this.humanCount >= 3) {
         topPad = layout === 'portrait' ? 156 : 88;
         bottomPad = layout === 'portrait' ? 112 : 108;

@@ -91,7 +91,7 @@ body {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding:
-    calc(14px + var(--vg-safe-top))
+    calc(18px + var(--vg-safe-top))
     calc(16px + var(--vg-safe-right))
     calc(20px + var(--vg-safe-bottom))
     calc(16px + var(--vg-safe-left));
@@ -1666,7 +1666,7 @@ body {
 @media (max-width: 720px) {
   .vg-hub {
     gap: 10px;
-    padding-top: calc(10px + var(--vg-safe-top));
+    padding-top: calc(24px + var(--vg-safe-top));
     padding-bottom: calc(14px + var(--vg-safe-bottom));
   }
 

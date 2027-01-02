@@ -117,6 +117,15 @@ describe('ViewportGuard iOS Safari viewport & scroll drift recovery', () => {
       vi.advanceTimersByTime(350);
       expect(syncCount).toBeGreaterThan(beforeOrient + 1);
 
+      // Returning from background/Control Center (visibilitychange) triggers settle recovery
+      const beforeVis = syncCount;
+      mockWindow.scrollY = 32;
+      (mockDocument as unknown as { hidden: boolean }).hidden = false;
+      mockDocument.dispatch('visibilitychange');
+      expect(mockWindow.scrollY).toBe(0);
+      vi.advanceTimersByTime(350);
+      expect(syncCount).toBeGreaterThan(beforeVis + 1);
+
       guard.destroy();
     } finally {
       g.window = prevWin;

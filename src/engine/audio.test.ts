@@ -220,4 +220,72 @@ describe('NorseAudioEngine acoustic drums + synth fallback', () => {
 
     expect(mock.getOscillatorCount()).toBeGreaterThanOrEqual(4);
   });
+
+  it('plays CC0 acoustic SFX samples (splash, whoosh, crash, bonk, glockenspiel chime) with round-robin & filtered Nordic horn', () => {
+    const engine = new NorseAudioEngine();
+    const mock = createMockAudioContext();
+    const splash1 = { duration: 0.52 } as AudioBuffer;
+    const splash2 = { duration: 0.48 } as AudioBuffer;
+    const whoosh1 = { duration: 0.28 } as AudioBuffer;
+    const whoosh2 = { duration: 0.26 } as AudioBuffer;
+    const crash1 = { duration: 0.24 } as AudioBuffer;
+    const crash2 = { duration: 0.28 } as AudioBuffer;
+    const bonk1 = { duration: 0.2 } as AudioBuffer;
+    const chime = { duration: 0.62 } as AudioBuffer;
+
+    engine.setSfxBuffersForTest(
+      {
+        splash: [splash1, splash2],
+        whoosh: [whoosh1, whoosh2],
+        crash: [crash1, crash2],
+        bonk: bonk1,
+        chime,
+      },
+      mock.ctx,
+    );
+    expect(engine.hasAcousticSfxSamples()).toBe(true);
+
+    engine.playEvent({ type: 'whoosh', pitch: 1.1 });
+    engine.playEvent({ type: 'whoosh', pitch: 1.3 });
+    engine.playEvent({ type: 'hit', x: 500, y: 300, intensity: 1.1 });
+    engine.playEvent({ type: 'hit', x: 500, y: 300, intensity: 0.9 });
+    engine.playEvent({ type: 'bonk', x: 500, y: 300, intensity: 0.9 });
+    engine.playEvent({ type: 'splash', x: 500, y: 300 });
+    engine.playEvent({ type: 'splash', x: 500, y: 300 });
+    engine.playEvent({ type: 'score', seatIndex: 0, delta: 2, x: 500, y: 300, streak: 2 });
+
+    const playedBuffers = mock.bufferPlays.map((p) => p.buffer);
+    expect(playedBuffers).toContain(whoosh1);
+    expect(playedBuffers).toContain(whoosh2);
+    expect(playedBuffers).toContain(crash1);
+    expect(playedBuffers).toContain(crash2);
+    expect(playedBuffers).toContain(bonk1);
+    expect(playedBuffers).toContain(splash1);
+    expect(playedBuffers).toContain(splash2);
+    expect(playedBuffers).toContain(chime);
+
+    // Nordic horn routes through a resonant lowpass filter (never raw harsh sawtooth)
+    const filtersBeforeHorn = mock.filters.length;
+    engine.playEvent({ type: 'horn', kind: 'finish' });
+    const hornFilters = mock.filters.slice(filtersBeforeHorn);
+    expect(hornFilters.some((f) => f.type === 'lowpass')).toBe(true);
+  });
+
+  it('falls back cleanly to procedural synthesis for gameplay SFX before samples load', () => {
+    const engine = new NorseAudioEngine();
+    const mock = createMockAudioContext();
+    engine.setSfxBuffersForTest(
+      { splash: [], whoosh: [], crash: [], bonk: null, chime: null },
+      mock.ctx,
+    );
+    expect(engine.hasAcousticSfxSamples()).toBe(false);
+
+    engine.playEvent({ type: 'whoosh', pitch: 1.0 });
+    engine.playEvent({ type: 'hit', x: 500, y: 300, intensity: 1.0 });
+    engine.playEvent({ type: 'splash', x: 500, y: 300 });
+    engine.playEvent({ type: 'score', seatIndex: 0, delta: 1, x: 500, y: 300 });
+
+    expect(mock.getOscillatorCount()).toBeGreaterThanOrEqual(4);
+    expect(mock.bufferPlays.length).toBeGreaterThanOrEqual(3);
+  });
 });

@@ -133,6 +133,11 @@ export class ViewportGuard {
     const onOrientationOrShow = (): void => {
       this.resetViewport({ settle: true });
     };
+    const onVisibilityChange = (): void => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        this.resetViewport({ settle: true });
+      }
+    };
     const onFocusOut = (e: FocusEvent): void => {
       const target = e.target as Element | null;
       if (isTextEditableElement(target)) {
@@ -146,8 +151,10 @@ export class ViewportGuard {
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onOrientationOrShow);
     window.addEventListener('pageshow', onOrientationOrShow);
+    window.addEventListener('focus', onOrientationOrShow);
     if (typeof document !== 'undefined') {
       document.addEventListener('focusout', onFocusOut);
+      document.addEventListener('visibilitychange', onVisibilityChange);
     }
 
     const vv = window.visualViewport;
@@ -160,8 +167,10 @@ export class ViewportGuard {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onOrientationOrShow);
       window.removeEventListener('pageshow', onOrientationOrShow);
+      window.removeEventListener('focus', onOrientationOrShow);
       if (typeof document !== 'undefined') {
         document.removeEventListener('focusout', onFocusOut);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       if (vv) {
         vv.removeEventListener('resize', onVisualViewportEvent);

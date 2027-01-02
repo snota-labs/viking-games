@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Device } from '@capacitor/device';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { NORSE_ART, getVikingSpec } from '../art/index.ts';
 import { NorseAudioEngine } from '../engine/audio.ts';
 import { FxSystem } from '../engine/fx.ts';
@@ -41,7 +44,7 @@ import {
   getCupRoundWins,
   type CupSession,
 } from './cup.ts';
-import { captureCanvasSnapshot } from './feedback.ts';
+import { captureCanvasSnapshot, flushFeedbackQueue } from './feedback.ts';
 import { buildMatchSeats } from './seats.ts';
 import { installTestHook, type AppScreen, type TestStateSnapshot } from './testHook.ts';
 
@@ -129,7 +132,8 @@ export class AppController {
       onSync: this.handleResize,
     });
     window.addEventListener('languagechange', this.handleLanguageSync);
-    document.addEventListener('visibilitychange', this.handleVisibilityLanguageSync);
+    window.addEventListener('online', this.handleOnlineFlush);
+    document.addEventListener('visibilitychange', this.handleVisibilitySync);
     document.addEventListener('pointerdown', this.handleGlobalGesture, { passive: true });
 
     this.i18n.onChange(() => {
@@ -164,6 +168,8 @@ export class AppController {
 
     this.showHub();
     void this.syncDeviceLocale();
+    void this.lockNativePhonePortrait();
+    void this.tryFlushQueuedFeedback(false);
     this.loop.start();
   }
 
@@ -240,11 +246,49 @@ export class AppController {
     void this.syncDeviceLocale();
   };
 
-  private readonly handleVisibilityLanguageSync = (): void => {
+  private readonly handleOnlineFlush = (): void => {
+    void this.tryFlushQueuedFeedback(true);
+  };
+
+  private readonly handleVisibilitySync = (): void => {
     if (!document.hidden) {
       void this.syncDeviceLocale();
+      void this.lockNativePhonePortrait();
+      void this.tryFlushQueuedFeedback(true);
     }
   };
+
+  private async lockNativePhonePortrait(): Promise<void> {
+    try {
+      if (!Capacitor.isNativePlatform()) return;
+      let isPhone = false;
+      try {
+        const info = await Device.getInfo();
+        const model = (info.model ?? '').toLowerCase();
+        if (model.includes('iphone')) {
+          isPhone = true;
+        } else if (model.includes('ipad')) {
+          isPhone = false;
+        } else {
+          isPhone = Math.min(window.screen.width, window.screen.height) < 600;
+        }
+      } catch {
+        isPhone = Math.min(window.screen.width, window.screen.height) < 600;
+      }
+      if (isPhone) {
+        await ScreenOrientation.lock({ orientation: 'portrait' });
+      }
+    } catch {
+      // Ignore on environments where native orientation lock is unavailable.
+    }
+  }
+
+  private async tryFlushQueuedFeedback(notifyUser: boolean): Promise<void> {
+    const sentCount = await flushFeedbackQueue();
+    if (notifyUser && sentCount > 0 && this.screen !== 'playing' && this.screen !== 'hint') {
+      this.showToast(`✓ ${this.i18n.t('feedbackQueuedSent')}`);
+    }
+  }
 
   private async syncDeviceLocale(): Promise<void> {
     if (this.manualTestLocale || getExplicitUrlLocale() !== null) return;
@@ -427,7 +471,7 @@ export class AppController {
     this.lastResult = null;
     this.fx.clear();
 
-    this.stage.configureLayout(game.inputMode, clampedHumans);
+    this.stage.configureLayout(game.inputMode, clampedHumans, game.id);
     this.syncChromeBackground(game.id);
     this.viewportGuard.resetViewport({ settle: true });
     this.input.configure(game.inputMode, clampedHumans, false);
@@ -673,6 +717,12 @@ export class AppController {
       i18n: this.i18n,
       onSubmitted: () => {
         this.showToast(`✓ ${this.i18n.t('feedbackThanks')}`);
+      },
+      onQueued: () => {
+        this.showToast(`✓ ${this.i18n.t('feedbackQueued')}`);
+      },
+      onAfterError: () => {
+        this.viewportGuard.resetViewport({ settle: true });
       },
       onClose: () => {
         const returnTo = this.feedbackOrigin;
