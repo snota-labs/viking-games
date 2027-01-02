@@ -5,10 +5,11 @@ import { fjordHockeyGame } from './fjord-hockey/index.ts';
 import { longboatDrumsGame } from './longboat-drums/index.ts';
 import { seaSerpentGame } from './sea-serpent/index.ts';
 import { shieldBashGame } from './shield-bash/index.ts';
+import { sledDashGame } from './sled-dash/index.ts';
 import type { AnyMiniGame, GameId } from './types.ts';
 
 /**
- * The 6 core Viking Games mini-games.
+ * The 7 core Viking Games mini-games.
  */
 export const CORE_GAMES: readonly AnyMiniGame[] = [
   seaSerpentGame,
@@ -17,6 +18,7 @@ export const CORE_GAMES: readonly AnyMiniGame[] = [
   longboatDrumsGame,
   feastGrabGame,
   axeTossGame,
+  sledDashGame,
 ] as const;
 
 export const ALL_GAMES: readonly AnyMiniGame[] = CORE_GAMES;

@@ -43,7 +43,8 @@ export function renderHintOverlay(
   hintText.textContent =
     game.inputMode === 'one-button' &&
     humanCount === 1 &&
-    game.controlHint.gesture === 'tap'
+    game.controlHint.gesture === 'tap' &&
+    game.controlHint.hintKey === 'hintTap'
       ? i18n.t('tapAnywhere')
       : i18n.t(game.controlHint.hintKey);
 

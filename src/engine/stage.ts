@@ -164,6 +164,13 @@ export class CanvasStage {
         rightPad = 12;
         canonicalContentW = 630;
         canonicalContentH = 600;
+      } else if (this.gameId === 'sled-dash' && layout === 'portrait') {
+        // Zoom tightly onto the alpine sled tracks on portrait phones so sleds, sheep,
+        // and wooden ramps fill the viewport boldly while preserving ~1.75s reaction sightline.
+        leftPad = 0;
+        rightPad = 0;
+        canonicalContentW = 660;
+        canonicalContentH = 560;
       }
       if (this.humanCount >= 3) {
         topPad = layout === 'portrait' ? 156 : 88;

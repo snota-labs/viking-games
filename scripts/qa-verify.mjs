@@ -32,6 +32,7 @@ const ALL_GAMES = [
   'longboat-drums',
   'feast-grab',
   'axe-toss',
+  'sled-dash',
 ];
 const ALL_LOCALES = ['en', 'nb', 'de'];
 
@@ -64,7 +65,7 @@ function parseArgs(argv) {
     if (arg === '--screenshots') {
       opts.screenshots = true;
     } else if (arg === '--filmstrip') {
-      opts.filmstripGames = ['longboat-drums', 'shield-bash'];
+      opts.filmstripGames = ['longboat-drums', 'shield-bash', 'sled-dash'];
     } else if (arg.startsWith('--filmstrip=')) {
       opts.filmstripGames = arg
         .slice('--filmstrip='.length)
@@ -436,9 +437,22 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
   // Warm up into lively gameplay (bots moving, oars rowing / shields charging)
   await page.evaluate(() => window.__VIKING_TEST__?.stepFrames(90));
 
-  const frameStep = gameId === 'longboat-drums' ? 8 : 16;
+  const frameStep = gameId === 'longboat-drums' ? 8 : gameId === 'sled-dash' ? 10 : 16;
   const frameB64s = [];
+  const sledPad = gameId === 'sled-dash' ? page.locator('[data-seat-pad="0"]') : null;
+  const sledPadBox = sledPad ? await sledPad.boundingBox() : null;
   for (let i = 0; i < 6; i++) {
+    if (gameId === 'sled-dash' && sledPadBox) {
+      if (i === 1) {
+        await page.mouse.move(
+          sledPadBox.x + sledPadBox.width / 2,
+          sledPadBox.y + sledPadBox.height / 2,
+        );
+        await page.mouse.down();
+      } else if (i === 3) {
+        await page.mouse.up();
+      }
+    }
     if (i > 0) {
       await page.evaluate((step) => window.__VIKING_TEST__?.stepFrames(step), frameStep);
     }
@@ -447,6 +461,9 @@ async function captureMotionFilmstrip(page, gameId, outPath) {
       label: `t+${Math.round(((i * frameStep) / 60) * 1000)}ms (f+${i * frameStep})`,
       b64: buf.toString('base64'),
     });
+  }
+  if (gameId === 'sled-dash' && sledPadBox) {
+    await page.mouse.up();
   }
 
   // Stitch the 6 frames into a clean 3x2 labeled contact sheet via offscreen Canvas inside Chromium
@@ -606,7 +623,7 @@ async function run() {
     await page.goto(`${baseUrl}?lang=en`, { waitUntil: 'networkidle' });
     await checkViewportIntegrity(page, 'Hub portrait 390x844 en');
 
-    // Verify all 6 illustrated Hub card banners decoded cleanly with crisp 16:9 dimensions
+    // Verify all 7 illustrated Hub card banners decoded cleanly with crisp 16:9 dimensions
     const cardArtStatus = await page.evaluate(() => {
       const imgs = Array.from(document.querySelectorAll('.vg-card-thumb-img'));
       return imgs.map((el) => {
@@ -619,8 +636,8 @@ async function run() {
       });
     });
     assert(
-      cardArtStatus.length === 6,
-      `Expected 6 illustrated Hub card images, got ${cardArtStatus.length}`,
+      cardArtStatus.length === 7,
+      `Expected 7 illustrated Hub card images, got ${cardArtStatus.length}`,
     );
     for (const [idx, st] of cardArtStatus.entries()) {
       assert(
@@ -629,13 +646,13 @@ async function run() {
       );
     }
 
-    // Verify player-count filtering on Hub: 1P/2P => 6 cards, 3P/4P => 5 cards
+    // Verify player-count filtering on Hub: 1P/2P => 7 cards, 3P/4P => 6 cards
     for (const [players, expectedCards] of [
-      [1, 6],
-      [2, 6],
-      [3, 5],
-      [4, 5],
-      [1, 6],
+      [1, 7],
+      [2, 7],
+      [3, 6],
+      [4, 6],
+      [1, 7],
     ]) {
       await page.locator(`[data-players="${players}"]`).click();
       const count = await page.locator('.vg-game-card').count();
@@ -1076,9 +1093,9 @@ async function run() {
       await ipadPage.screenshot({ path: path.join(opts.outDir, 'hub-landscape-de.png') });
     }
 
-    // 4P iPad check on Sea Serpent & Longboat Drums
+    // 4P iPad check on Sea Serpent, Longboat Drums & Sled Dash
     await ipadPage.locator('[data-players="4"]').click();
-    for (const gameId of ['sea-serpent', 'longboat-drums']) {
+    for (const gameId of ['sea-serpent', 'longboat-drums', 'sled-dash']) {
       await ipadPage.evaluate(() => window.__VIKING_TEST__?.setSeed(8888));
       await ipadPage.locator(`[data-game-id="${gameId}"]`).click();
       await ipadPage.evaluate(() => window.__VIKING_TEST__?.skipHint());
@@ -1103,7 +1120,7 @@ async function run() {
     assert(failedRequests.length === 0, `Failed HTTP requests:\n  ${failedRequests.join('\n  ')}`);
 
     console.log(
-      `PASS: Viking Games QA verified (6 games, ${opts.locales.join('/')}, 1P/2P/4P portrait+landscape, 3-round Cup, Feedback API contract).`,
+      `PASS: Viking Games QA verified (${ALL_GAMES.length} games, ${opts.locales.join('/')}, 1P/2P/4P portrait+landscape, 3-round Cup, Feedback API contract).`,
     );
     if (opts.screenshots || opts.filmstripGames.length > 0) {
       console.log(`Artifacts written to: ${opts.outDir}`);

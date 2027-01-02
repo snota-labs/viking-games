@@ -292,7 +292,8 @@ export function mountGameHud(
         label.className = humanCount === 1 ? 'vg-drum-ribbon' : 'vg-drum-seat-tag';
         if (humanCount === 1) {
           label.textContent =
-            opts.controlHint && opts.controlHint.gesture !== 'tap'
+            opts.controlHint &&
+            (opts.controlHint.gesture !== 'tap' || opts.controlHint.hintKey !== 'hintTap')
               ? i18n.t(opts.controlHint.hintKey)
               : i18n.t('tapAnywhere');
         } else {
@@ -308,7 +309,8 @@ export function mountGameHud(
         label.className = 'vg-pad-label';
         if (humanCount === 1) {
           label.textContent =
-            opts.controlHint && opts.controlHint.gesture !== 'tap'
+            opts.controlHint &&
+            (opts.controlHint.gesture !== 'tap' || opts.controlHint.hintKey !== 'hintTap')
               ? i18n.t(opts.controlHint.hintKey)
               : i18n.t('tapAnywhere');
         } else {
